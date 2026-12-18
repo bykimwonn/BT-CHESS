@@ -1,6 +1,7 @@
 import type { CompetitionTerms, PlatformStatus, ProviderHealth } from '@shared/contracts';
 import { formatMoney } from '@shared/contracts';
 import { useQuery } from '@tanstack/react-query';
+import { useOptionalAuth } from '../app/AuthProvider';
 import { api } from '../lib/api';
 
 export interface CompetitionQuote {
@@ -18,6 +19,9 @@ export function QuoteDisclosure({ quote, showAccept = false, accepted, onAccept 
   quote: CompetitionQuote; showAccept?: boolean; accepted?: boolean; onAccept?: (value: boolean) => void;
 }) {
   const terms = quote.terms;
+  const user = useOptionalAuth()?.user ?? null;
+  const blockers = quote.blockers.filter((line) => !(user && line.toLowerCase().includes('sign in before'))
+    && !(user && user.country !== 'ZZ' && line.toLowerCase().includes('country is voluntarily withheld')));
   return (
     <div className="quote-box">
       <div className="spread"><strong>{quote.label}</strong><span className="pill">{quote.feeBps / 100}% fee</span></div>
@@ -35,7 +39,7 @@ export function QuoteDisclosure({ quote, showAccept = false, accepted, onAccept 
       </ul>
       {!quote.allowed && (
         <div className="alert alert-warning" style={{ marginTop: '.75rem' }}>
-          <strong>Not available.</strong> {quote.blockers.join(' ')}
+          <strong>Not available.</strong> {blockers.join(' ')}
         </div>
       )}
       {showAccept && quote.terms && (

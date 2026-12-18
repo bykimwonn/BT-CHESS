@@ -1,0 +1,35 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+process.env.OPERATING_MODE='test';
+process.env.TEST_OPERATING_MODE='test';
+process.env.MOBILE_MONEY_MANUAL_ENABLED='true';
+const {createHarness,createAdmin}=await import('../helpers.js');
+
+test('manual mobile-money deposits are deduplicated, admin-reviewed and ledger credited once in test mode',async t=>{
+ const harness=await createHarness();t.after(()=>harness.close());
+ const player=harness.client();const reg=await player.register('MobilePlayer','mobile-player@example.com');
+ await player.post('/api/auth/verify-email',{token:reg.devVerificationToken});
+ const details={legalName:'Test Player',mobileMoneyNumber:'+263771234567',provider:'ecocash'};
+ const profile=await player.patch('/api/me/mobile-money',details);assert.equal(profile.status,200,JSON.stringify(profile.body));
+ const requestBody={...details,amountCents:2500,approvalCode:'ecocash-ref-1001'};
+ const created=await player.post('/api/wallet/deposits/manual',requestBody);
+ assert.equal(created.status,201,JSON.stringify(created.body));assert.equal(created.body.status,'pending');assert.equal(created.body.test_mode,true);
+ const duplicate=await player.post('/api/wallet/deposits/manual',{...requestBody,approvalCode:'ECOCASH-REF-1001'});
+ assert.equal(duplicate.status,409,JSON.stringify(duplicate.body));
+ const stored=await harness.ctx.db.query('SELECT legal_name,mobile_money_number,mobile_money_provider FROM users WHERE id=$1',[reg.user.id]);
+ assert.equal(stored.rows[0].legal_name,'Test Player');assert.equal(stored.rows[0].mobile_money_number,'+263771234567');
+ const admin=await createAdmin(harness.ctx,'MobileAdmin','mobile-admin@example.com');
+ const adminClient=harness.client();await adminClient.login(admin.email,admin.password);
+ const ownApproval=await player.post(`/api/admin/deposits/${created.body.id}/approve`,{confirm:true,reason:'player self approval'});
+ assert.equal(ownApproval.status,403);
+ const queue=await adminClient.get('/api/admin/mobile-money/queue?search=MobilePlayer');
+ assert.equal(queue.status,200,JSON.stringify(queue.body));assert.equal(queue.body.deposits.length,1);
+ const approved=await adminClient.post(`/api/admin/deposits/${created.body.id}/approve`,{confirm:true,reason:'verified demo receipt reference'});
+ assert.equal(approved.status,200,JSON.stringify(approved.body));
+ const wallet=await player.get('/api/wallet');assert.equal(wallet.body.availableCents,2500);
+ const secondApprove=await adminClient.post(`/api/admin/deposits/${created.body.id}/approve`,{confirm:true,reason:'duplicate approval attempt'});
+ assert.equal(secondApprove.status,409);
+ const history=await player.get('/api/wallet/manual-requests');assert.equal(history.body.deposits[0].status,'approved');
+ const noPayout=await player.post('/api/wallet/withdrawals/manual',{...details,amountCents:1000});
+ assert.equal(noPayout.status,403,'test credits cannot request cash payout');
+});

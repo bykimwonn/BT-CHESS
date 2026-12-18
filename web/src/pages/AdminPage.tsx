@@ -8,8 +8,8 @@ import { useToast } from '../app/ToastProvider';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
 
-type Tab = 'overview' | 'users' | 'games' | 'disputes' | 'fairplay' | 'ledger' | 'providers' | 'agents' | 'security' | 'responsible' | 'compliance';
-const TABS: Tab[] = ['overview', 'users', 'games', 'disputes', 'fairplay', 'ledger', 'providers', 'agents', 'security', 'responsible', 'compliance'];
+type Tab = 'overview' | 'users' | 'games' | 'disputes' | 'fairplay' | 'ledger' | 'mobile-money' | 'providers' | 'agents' | 'security' | 'responsible' | 'compliance';
+const TABS: Tab[] = ['overview', 'users', 'games', 'disputes', 'fairplay', 'ledger', 'mobile-money', 'providers', 'agents', 'security', 'responsible', 'compliance'];
 
 /** Agent codes are letters and digits only, always upper case. */
 function agentCodeDraft(value: string): string { return value.replace(/[^A-Za-z0-9]/g, '').toUpperCase(); }
@@ -74,6 +74,7 @@ export function AdminPage() {
   const settlements = useQuery({ queryKey: ['admin', 'settlements', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/settlements'), enabled: mfaReady && tab === 'ledger' });
   const deposits = useQuery({ queryKey: ['admin', 'deposits', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/deposits'), enabled: mfaReady && tab === 'providers' });
   const withdrawals = useQuery({ queryKey: ['admin', 'withdrawals', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/withdrawals'), enabled: mfaReady && tab === 'providers' });
+  const mobileMoneyQueue = useQuery({queryKey:['admin','mobile-money',search,mfaReady],queryFn:()=>adminApi<{deposits:Array<Record<string,any>>;withdrawals:Array<Record<string,any>>}>(`/admin/mobile-money/queue?search=${encodeURIComponent(search)}`),enabled:mfaReady&&tab==='mobile-money'});
   const providerEvents = useQuery({ queryKey: ['admin', 'provider-events', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/provider-events'), enabled: mfaReady && tab === 'providers' });
   const emailStatus = useQuery({ queryKey: ['admin', 'email', mfaReady], queryFn: () => adminApi<Record<string, any>>('/admin/email'), enabled: mfaReady && tab === 'providers' });
   const cashAgents = useQuery({ queryKey: ['admin', 'cash-agents', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/cash-agents'), enabled: mfaReady && tab === 'agents' });
@@ -194,6 +195,21 @@ export function AdminPage() {
         <section className="card"><div className="card-header"><h2 className="card-title">Immutable ledger journal</h2><span className="pill">{ledger.data?.items.length ?? 0} lines</span></div>
           <div className="table-wrap" style={{ maxHeight: 500, overflowY: 'auto' }}><table className="table"><thead><tr><th>Date</th><th>Type</th><th>Reference</th><th>Account</th><th>Purpose</th><th className="text-right">Delta</th></tr></thead>
             <tbody>{ledger.data?.items.map((row, index) => <tr key={`${String(row.id)}-${index}`}><td>{new Date(String(row.created_at)).toLocaleString()}</td><td>{String(row.type)}</td><td className="mono tiny">{String(row.reference)}</td><td>{String(row.owner_type)}</td><td>{String(row.purpose)}</td><td className={`text-right mono ${Number(row.amount_cents) >= 0 ? 'positive' : 'negative'}`}>{Number(row.amount_cents) >= 0 ? '+' : ''}{formatMoney(Number(row.amount_cents))}</td></tr>)}</tbody></table></div>
+        </section>
+      </div>}
+
+      {mfaReady && tab === 'mobile-money' && <div className="stack">
+        <section className="card"><div className="card-header"><div><h2 className="card-title">Manual Mobile Money Queue</h2><p className="card-subtitle">Verify external receipts/payouts before approving. Every decision is locked, journaled and audited.</p></div><span className="pill">{(mobileMoneyQueue.data?.deposits.length??0)+(mobileMoneyQueue.data?.withdrawals.length??0)} pending</span></div>
+          <input className="input" placeholder="Search code, name, phone or username" aria-label="Search mobile money requests" value={search} onChange={e=>setSearch(e.target.value)} />
+          {mobileMoneyQueue.error&&<ErrorState message={errorMessage(mobileMoneyQueue.error)} retry={()=>void mobileMoneyQueue.refetch()} />}
+          <h3>Deposits</h3><div className="table-wrap"><table className="table"><thead><tr><th>Player</th><th>Legal name</th><th>Phone</th><th>Provider</th><th>Amount</th><th>Approval code</th><th>Submitted</th><th>Actions</th></tr></thead><tbody>
+            {mobileMoneyQueue.data?.deposits.map(row=><tr key={String(row.id)}><td>@{String(row.username)}</td><td>{String(row.legal_name)}</td><td className="mono">{String(row.mobile_money_number)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td><button className="btn btn-sm" onClick={()=>void navigator.clipboard.writeText(String(row.approval_code))}>{String(row.approval_code)} · Copy</button></td><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="row-wrap"><button className="btn btn-sm btn-primary" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/deposits/${String(row.id)}/approve`)}>Approve</button><button className="btn btn-sm" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/deposits/${String(row.id)}/reject`)}>Reject</button></td></tr>)}
+            {!mobileMoneyQueue.data?.deposits.length&&<tr><td colSpan={8} className="muted">No pending deposits.</td></tr>}
+          </tbody></table></div>
+          <h3>Payouts</h3><div className="table-wrap"><table className="table"><thead><tr><th>Player</th><th>Legal name</th><th>Phone</th><th>Provider</th><th>Amount</th><th>Payout reference</th><th>Requested</th><th>Actions</th></tr></thead><tbody>
+            {mobileMoneyQueue.data?.withdrawals.map(row=><tr key={String(row.id)}><td>@{String(row.username)}</td><td>{String(row.legal_name)}</td><td className="mono">{String(row.mobile_money_number)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td><button className="btn btn-sm" onClick={()=>void navigator.clipboard.writeText(String(row.payout_reference))}>{String(row.payout_reference)} · Copy</button></td><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="row-wrap"><button className="btn btn-sm btn-primary" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/mark-paid`)}>Mark Paid</button><button className="btn btn-sm" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/reject`)}>Reject</button></td></tr>)}
+            {!mobileMoneyQueue.data?.withdrawals.length&&<tr><td colSpan={8} className="muted">No pending payouts.</td></tr>}
+          </tbody></table></div>
         </section>
       </div>}
 

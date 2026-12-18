@@ -1,10 +1,3 @@
-databases:
-  - name: rookstone-db
-    databaseName: rookstone
-    user: rookstone
-    plan: basic_256mb
-    postgresMajorVersion: "16"
-
 services:
   - type: web
     name: rookstone-arena
@@ -21,9 +14,7 @@ services:
       - key: NODE_VERSION
         value: "22.22.3"
       - key: DATABASE_URL
-        fromDatabase:
-          name: rookstone-db
-          property: connectionString
+        sync: false
       - key: SESSION_SECRET
         sync: false
       - key: PUBLIC_ORIGIN
@@ -44,6 +35,14 @@ services:
         sync: false
       - key: OPERATING_MODE
         value: free
+      - key: MOBILE_MONEY_MANUAL_ENABLED
+        value: "true"
+      - key: MOBILE_MONEY_OPERATOR_NUMBER
+        sync: false
+      - key: MOBILE_MONEY_APPROVAL_WINDOW_HOURS
+        value: "24"
+      - key: MOBILE_MONEY_PAYOUT_WINDOW_HOURS
+        value: "48"
       - key: CASH_AGENTS_ENABLED
         value: "false"
       - key: TRUST_PROXY

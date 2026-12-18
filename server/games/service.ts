@@ -548,6 +548,7 @@ export class GameService {
     const result = await this.db.query<Row>(`
       SELECT p.*, u.username, u.created_at, u.status, u.email_verified, u.age_verified,
              u.country, u.country_shared, u.timezone, u.timezone_shared, u.account_currency,
+             u.legal_name, u.mobile_money_number, u.mobile_money_provider,
         (SELECT json_agg(json_build_object('rating', rating_after, 'at', created_at, 'delta', delta) ORDER BY created_at DESC)
          FROM (SELECT rating_after, created_at, delta FROM rating_history WHERE user_id = $1 ORDER BY created_at DESC LIMIT 30) rh) AS rating_history
       FROM profiles p JOIN users u ON u.id = p.user_id WHERE p.user_id = $1`, [userId]);

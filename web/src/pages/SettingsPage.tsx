@@ -8,7 +8,6 @@ import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
 import { BOARD_THEMES, PIECE_THEMES, usePreferences } from '../app/ThemeProvider';
 import { PageHeader } from '../components/PageHeader';
-import { ProviderHealthCard } from '../components/Competition';
 import { ConfirmDialog } from '../components/Modal';
 import { Icon } from '../components/Icon';
 
@@ -33,17 +32,24 @@ export function SettingsPage() {
   const [international, setInternational] = useState({
     country: 'ZZ', countryShared: false, timezone: browserTimeZone(), timezoneShared: false, accountCurrency: 'USD',
   });
+  const [mobileMoney, setMobileMoney] = useState({ legalName: '', mobileMoneyNumber: '', provider: 'ecocash' as 'ecocash' | 'innbucks' });
   const [busy, setBusy] = useState(false);
 
   const status = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
   const sessions = useQuery({ queryKey: ['sessions'], queryFn: () => api<{ items: Array<Record<string, unknown>> }>('/auth/sessions'), enabled: tab === 'security' });
   const restrictions = useQuery({ queryKey: ['restrictions'], queryFn: () => api<{ items: Array<Record<string, unknown>> }>('/responsible-play/restrictions'), enabled: tab === 'responsible' });
   const eligibility = useQuery({ queryKey: ['me-international'], queryFn: () => api<EligibilityView>('/me/international'), enabled: tab === 'international' });
+  const mobileMoneyQuery = useQuery({ queryKey: ['mobile-money-profile'], enabled: Boolean(user), queryFn: () => api<{legal_name:string;mobile_money_number:string;mobile_money_provider:'ecocash'|'innbucks'}>('/me/mobile-money') });
   const me = useQuery({
     queryKey: ['me'],
     enabled: Boolean(user),
     queryFn: () => api<{ display_name?: string; bio?: string; avatar_url?: string | null; birth_year?: number | null }>('/me'),
   });
+
+  useEffect(() => {
+    if (!mobileMoneyQuery.data) return;
+    setMobileMoney({legalName:mobileMoneyQuery.data.legal_name||'',mobileMoneyNumber:mobileMoneyQuery.data.mobile_money_number||'',provider:mobileMoneyQuery.data.mobile_money_provider||'ecocash'});
+  }, [mobileMoneyQuery.data]);
 
   useEffect(() => {
     if (!me.data) return;
@@ -77,6 +83,16 @@ export function SettingsPage() {
       void queryClient.invalidateQueries({ queryKey: ['eligibility'] });
       toast.success('International preferences saved');
     } catch (error) { toast.error('Could not save preferences', errorMessage(error)); }
+    finally { setBusy(false); }
+  };
+
+  const saveMobileMoney = async () => {
+    setBusy(true);
+    try {
+      await api('/me/mobile-money', {method:'PATCH',body:mobileMoney});
+      void queryClient.invalidateQueries({queryKey:['mobile-money-profile']});
+      toast.success('Mobile-money details saved');
+    } catch(error) { toast.error('Could not save mobile-money details',errorMessage(error)); }
     finally { setBusy(false); }
   };
 
@@ -189,6 +205,12 @@ export function SettingsPage() {
                 onChange={(e) => setProfile((p) => ({ ...p, birthYear: e.target.value.replace(/\D/g, '').slice(0, 4) }))} />
               <span className="field-hint">Used only for FIDE's junior coefficient (K = 40 under 2300 until the end of the year of your 18th birthday). Never shown publicly.</span></label>
             <button className="btn btn-primary" onClick={() => void saveProfile()} disabled={busy}>Save profile</button>
+            <hr />
+            <h3>Mobile-money details</h3>
+            <label className="field"><span className="field-label">Legal name</span><input className="input" value={mobileMoney.legalName} onChange={e=>setMobileMoney(v=>({...v,legalName:e.target.value}))} maxLength={120} /></label>
+            <label className="field"><span className="field-label">Mobile-money number</span><input className="input" value={mobileMoney.mobileMoneyNumber} onChange={e=>setMobileMoney(v=>({...v,mobileMoneyNumber:e.target.value}))} placeholder="+263771234567" maxLength={13} /></label>
+            <label className="field"><span className="field-label">Preferred provider</span><select className="select" value={mobileMoney.provider} onChange={e=>setMobileMoney(v=>({...v,provider:e.target.value as 'ecocash'|'innbucks'}))}><option value="ecocash">EcoCash</option><option value="innbucks">InnBucks</option></select></label>
+            <button className="btn" onClick={()=>void saveMobileMoney()} disabled={busy}>Save mobile-money details</button>
           </div>
         </section>
         <aside className="card"><h2 className="card-title">Verification</h2>
@@ -324,7 +346,6 @@ export function SettingsPage() {
             {!!status.data?.realMoneyBlockers.length && <div className="alert alert-warning"><strong>Activation prerequisites:</strong><ul className="small" style={{ margin: '.4rem 0 0' }}>{status.data.realMoneyBlockers.map((blocker) => <li key={blocker}>{blocker}</li>)}</ul></div>}
           </div>
         </section>
-        <ProviderHealthCard compact />
       </div>}
 
       <ConfirmDialog open={confirmExclude} onClose={() => setConfirmExclude(false)} onConfirm={selfExclude}

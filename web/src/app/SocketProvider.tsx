@@ -47,7 +47,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     const onReconnectAttempt = () => setConnectionState('reconnecting');
     const onError = (err: Error) => {
       setError(err.message);
-      setConnectionState('offline');
+      setConnectionState('reconnecting');
     };
     const onServerError = (payload: { message?: string }) => {
       if (payload?.message) toast.error('Server rejected a request', payload.message);

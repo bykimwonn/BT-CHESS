@@ -103,7 +103,7 @@ export function PuzzlesPage() {
           </section>
           <section className="card">
             <h2 className="card-title">How ratings work</h2>
-            <p className="small soft">The server checks every submitted UCI move against the stored solution and requires checkmate. Correct attempts add 8 rating points; incorrect attempts subtract 5. These values are recorded in <code>puzzle_attempts</code>.</p>
+            <p className="small soft">The server checks every submitted UCI move against the stored solution and requires checkmate. Correct attempts add 8 rating points; incorrect attempts subtract 5. These values are stored securely with your puzzle rating history.</p>
             <p className="tiny muted" style={{ marginBottom: 0 }}>Positions are original compositions shipped with this application, not copied from a third-party puzzle database.</p>
           </section>
         </div>

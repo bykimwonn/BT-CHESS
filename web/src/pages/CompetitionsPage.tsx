@@ -7,7 +7,7 @@ import {
 } from '@shared/contracts';
 import { api } from '../lib/api';
 import { PageHeader, EmptyState } from '../components/PageHeader';
-import { CompetitionRules, ProviderHealthCard, QuoteDisclosure, type CompetitionQuote } from '../components/Competition';
+import { CompetitionRules, QuoteDisclosure, type CompetitionQuote } from '../components/Competition';
 import { Icon } from '../components/Icon';
 
 const ACTIVATION_STEPS = [
@@ -117,7 +117,6 @@ export function CompetitionsPage() {
             )}
             <Link className="btn btn-sm" to="/legal#compliance">Read compliance policy</Link>
           </section>
-          <ProviderHealthCard />
         </div>
       </div>
 

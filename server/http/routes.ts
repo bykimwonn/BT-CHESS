@@ -88,6 +88,17 @@ const cashRemitSchema = adminActionSchema.extend({
   reference: z.string().trim().min(2).max(120),
 });
 const cashCancelSchema = adminActionSchema.extend({ reason: z.string().trim().min(8).max(500) }).omit({ confirm: true });
+const mobileMoneyProfileSchema = z.object({
+  legalName: z.string().trim().min(2).max(120),
+  mobileMoneyNumber: z.string().trim().regex(/^\+2637[0-9]{8}$/, 'Use +2637XXXXXXXX format.'),
+  provider: z.enum(['ecocash','innbucks']),
+});
+const manualDepositSchema = mobileMoneyProfileSchema.extend({
+  amountCents: z.number().int().min(100).max(10_000_000),
+  approvalCode: z.string().trim().min(3).max(80),
+});
+const manualWithdrawalSchema = mobileMoneyProfileSchema.extend({ amountCents: z.number().int().min(100).max(10_000_000) });
+const manualReviewSchema = z.object({ confirm: z.literal(true), reason: z.string().trim().min(8).max(500) });
 
 export function createApiRouter(ctx: AppContext): Router {
   const router = Router();
@@ -164,6 +175,7 @@ export function createApiRouter(ctx: AppContext): Router {
   router.get('/payments/providers', wrap(async (_req, res) => {
     res.json({ providers: ctx.payments.health(), docs: ctx.payments.docs() });
   }));
+  router.get('/payments/manual-mobile-money/config', wrap(async (_req, res) => res.json(ctx.manualMoney.publicConfig())));
 
   router.get('/leaderboard', wrap(async (req, res) => {
     const rows = await ctx.games.leaderboard(intParam(req.query.limit, 50, 100));
@@ -410,6 +422,14 @@ export function createApiRouter(ctx: AppContext): Router {
   router.get('/me', protectedRoute, wrap(async (req, res) => {
     res.json(await ctx.games.profileStats(user(req).id));
   }));
+  router.get('/me/mobile-money', protectedRoute, wrap(async (req, res) => {
+    res.json(await ctx.manualMoney.profile(user(req).id));
+  }));
+  router.patch('/me/mobile-money', protectedRoute, wrap(async (req, res) => {
+    const input = mobileMoneyProfileSchema.parse(req.body);
+    await ctx.manualMoney.updateProfile(user(req).id, input);
+    res.json({ ok: true });
+  }));
   router.patch('/me', protectedRoute, wrap(async (req, res) => {
     const input = updateProfileSchema.parse(req.body);
     const fields: string[] = [];
@@ -557,6 +577,20 @@ export function createApiRouter(ctx: AppContext): Router {
     const input = cashCancelSchema.parse(req.body);
     const role = user(req).role === 'admin' ? 'admin' : 'agent';
     res.json(await ctx.cash.cancelVoucher(user(req).id, role, z.string().uuid().parse(req.params.id), input.reason));
+  }));
+
+  router.get('/wallet/manual-requests', protectedRoute, wrap(async (req, res) => {
+    res.json(await ctx.manualMoney.history(user(req).id));
+  }));
+  router.post('/wallet/deposits/manual', protectedRoute, financialLimiter, wrap(async (req, res) => {
+    const input = manualDepositSchema.parse(req.body);
+    const result = await ctx.manualMoney.requestDeposit(user(req).id, input);
+    res.status(201).json(result);
+  }));
+  router.post('/wallet/withdrawals/manual', protectedRoute, financialLimiter, wrap(async (req, res) => {
+    const input = manualWithdrawalSchema.parse(req.body);
+    const result = await ctx.manualMoney.requestWithdrawal(user(req).id, input);
+    res.status(201).json(result);
   }));
 
   router.get('/wallet/deposits', protectedRoute, wrap(async (req, res) => {
@@ -757,6 +791,30 @@ export function createApiRouter(ctx: AppContext): Router {
     res.json(await ctx.admin.reconcileSettlements());
   }));
   router.get('/admin/settlements', adminRoute, wrap(async (req, res) => res.json({ items: await ctx.admin.settlements(intParam(req.query.limit, 100, 500)) })));
+  router.get('/admin/mobile-money/queue', adminRoute, wrap(async (req, res) => {
+    const search = typeof req.query.search === 'string' ? req.query.search : '';
+    res.json(await ctx.manualMoney.queue(search));
+  }));
+  router.post('/admin/deposits/:id/approve', adminRoute, wrap(async (req, res) => {
+    const input = manualReviewSchema.parse(req.body);
+    await ctx.manualMoney.approveDeposit(user(req).id, z.string().uuid().parse(req.params.id), input.reason);
+    res.json({ ok: true });
+  }));
+  router.post('/admin/deposits/:id/reject', adminRoute, wrap(async (req, res) => {
+    const input = manualReviewSchema.parse(req.body);
+    await ctx.manualMoney.rejectDeposit(user(req).id, z.string().uuid().parse(req.params.id), input.reason);
+    res.json({ ok: true });
+  }));
+  router.post('/admin/withdrawals/:id/mark-paid', adminRoute, wrap(async (req, res) => {
+    const input = manualReviewSchema.parse(req.body);
+    await ctx.manualMoney.markWithdrawalPaid(user(req).id, z.string().uuid().parse(req.params.id), input.reason);
+    res.json({ ok: true });
+  }));
+  router.post('/admin/withdrawals/:id/reject', adminRoute, wrap(async (req, res) => {
+    const input = manualReviewSchema.parse(req.body);
+    await ctx.manualMoney.rejectWithdrawal(user(req).id, z.string().uuid().parse(req.params.id), input.reason);
+    res.json({ ok: true });
+  }));
   router.get('/admin/deposits', adminRoute, wrap(async (_req, res) => res.json({ items: await ctx.admin.deposits() })));
   router.get('/admin/withdrawals', adminRoute, wrap(async (_req, res) => res.json({ items: await ctx.admin.withdrawals() })));
   router.get('/admin/cash-agents', adminRoute, wrap(async (_req, res) => res.json({ items: await ctx.cash.agents() })));

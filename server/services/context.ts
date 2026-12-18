@@ -11,6 +11,7 @@ import { GameService } from '../games/service.js';
 import { CompetitionService } from '../competition/service.js';
 import { createAdapters } from '../payments/registry.js';
 import { PaymentService } from '../payments/service.js';
+import { ManualMobileMoneyService } from '../payments/manual.js';
 import { CashVoucherService } from '../cash/service.js';
 import { EngineService } from '../engine/service.js';
 import { AnalysisService } from '../engine/analysis.js';
@@ -32,6 +33,7 @@ export interface AppContext {
   competition: CompetitionService;
   tournaments: TournamentService;
   payments: PaymentService;
+  manualMoney: ManualMobileMoneyService;
   cash: CashVoucherService;
   engine: EngineService;
   analysis: AnalysisService;
@@ -52,12 +54,13 @@ export function createContext(db: Database, log: AppLogger = createLogger()): Ap
   const tournaments = new TournamentService(db, games, eligibility, log);
   const adapters = createAdapters();
   const payments = new PaymentService(db, ledger, auth, eligibility, compliance, adapters, log);
+  const manualMoney = new ManualMobileMoneyService(db, ledger, compliance, eligibility, auth);
   const cash = new CashVoucherService(db, ledger, compliance, log);
   const engine = new EngineService(log);
   const analysis = new AnalysisService(db, games, engine, log);
   const admin = new AdminService(db, compliance, config, auth, games, ledger, settlement, payments, engine, analysis, mailer, log);
   return {
     db, log, compliance, config, mailer, eligibility, auth, ledger, settlement, games,
-    competition, tournaments, payments, cash, engine, analysis, admin, realtime: null,
+    competition, tournaments, payments, manualMoney, cash, engine, analysis, admin, realtime: null,
   };
 }

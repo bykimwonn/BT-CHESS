@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { Chess, type Square } from 'chess.js';
 import {
   Chessboard, defaultArrowOptions, defaultPieces,
@@ -53,6 +53,7 @@ export function ChessBoard({
   lastMove, legalMoves, arrows = [], allowArrows = true, className = '', showCaption = true,
 }: ChessBoardProps) {
   const prefs = usePreferences();
+  const location = useLocation();
   const [selected, setSelected] = useState<string | null>(null);
   const [boardOrientation, setBoardOrientation] = useState<'white' | 'black'>(orientation);
   const [pendingPromotion, setPendingPromotion] = useState<{ from: string; to: string } | null>(null);
@@ -70,6 +71,16 @@ export function ChessBoard({
   const localLegal = useMemo(() => chess.moves({ verbose: true }).map((m) => m.from + m.to + (m.promotion ?? '')), [chess]);
   const allowed = legalMoves?.length ? legalMoves : localLegal;
   const colors = BOARD_COLORS[prefs.boardTheme];
+
+  // Warm the selected piece set as soon as the board mounts/theme changes so
+  // the first board position does not pop in while SVGs are fetched.
+  useEffect(() => {
+    if (prefs.pieceTheme === 'staunton') return;
+    for (const key of PIECE_KEYS) {
+      const image = new Image();
+      image.src = pieceSrc(prefs.pieceTheme, key);
+    }
+  }, [prefs.pieceTheme]);
 
   useEffect(() => { setSelected(null); setPendingPromotion(null); }, [fen]);
   useEffect(() => setBoardOrientation(orientation), [orientation]);
@@ -276,44 +287,23 @@ export function ChessBoard({
       </div>
 
       {keyboardMode && (
-        <div className="stack" style={{ marginTop: '.75rem' }}>
-          <div className="board-keyboard" role="group" aria-label="Keyboard chessboard. Use arrow keys to move between squares and Enter to select a piece or destination.">
-            {orderedSquares.map((square) => {
-              const piece = chess.get(square as Square);
-              const light = (FILES.indexOf(square[0]) + Number(square[1])) % 2 === 0;
-              const target = allowed.some((move) => move.startsWith(`${selected ?? ''}${square}`)) && selected !== square;
-              return (
-                <button key={square} ref={(node) => { if (node) focusRefs.current.set(square, node); }}
-                  className={`key-square ${light ? 'light' : 'dark'} ${selected === square ? 'selected' : ''} ${target ? 'legal' : ''}`}
-                  tabIndex={focusSquare === square ? 0 : -1}
-                  aria-label={pieceName(piece?.type, square)}
-                  aria-pressed={selected === square}
-                  onFocus={() => setFocusSquare(square)}
-                  onKeyDown={(event) => onKeyboardSquare(event, square)}
-                  onClick={() => onSquareClick({ square, piece: piece ? { pieceType: `${piece.color}${piece.type.toUpperCase()}` } : null })}>
-                  <span className="sr-only">{pieceName(piece?.type, square)}</span>
-                  <span aria-hidden="true">{square}</span>
-                </button>
-              );
-            })}
-          </div>
-          <div className="row-wrap" role="group" aria-label="Algebraic move entry">
-            <label className="sr-only" htmlFor="move-from">From square</label>
-            <input id="move-from" className="input" style={{ width: 90 }} placeholder="e2" value={manualFrom}
-              onChange={(e) => setManualFrom(e.target.value)} maxLength={2} />
-            <label className="sr-only" htmlFor="move-to">To square</label>
-            <input id="move-to" className="input" style={{ width: 90 }} placeholder="e4" value={manualTo}
-              onChange={(e) => setManualTo(e.target.value)} maxLength={2}
-              onKeyDown={(e) => { if (e.key === 'Enter') submitManualMove(); }} />
-            <button className="btn btn-sm" onClick={submitManualMove} disabled={disabled || !onMove}>Move</button>
-            <span className="small muted">Example: e2 → e4</span>
-          </div>
+        <div className="row-wrap keyboard-move-entry" role="group" aria-label="Keyboard move entry" style={{ marginTop: '.75rem' }}>
+          <label className="sr-only" htmlFor="move-from">From square</label>
+          <input id="move-from" className="input" style={{ width: 90 }} placeholder="e2" value={manualFrom}
+            onChange={(e) => setManualFrom(e.target.value)} maxLength={2} autoComplete="off" />
+          <span aria-hidden="true">→</span>
+          <label className="sr-only" htmlFor="move-to">To square</label>
+          <input id="move-to" className="input" style={{ width: 90 }} placeholder="e4" value={manualTo}
+            onChange={(e) => setManualTo(e.target.value)} maxLength={2} autoComplete="off"
+            onKeyDown={(e) => { if (e.key === 'Enter') submitManualMove(); }} />
+          <button className="btn btn-sm" onClick={submitManualMove} disabled={disabled || !onMove}>Move</button>
+          <span className="small muted">Type from/to squares; the main board remains the only board.</span>
         </div>
       )}
 
       {showCaption && <div className="board-caption">
         <span>{prefs.showCoordinates ? 'Coordinates visible' : 'Coordinates hidden'} · {(PIECE_THEMES.find((theme) => theme.id === prefs.pieceTheme) ?? PIECE_THEMES[0]).label} pieces</span>
-        <span><Link to="/train">Practice</Link> · <Link to="/analysis">Analysis</Link> · <Link to="/boards">Change look</Link></span>
+        <span><Link to="/train">Practice</Link> · {location.pathname !== '/analysis' && <><Link to="/analysis">Analysis</Link> · </>}<Link to="/boards">Change look</Link></span>
       </div>}
     </div>
   );

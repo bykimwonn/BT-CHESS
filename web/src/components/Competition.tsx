@@ -1,8 +1,8 @@
 import type { CompetitionTerms, PlatformStatus, ProviderHealth } from '@shared/contracts';
 import { formatMoney } from '@shared/contracts';
 import { useQuery } from '@tanstack/react-query';
+import { useOptionalAuth } from '../app/AuthProvider';
 import { api } from '../lib/api';
-import { Icon } from './Icon';
 
 export interface CompetitionQuote {
   terms: CompetitionTerms | null;
@@ -19,6 +19,9 @@ export function QuoteDisclosure({ quote, showAccept = false, accepted, onAccept 
   quote: CompetitionQuote; showAccept?: boolean; accepted?: boolean; onAccept?: (value: boolean) => void;
 }) {
   const terms = quote.terms;
+  const user = useOptionalAuth()?.user ?? null;
+  const blockers = quote.blockers.filter((line) => !(user && line.toLowerCase().includes('sign in before'))
+    && !(user && user.country !== 'ZZ' && line.toLowerCase().includes('country is voluntarily withheld')));
   return (
     <div className="quote-box">
       <div className="spread"><strong>{quote.label}</strong><span className="pill">{quote.feeBps / 100}% fee</span></div>
@@ -36,7 +39,7 @@ export function QuoteDisclosure({ quote, showAccept = false, accepted, onAccept 
       </ul>
       {!quote.allowed && (
         <div className="alert alert-warning" style={{ marginTop: '.75rem' }}>
-          <strong>Not available.</strong> {quote.blockers.join(' ')}
+          <strong>Not available.</strong> {blockers.join(' ')}
         </div>
       )}
       {showAccept && quote.terms && (
@@ -84,39 +87,6 @@ export function CompetitionRules() {
             <li>Self-exclusion, daily deposit/stake limits and cooling-off controls are available.</li>
           </ul>
         </div>
-      </div>
-    </section>
-  );
-}
-
-export function ProviderHealthCard({ compact = false }: { compact?: boolean }) {
-  const { data, isLoading, error } = useQuery({
-    queryKey: ['provider-health'],
-    queryFn: () => api<{ providers: ProviderHealth[]; docs: Array<{ id: string; name: string; docsUrl: string }> }>('/payments/providers'),
-    staleTime: 60_000,
-  });
-  const status = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
-  if (isLoading) return <div className="card"><span className="loading" /> Checking provider configuration…</div>;
-  if (error) return <div className="alert alert-danger"><strong>Provider status unavailable.</strong> No payment capability is assumed.</div>;
-  return (
-    <section className="card" aria-labelledby="providers-title">
-      <div className="card-header">
-        <div><h2 className="card-title" id="providers-title"><Icon name="shield" size={18} /> Provider status</h2>
-          <p className="card-subtitle">Configuration and approval are verified by the server. Sandbox is never production.</p></div>
-        <span className={`pill ${status.data?.realMoneyEnabled ? 'pill-danger' : 'pill-teal'}`}>{status.data?.realMoneyEnabled ? 'Real mode' : 'Real money off'}</span>
-      </div>
-      <div className="stack">
-        {data?.providers.map((provider) => {
-          const docs = data.docs.find((d) => d.id === provider.id);
-          return (
-            <div className="alert" key={provider.id}>
-              <div className="spread"><strong>{provider.name}</strong><span className={`pill ${provider.configured ? 'pill-success' : 'pill-danger'}`}>{provider.configured ? 'Configured' : 'Not configured'}</span></div>
-              <div className="small">{provider.reason}</div>
-              {!compact && <div className="tiny muted">Environment: {provider.sandbox ? 'Sandbox' : 'Production'} · Capabilities: {provider.capabilities.length ? provider.capabilities.join(', ') : 'none verified'}</div>}
-              {docs && <a className="tiny" href={docs.docsUrl} target="_blank" rel="noreferrer">Official documentation <Icon name="external" size={12} /></a>}
-            </div>
-          );
-        })}
       </div>
     </section>
   );

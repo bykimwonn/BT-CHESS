@@ -99,7 +99,7 @@ export function LearnPage() {
             <p><strong>{lesson.quiz.question}</strong></p>
             <div className="stack" style={{ gap: '.5rem' }}>
               {lesson.quiz.options.map((option, value) => (
-                <button className="btn" key={option} style={{ justifyContent: 'flex-start', textAlign: 'left' }} aria-pressed={answer === value} onClick={() => choose(value)}>
+                <button className={`btn quiz-answer ${answer === value ? 'selected' : ''}`} key={option} style={{ justifyContent: 'flex-start', textAlign: 'left' }} aria-pressed={answer === value} onClick={() => choose(value)}>
                   {String.fromCharCode(65 + value)}. {option}
                 </button>
               ))}

@@ -12,7 +12,7 @@ import { useSocket, useSocketEvent } from '../app/SocketProvider';
 import { Modal } from '../components/Modal';
 import { Icon } from '../components/Icon';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
-import { QuoteDisclosure, type CompetitionQuote, ProviderHealthCard } from '../components/Competition';
+import { QuoteDisclosure, type CompetitionQuote } from '../components/Competition';
 import { ModeChoiceCards } from '../components/ModeChoiceCards';
 
 type Category = TimeControl['category'];
@@ -287,7 +287,6 @@ export function PlayPage() {
               {!user && <p className="tiny muted" style={{ margin: 0 }}>Sign in to join matchmaking.</p>}
             </div>
           </section>
-          <ProviderHealthCard compact />
         </div>
       </div>
 

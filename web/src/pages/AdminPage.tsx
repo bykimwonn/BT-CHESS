@@ -6,7 +6,6 @@ import { api, errorMessage, type ApiOptions } from '../lib/api';
 import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
-import { ProviderHealthCard } from '../components/Competition';
 import { Icon } from '../components/Icon';
 
 type Tab = 'overview' | 'users' | 'games' | 'disputes' | 'fairplay' | 'ledger' | 'providers' | 'agents' | 'security' | 'responsible' | 'compliance';
@@ -143,7 +142,6 @@ export function AdminPage() {
           <section className="card"><h2 className="card-title">Ledger reconciliation</h2><pre className="mono small" style={{ overflowX: 'auto' }}>{JSON.stringify(overview.data?.reconciliation ?? {}, null, 2)}</pre></section>
           <section className="card"><h2 className="card-title">System health</h2><pre className="mono small" style={{ overflowX: 'auto' }}>{JSON.stringify(system.data ?? {}, null, 2)}</pre></section>
         </div>
-        <ProviderHealthCard compact />
       </div>}
 
       {mfaReady && tab === 'users' && <section className="card">
@@ -225,7 +223,7 @@ export function AdminPage() {
         <section className="card"><h2 className="card-title">Deposits</h2><div className="table-wrap"><table className="table"><thead><tr><th>User</th><th>Provider</th><th>Amount</th><th>Status</th><th>Sandbox</th><th>Reference</th></tr></thead><tbody>{deposits.data?.items.map((row) => <tr key={String(row.id)}><td>{String(row.username)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td>{String(row.status)}</td><td>{row.sandbox ? 'yes' : 'no'}</td><td className="mono tiny">{String(row.provider_reference ?? '—')}</td></tr>)}</tbody></table></div></section>
         <section className="card"><h2 className="card-title">Withdrawals</h2><div className="table-wrap"><table className="table"><thead><tr><th>User</th><th>Provider</th><th>Amount</th><th>Status</th><th>Destination</th></tr></thead><tbody>{withdrawals.data?.items.map((row) => <tr key={String(row.id)}><td>{String(row.username)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td>{String(row.status)}</td><td>{String(row.destination)}</td></tr>)}</tbody></table></div></section>
         <section className="card"><h2 className="card-title">Provider events</h2><div className="table-wrap" style={{ maxHeight: 300, overflowY: 'auto' }}><table className="table"><thead><tr><th>Received</th><th>Provider</th><th>Signature</th><th>Event</th><th>Processed</th></tr></thead><tbody>{providerEvents.data?.items.map((row) => <tr key={String(row.id)}><td>{new Date(String(row.received_at)).toLocaleString()}</td><td>{String(row.provider)}</td><td>{row.signature_valid ? 'valid' : 'invalid'}</td><td className="mono tiny">{String(row.event_id).slice(0, 30)}</td><td>{row.processed_at ? 'yes' : 'no'}</td></tr>)}</tbody></table></div></section>
-      </div><ProviderHealthCard /></div>}
+      </div></div>}
 
       {mfaReady && tab === 'agents' && <div className="split"><div className="stack">
         <section className="card">

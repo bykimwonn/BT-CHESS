@@ -164,7 +164,7 @@ export function AnalysisPage() {
           <EnginePanel fen={current.fen} moves={moves.slice(0, replayPly)} onArrowsChange={setArrows} onResult={onResult} />
 
           <section className="card">
-            <div className="card-header"><h2 className="card-title">Evaluation graph</h2><span className="pill">{history.length} real results</span></div>
+            <div className="card-header"><h2 className="card-title">Evaluation graph</h2><span className="pill">{history.length} real result{history.length === 1 ? '' : 's'}</span></div>
             <EvalGraph history={history} />
             <div className="table-wrap" style={{ marginTop: '.75rem', maxHeight: 180, overflowY: 'auto' }}>
               <table className="table"><thead><tr><th>Ply</th><th>Score</th><th>Best</th><th>Depth</th></tr></thead>

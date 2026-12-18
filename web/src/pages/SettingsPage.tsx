@@ -8,7 +8,6 @@ import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
 import { BOARD_THEMES, PIECE_THEMES, usePreferences } from '../app/ThemeProvider';
 import { PageHeader } from '../components/PageHeader';
-import { ProviderHealthCard } from '../components/Competition';
 import { ConfirmDialog } from '../components/Modal';
 import { Icon } from '../components/Icon';
 
@@ -324,7 +323,6 @@ export function SettingsPage() {
             {!!status.data?.realMoneyBlockers.length && <div className="alert alert-warning"><strong>Activation prerequisites:</strong><ul className="small" style={{ margin: '.4rem 0 0' }}>{status.data.realMoneyBlockers.map((blocker) => <li key={blocker}>{blocker}</li>)}</ul></div>}
           </div>
         </section>
-        <ProviderHealthCard compact />
       </div>}
 
       <ConfirmDialog open={confirmExclude} onClose={() => setConfirmExclude(false)} onConfirm={selfExclude}

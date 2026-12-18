@@ -26,7 +26,7 @@ function StatusBanner() {
     ? 'INTERNAL TEST MODE — test credits have no cash value and cannot be withdrawn.'
     : data.realMoneyEnabled
       ? 'AUTHORISED REAL MONEY MODE — 18+ verified players only. Read the competition rules before entering.'
-      : 'Free chess mode — paid competitions and real-money deposits are disabled until legal, provider and age-verification approvals are complete.';
+      : 'Free chess is available. Paid competitions stay disabled until all required legal, age-verification and payment approvals are verified.';
   return (
     <div className="status-banner">
       <div className="container status-banner-inner">
@@ -40,10 +40,9 @@ function StatusBanner() {
   );
 }
 
-function Notifications() {
+function Notifications({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => void }) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
   const { data, refetch } = useQuery({
     queryKey: ['notifications'],
     queryFn: () => api<{ items: NotificationView[]; unread: number }>('/notifications'),
@@ -55,7 +54,7 @@ function Notifications() {
   const unread = data?.unread ?? 0;
   return (
     <div className="notification-menu">
-      <button className="btn btn-icon btn-ghost" aria-label={`Notifications, ${unread} unread`} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <button className="btn btn-icon btn-ghost" aria-label={`Notifications, ${unread} unread`} aria-expanded={open} onClick={() => setOpen(!open)}>
         <Icon name="bell" size={19} />{unread > 0 && <span className="badge" style={{ position: 'absolute', transform: 'translate(10px,-10px)' }}>{unread}</span>}
       </button>
       {open && (
@@ -86,7 +85,8 @@ export function Layout() {
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenu, setUserMenu] = useState(false);
-  useEffect(() => { setMobileOpen(false); setUserMenu(false); window.scrollTo({ top: 0, behavior: 'auto' }); }, [location.pathname]);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  useEffect(() => { setMobileOpen(false); setUserMenu(false); window.scrollTo({ top: 0, behavior: 'auto' }); }, [location.pathname, location.hash]);
 
   return (
     <div className="app-shell">
@@ -104,16 +104,16 @@ export function Layout() {
             </NavLink>)}
           </nav>
           <div className="header-actions">
-            <span className={`pill ${connectionState === 'connected' ? 'pill-success' : 'pill-danger'}`} title="Real-time connection">
-              <span aria-hidden="true">●</span> {connectionState === 'connected' ? 'Live' : connectionState}
-            </span>
+            {user && <span className={`pill ${connectionState === 'connected' ? 'pill-success' : connectionState === 'reconnecting' ? 'pill-accent' : 'pill-danger'}`} title="Real-time connection">
+              <span aria-hidden="true">●</span> {connectionState === 'connected' ? 'Live' : connectionState === 'reconnecting' ? 'Reconnecting' : connectionState === 'connecting' ? 'Connecting' : 'Offline'}
+            </span>}
             <button className="btn btn-icon btn-ghost" onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
               <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={19} />
             </button>
-            <Notifications />
+            <Notifications open={notificationsOpen} setOpen={(open) => { setNotificationsOpen(open); if (open) setUserMenu(false); }} />
             {user ? (
               <div className="notification-menu">
-                <button className="btn btn-sm" aria-expanded={userMenu} onClick={() => setUserMenu((v) => !v)}>
+                <button className="btn btn-sm" aria-expanded={userMenu} onClick={() => { setUserMenu((v) => !v); setNotificationsOpen(false); }}>
                   <span className="avatar" style={{ width: 24, height: 24, fontSize: '.7rem' }}>{user.username.slice(0, 1).toUpperCase()}</span>
                   <span className="btn-label">{user.username}</span>
                 </button>

@@ -5,7 +5,6 @@ import { formatMoney, type PlatformStatus, type ProviderHealth, type WalletView 
 import { api, apiUrl, errorMessage } from '../lib/api';
 import { useToast } from '../app/ToastProvider';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
-import { ProviderHealthCard } from '../components/Competition';
 import { Modal } from '../components/Modal';
 import { Icon } from '../components/Icon';
 
@@ -273,7 +272,6 @@ export function WalletPage() {
               <p className="tiny muted" style={{ marginBottom: 0 }}>Amount is in USD cents. Credits are ledger entries explicitly labelled as internal test value.</p>
             </section>
           )}
-          <ProviderHealthCard compact />
         </div>
       </div>
 

@@ -65,7 +65,7 @@ export function HistoryPage() {
         </div>
         {games.isLoading && <div className="empty-state"><span className="loading" /> Loading persisted games…</div>}
         {games.error && <ErrorState message={errorMessage(games.error)} retry={() => void games.refetch()} />}
-        {rows.length === 0 && <EmptyState title="No games match these filters">Play a real game or broaden the filters. No synthetic history is shown.</EmptyState>}
+        {!games.isLoading && !games.error && rows.length === 0 && <EmptyState title="No games match these filters">Play a real game or broaden the filters. No synthetic history is shown.</EmptyState>}
         {rows.length > 0 && <div className="table-wrap">
           <table className="table"><thead><tr><th>Date</th><th>Opponent</th><th>Colour</th><th>Control</th><th>Mode</th><th>Outcome</th><th>Termination</th><th>Replay</th><th>PGN</th></tr></thead>
             <tbody>{rows.map((game) => <tr key={game.id}>

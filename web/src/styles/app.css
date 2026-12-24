@@ -293,7 +293,10 @@ p { margin: 0 0 1rem; }
   content: ''; position: absolute; inset: 8% 4% -6% 8%; z-index: -1;
   background: radial-gradient(circle at 60% 40%, rgba(216, 180, 106, .22), transparent 65%); filter: blur(35px);
 }
-.wallet-layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(280px, 1fr); gap: 1.5rem; align-items: start; margin-top: 1.5rem; }
+.wallet-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; align-items: start; margin-top: 1.5rem; }
+.wallet-balance-grid { display: grid; grid-template-columns: repeat(1,minmax(0,1fr)); gap: 1rem; }
+@media (min-width: 640px) { .wallet-balance-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (min-width: 1024px) { .wallet-balance-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
 .feature-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 .feature-card { min-height: 190px; }
 .feature-icon { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; background: var(--surface-2); color: var(--accent); font-size: 1.3rem; margin-bottom: .8rem; }
@@ -532,7 +535,11 @@ p { margin: 0 0 1rem; }
 .quote-box { border: 1px solid var(--border); border-radius: 12px; padding: 1rem; background: var(--surface-2); }
 .quote-row { display: flex; justify-content: space-between; gap: 1rem; padding: .35rem 0; border-bottom: 1px dashed var(--border); }
 .quote-row:last-child { border-bottom: 0; font-weight: 800; }
-.stake-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: .5rem; }
+.stake-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; }
+@media (max-width: 520px) { .stake-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.compact-board .board-container { width: min(100%, calc(100vh - 260px)); max-width: 720px; margin-inline: auto; }
+.compact-board .board-caption { max-width: 720px; margin-inline: auto; }
+@media (max-width: 700px) { .compact-board .board-container { width: 100%; } }
 .stake-option { border: 1px solid var(--border); background: var(--surface); border-radius: 10px; padding: .65rem .4rem; text-align: center; font-weight: 800; white-space: nowrap; }
 .stake-option[aria-pressed='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--surface)); color: var(--accent); }
 

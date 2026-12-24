@@ -68,7 +68,7 @@ export function CompetitionsPage() {
         </div>
         <div className="card">
           <div className="stat-label">Real-money status</div>
-          <div className="stat-value" style={{ color: status.data?.realMoneyEnabled ? 'var(--danger)' : 'var(--success)' }}>{status.data?.realMoneyEnabled ? 'Enabled' : 'Disabled'}</div>
+          <div className="stat-value" style={{ color: status.data?.realMoneyEnabled ? 'var(--success)' : 'var(--warning)' }}>{status.data?.realMoneyEnabled ? 'Enabled' : 'Disabled'}</div>
           <div className="small soft">A configuration flag alone cannot enable it; a signed compliance manifest is also required.</div>
         </div>
       </div>

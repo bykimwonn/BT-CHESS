@@ -38,6 +38,20 @@ services:
       - key: MOBILE_MONEY_MANUAL_ENABLED
         value: "true"
       - key: MOBILE_MONEY_OPERATOR_NUMBER
+        value: +263776544035
+      - key: MOBILE_MONEY_OPERATOR_NAME
+        value: Bongani Tshuma
+      - key: MOBILE_MONEY_SUPPORT_PHONE
+        value: +263783291237
+      - key: MOBILE_MONEY_SUPPORT_EMAIL
+        value: bykimtann@gmail.com
+      - key: MOBILE_MONEY_DEPOSIT_NOTICE
+        value: Verified within 10–30 minutes during active hours
+      - key: MOBILE_MONEY_WITHDRAWAL_NOTICE
+        value: Processed daily at 12:00 PM and 6:00 PM
+      - key: DEFAULT_ADMIN_EMAIL
+        value: bykimtann@gmail.com
+      - key: DEFAULT_ADMIN_PASSWORD
         sync: false
       - key: MOBILE_MONEY_APPROVAL_WINDOW_HOURS
         value: "24"

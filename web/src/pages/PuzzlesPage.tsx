@@ -73,7 +73,7 @@ export function PuzzlesPage() {
             <div className="card">
               <div className="card-header"><div><h2 className="card-title">{current.theme} · rated {current.rating}</h2><p className="card-subtitle">Find the winning move. The server validates the exact solution and checks mate.</p></div>
                 <span className="pill">{moves.length} move{moves.length === 1 ? '' : 's'} played</span></div>
-              <ChessBoard fen={fen} legalMoves={legalMoves} onMove={onMove} onIllegal={(message) => toast.info('Illegal move', message)}
+              <ChessBoard className="compact-board" fen={fen} legalMoves={legalMoves} onMove={onMove} onIllegal={(message) => toast.info('Illegal move', message)}
                 disabled={!!feedback?.correct} lastMove={moves.length ? { from: moves[moves.length - 1].slice(0, 2), to: moves[moves.length - 1].slice(2, 4) } : null} />
             </div>
             <div className="card">

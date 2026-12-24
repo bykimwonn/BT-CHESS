@@ -126,9 +126,20 @@ export function createApiRouter(ctx: AppContext): Router {
   });
   router.use(globalLimiter);
 
-  const authMiddleware = (req: Request, res: Response, next: NextFunction) => requireAuth(db, req, res, next);
+  const authMiddleware = (req: Request, res: Response, next: NextFunction) => requireAuth(db, req, res, (error?: unknown) => {
+    if (error) return next(error);
+    const auth = (req as AuthedRequest).auth;
+    const path = req.path;
+    const protectedMutation = ['POST','PUT','PATCH','DELETE'].includes(req.method) && (/^\/(wallet|games|matches|competitions|tournaments|challenges|puzzles)/.test(path));
+    if (auth?.mustChangePassword && protectedMutation) return next(new AppError(403, 'MUST_CHANGE_PASSWORD', 'Change your temporary password before using wallet or game actions.'));
+    next();
+  });
   const csrfMiddleware = (req: Request, res: Response, next: NextFunction) => requireCsrf(db, req, res, next);
-  const adminMiddleware = (req: Request, res: Response, next: NextFunction) => requireAdmin(db, req, res, next);
+  const adminMiddleware = (req: Request, res: Response, next: NextFunction) => requireAdmin(db, req, res, (error?: unknown) => {
+    if (error) return next(error);
+    if ((req as AuthedRequest).auth?.mustChangePassword) return next(new AppError(403, 'MUST_CHANGE_PASSWORD', 'Change your temporary password before using administrator controls.'));
+    next();
+  });
   const agentMiddleware = (req: Request, res: Response, next: NextFunction) => requireAgent(db, req, res, next);
   const privileged = (req: Request, res: Response, next: NextFunction) => {
     void (async () => {
@@ -175,7 +186,7 @@ export function createApiRouter(ctx: AppContext): Router {
   router.get('/payments/providers', wrap(async (_req, res) => {
     res.json({ providers: ctx.payments.health(), docs: ctx.payments.docs() });
   }));
-  router.get('/payments/manual-mobile-money/config', wrap(async (_req, res) => res.json(ctx.manualMoney.publicConfig())));
+  router.get('/payments/manual-mobile-money/config', wrap(async (_req, res) => res.json(await ctx.manualMoney.publicConfig())));
 
   router.get('/leaderboard', wrap(async (req, res) => {
     const rows = await ctx.games.leaderboard(intParam(req.query.limit, 50, 100));
@@ -231,10 +242,13 @@ export function createApiRouter(ctx: AppContext): Router {
     const { currentPassword, newPassword } = z.object({
       currentPassword: z.string().min(1), newPassword: passwordSchema,
     }).parse(req.body);
+    const forced = (req as AuthedRequest).auth?.mustChangePassword ?? false;
     await ctx.auth.changePassword(user(req).id, currentPassword, newPassword);
-    res.clearCookie('rs_session', { path: '/' });
-    res.clearCookie('rs_csrf', { path: '/' });
-    res.json({ ok: true, sessionsRevoked: true });
+    if (!forced) {
+      res.clearCookie('rs_session', { path: '/' });
+      res.clearCookie('rs_csrf', { path: '/' });
+    }
+    res.json({ ok: true, sessionsRevoked: !forced });
   }));
   router.get('/auth/sessions', protectedRoute, wrap(async (req, res) => {
     const result = await db.query(
@@ -791,6 +805,12 @@ export function createApiRouter(ctx: AppContext): Router {
     res.json(await ctx.admin.reconcileSettlements());
   }));
   router.get('/admin/settlements', adminRoute, wrap(async (req, res) => res.json({ items: await ctx.admin.settlements(intParam(req.query.limit, 100, 500)) })));
+  router.get('/admin/mobile-money/settings', adminRoute, wrap(async (_req,res)=>res.json(await ctx.manualMoney.publicConfig())));
+  router.put('/admin/mobile-money/settings', adminRoute, wrap(async (req,res)=>{
+    const details=z.object({operatorName:z.string().trim().min(2).max(120),operatorNumber:z.string().regex(/^\+2637\d{8}$/),supportPhone:z.string().trim().min(7).max(30),supportEmail:z.string().email().max(254),depositNotice:z.string().trim().min(5).max(160),withdrawalNotice:z.string().trim().min(5).max(160)}).parse(req.body);
+    await ctx.manualMoney.updateOperatorDetails(user(req).id,details);
+    res.json(await ctx.manualMoney.publicConfig());
+  }));
   router.get('/admin/mobile-money/queue', adminRoute, wrap(async (req, res) => {
     const search = typeof req.query.search === 'string' ? req.query.search : '';
     res.json(await ctx.manualMoney.queue(search));

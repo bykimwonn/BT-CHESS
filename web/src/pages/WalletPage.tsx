@@ -90,7 +90,7 @@ export function WalletPage() {
 
       {!status.data?.realMoneyEnabled && <div className="alert" style={{ marginBottom: '1rem' }}><strong>Real money is disabled.</strong> {status.data?.realMoneyBlockers.join(' ') || 'Waiting for platform status.'} Free chess remains independently usable.</div>}
 
-      <div className="grid-4" style={{ marginBottom: '1.5rem' }}>
+      <div className="wallet-balance-grid" style={{ marginBottom: '1.5rem' }}>
         <div className="card"><div className="stat-label">Available</div><div className="stat-value">{formatMoney(wallet.data?.availableCents ?? 0)}</div><div className="stat-foot">USD cents, source: ledger</div></div>
         <div className="card"><div className="stat-label">Reserved</div><div className="stat-value">{formatMoney(wallet.data?.reservedCents ?? 0)}</div><div className="stat-foot">Stakes and pending withdrawals</div></div>
         <div className="card"><div className="stat-label">Total</div><div className="stat-value">{formatMoney(wallet.data?.totalCents ?? 0)}</div><div className="stat-foot">Available + reserved</div></div>
@@ -133,41 +133,6 @@ export function WalletPage() {
         </div>
 
         <div className="sidebar">
-          <section className="card">
-            <div className="card-header"><h2 className="card-title">Cash at an agent</h2><span className="pill">Voucher code</span></div>
-            <div className="stack">
-              <p className="tiny muted" style={{ marginBottom: 0 }}>Pay cash to a registered agent and redeem the code they print, or request cash and present the code at the agent together with your ID. The agent never handles your password or PIN.</p>
-              <label className="field"><span className="field-label">Cash-in code</span>
-                <input className="input mono" value={voucher.code} onChange={(e) => setVoucher((v) => ({ ...v, code: e.target.value.toUpperCase() }))} placeholder="XXXX-XXXX" autoComplete="off" /></label>
-              <label className="field"><span className="field-label">Receipt reference (optional)</span>
-                <input className="input" value={voucher.reference} onChange={(e) => setVoucher((v) => ({ ...v, reference: e.target.value }))} placeholder="Teller receipt number" /></label>
-              <button className="btn btn-primary btn-block" onClick={() => void redeemVoucher()} disabled={busy || voucher.code.trim().length < 4}>
-                {busy ? <span className="loading" /> : <Icon name="wallet" size={16} />} Redeem cash-in code
-              </button>
-              {status.data?.mode === 'free' && <div className="tiny muted">Cash vouchers are disabled until test or authorised real-money mode is active.</div>}
-              <hr />
-              <label className="field"><span className="field-label">Cash payout amount (USD)</span>
-                <input className="input" type="number" min="5" step="1" value={cashOut.amount} onChange={(e) => setCashOut((c) => ({ ...c, amount: e.target.value }))} /></label>
-              <label className="field"><span className="field-label">Agent code</span>
-                <input className="input mono" value={cashOut.agentCode} onChange={(e) => setCashOut((c) => ({ ...c, agentCode: e.target.value.toUpperCase() }))} placeholder="BTM01" /></label>
-              <button className="btn btn-block" onClick={() => void requestCashOut()} disabled={busy || !status.data?.realMoneyEnabled || cashOut.agentCode.trim().length < 3}>Request cash payout code</button>
-              {!status.data?.realMoneyEnabled && <div className="tiny muted">Cash payouts require authorised real-money mode and completed age/identity verification.</div>}
-              {issuedCode && <div className="alert"><strong>Your cash-out code</strong>
-                <div className="mono" style={{ fontSize: '1.4rem', letterSpacing: '.12em' }}>{issuedCode.code}</div>
-                <div className="small">Show this and your ID to the agent to collect {formatMoney(issuedCode.amountCents)}. It expires in 72 hours.</div></div>}
-              {(vouchers.data?.items.length ?? 0) > 0 && <div className="stack">
-                <span className="field-label">Your recent codes</span>
-                {vouchers.data?.items.slice(0, 5).map((row) => (
-                  <div className="spread tiny" key={String(row.id)}>
-                    <span className="mono">{String(row.kind)} •••{String(row.codeLast4)}</span>
-                    <span>{formatMoney(Number(row.amountCents))}</span>
-                    <span className={`pill ${row.status === 'redeemed' || row.status === 'paid' ? 'pill-success' : row.status === 'issued' ? 'pill-accent' : 'pill-danger'}`}>{String(row.status)}</span>
-                  </div>
-                ))}
-              </div>}
-            </div>
-          </section>
-
           {status.data?.mode === 'test' && status.data.testFundsEnabled && (
             <section className="card">
               <div className="card-header"><h2 className="card-title">Internal test credits</h2><span className="pill pill-accent">No cash value</span></div>

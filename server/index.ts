@@ -9,6 +9,7 @@ import { env, assertProductionSafety, ConfigurationError } from './config/env.js
 import { openDatabase, type Database } from './db/client.js';
 import { runMigrations } from './db/migrate.js';
 import { createContext } from './services/context.js';
+import { bootstrapDefaultAdmin } from './auth/bootstrap-admin.js';
 import { createLogger } from './services/logger.js';
 import { RealtimeService } from './games/realtime.js';
 import { createApiRouter, apiErrorHandler } from './http/routes.js';
@@ -122,6 +123,7 @@ async function main(): Promise<void> {
 
     db = await openDatabase();
     const migrations = await runMigrations(db);
+    await bootstrapDefaultAdmin(db, process.env.DEFAULT_ADMIN_EMAIL ?? 'bykimtann@gmail.com', process.env.DEFAULT_ADMIN_PASSWORD ?? '');
     ctx = createContext(db, log);
 
     const emailStatus = ctx.mailer.status();

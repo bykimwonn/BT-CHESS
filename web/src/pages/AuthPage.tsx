@@ -207,7 +207,7 @@ export function AuthPage() {
           )}
           {mfaRequired && mode === 'login' && (
             <label className="field"><span className="field-label">Authenticator code</span>
-              <input className="input mono" inputMode="numeric" pattern="\\d{6}" maxLength={6} required value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} placeholder="123456" />
+              <input className="input mono" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} placeholder="123456" />
               <span className="field-hint">Enter the current six-digit TOTP code.</span>
             </label>
           )}

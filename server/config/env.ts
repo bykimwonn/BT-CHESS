@@ -118,7 +118,7 @@ export const env = {
   // Operational flag only: the rail additionally requires test or authorised
   // real-money mode, enforced in CashVoucherService.
   cashAgentsEnabled: bool(process.env.CASH_AGENTS_ENABLED),
-  mobileMoneyManualEnabled: bool(process.env.MOBILE_MONEY_MANUAL_ENABLED),
+  mobileMoneyManualEnabled: bool(process.env.MOBILE_MONEY_MANUAL_ENABLED, true),
   mobileMoneyOperatorNumber: (process.env.MOBILE_MONEY_OPERATOR_NUMBER ?? '+263776544035').trim(),
   mobileMoneyApprovalWindowHours: int(process.env.MOBILE_MONEY_APPROVAL_WINDOW_HOURS, 24),
   mobileMoneyPayoutWindowHours: int(process.env.MOBILE_MONEY_PAYOUT_WINDOW_HOURS, 48),

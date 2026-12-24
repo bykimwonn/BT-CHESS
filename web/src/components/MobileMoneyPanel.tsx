@@ -24,6 +24,7 @@ export function MobileMoneyPanel(){
   const ready=Boolean(config.data?.enabled);
   return <section className="card mobile-money-panel">
     <div className="card-header"><div><h2 className="card-title">Manual Mobile-Money</h2><p className="card-subtitle">EcoCash / InnBucks · requests are reviewed by an administrator.</p></div><span className={`pill ${ready?'pill-success':'pill-accent'}`}>{ready?'Available':'Unavailable'}</span></div>
+    {ready&&config.data?.mode==='free'&&<div className="alert alert-warning small">The manual rail is configured, but deposit and payout requests remain compliance-blocked while the platform is in Free mode. No real-money request will be accepted.</div>}
     <div className="grid-2">
       <div className="stack">
         <h3>Deposit</h3>

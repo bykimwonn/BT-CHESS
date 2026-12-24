@@ -79,7 +79,7 @@ function Notifications({ open, setOpen }: { open: boolean; setOpen: (open: boole
 }
 
 export function Layout() {
-  const { user, logout, refresh } = useAuth();
+  const { user, logout, refresh, mfaEnabled } = useAuth();
   const { theme, toggleTheme } = usePreferences();
   const { connectionState } = useSocket();
   const location = useLocation();
@@ -91,7 +91,12 @@ export function Layout() {
   const [newPassword, setNewPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [passwordBusy, setPasswordBusy] = useState(false);
-  useEffect(() => { setMobileOpen(false); setUserMenu(false); window.scrollTo({ top: 0, behavior: 'auto' }); }, [location.pathname, location.hash]);
+  const adminSetupAllowed = user?.role === 'admin' && !mfaEnabled && location.pathname === '/settings';
+  const adminRouteBlocked = user?.role === 'admin' && !location.pathname.startsWith('/admin') && !adminSetupAllowed;
+  useEffect(() => {
+    setMobileOpen(false); setUserMenu(false); window.scrollTo({ top: 0, behavior: 'auto' });
+    if (adminRouteBlocked) navigate('/admin', { replace: true });
+  }, [location.pathname, location.hash, adminRouteBlocked, navigate]);
 
   return (
     <div className="app-shell">
@@ -104,7 +109,7 @@ export function Layout() {
             <span className="brand-text"><strong>Rookstone</strong><span>Arena</span></span>
           </Link>
           <nav className="main-nav" aria-label="Main navigation">
-            {NAV.map((item) => <NavLink key={item.to} to={item.to} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+            {user?.role === 'admin' ? <NavLink to="/admin" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="shield" size={16} />Admin dashboard</NavLink> : NAV.map((item) => <NavLink key={item.to} to={item.to} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
               <Icon name={item.icon} size={16} />{item.label}
             </NavLink>)}
           </nav>
@@ -125,12 +130,16 @@ export function Layout() {
                 </button>
                 {userMenu && (
                   <div className="notification-popover" style={{ width: 220 }}>
-                    <Link className="nav-link" to={`/profile/${user.username}`}><Icon name="user" size={16} /> Profile</Link>
-                    <Link className="nav-link" to="/history"><Icon name="clock" size={16} /> Game history</Link>
-                    <Link className="nav-link" to="/wallet"><Icon name="wallet" size={16} /> Wallet</Link>
-                    <Link className="nav-link" to="/settings"><Icon name="settings" size={16} /> Settings</Link>
-                    {(user.role === 'agent' || user.role === 'admin') && <Link className="nav-link" to="/agent"><Icon name="wallet" size={16} /> Agent</Link>}
-                    {user.role === 'admin' && <Link className="nav-link" to="/admin"><Icon name="shield" size={16} /> Admin</Link>}
+                    {user.role === 'admin' ? <>
+                      <Link className="nav-link" to="/admin"><Icon name="shield" size={16} /> Admin dashboard</Link>
+                      {!mfaEnabled && <Link className="nav-link" to="/settings"><Icon name="settings" size={16} /> Set up MFA</Link>}
+                    </> : <>
+                      <Link className="nav-link" to={`/profile/${user.username}`}><Icon name="user" size={16} /> Profile</Link>
+                      <Link className="nav-link" to="/history"><Icon name="clock" size={16} /> Game history</Link>
+                      <Link className="nav-link" to="/wallet"><Icon name="wallet" size={16} /> Wallet</Link>
+                      <Link className="nav-link" to="/settings"><Icon name="settings" size={16} /> Settings</Link>
+                      {user.role === 'agent' && <Link className="nav-link" to="/agent"><Icon name="wallet" size={16} /> Agent</Link>}
+                    </>}
                     <button className="nav-link" style={{ width: '100%', border: 0, background: 'transparent', textAlign: 'left' }}
                       onClick={() => void logout().then(() => navigate('/'))}>Log out</button>
                   </div>
@@ -149,17 +158,16 @@ export function Layout() {
         </div>
         {mobileOpen && (
           <div className="container mobile-nav" aria-label="Mobile navigation">
-            {NAV.map((item) => <NavLink key={item.to} to={item.to} className="nav-link"><Icon name={item.icon} size={16} />{item.label}</NavLink>)}
+            {user?.role === 'admin' ? <Link className="nav-link" to="/admin"><Icon name="shield" size={16} />Admin dashboard</Link> : <>{NAV.map((item) => <NavLink key={item.to} to={item.to} className="nav-link"><Icon name={item.icon} size={16} />{item.label}</NavLink>)}
             <Link className="nav-link" to="/wallet"><Icon name="wallet" size={16} />Wallet</Link>
             <Link className="nav-link" to="/train"><Icon name="play" size={16} />Practice the engine</Link>
             <Link className="nav-link" to="/boards"><Icon name="board" size={16} />Board studio</Link>
             <Link className="nav-link" to="/help"><Icon name="help" size={16} />Help</Link>
-            {(user?.role === 'agent' || user?.role === 'admin') && <Link className="nav-link" to="/agent"><Icon name="wallet" size={16} />Agent</Link>}
-            {user?.role === 'admin' && <Link className="nav-link" to="/admin"><Icon name="shield" size={16} />Admin</Link>}
+            {user?.role === 'agent' && <Link className="nav-link" to="/agent"><Icon name="wallet" size={16} />Agent</Link>}</>}
           </div>
         )}
       </header>
-      <main className="site-main" id="main-content"><Outlet /></main>
+      <main className="site-main" id="main-content">{adminRouteBlocked ? <div className="container"><div className="card" role="status"><span className="loading" /> Opening Admin dashboard…</div></div> : <Outlet />}</main>
       <footer className="site-footer">
         <div className="container footer-grid">
           <div>

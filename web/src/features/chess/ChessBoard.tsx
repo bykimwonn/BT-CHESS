@@ -287,7 +287,7 @@ export function ChessBoard({
       </div>
 
       {keyboardMode && (
-        <div className="row-wrap keyboard-move-entry" role="group" aria-label="Keyboard move entry" style={{ marginTop: '.75rem' }}>
+        <div className="row-wrap board-keyboard keyboard-move-entry" role="group" aria-label="Keyboard move entry" style={{ marginTop: '.75rem' }}>
           <label className="sr-only" htmlFor="move-from">From square</label>
           <input id="move-from" className="input" style={{ width: 90 }} placeholder="e2" value={manualFrom}
             onChange={(e) => setManualFrom(e.target.value)} maxLength={2} autoComplete="off" />

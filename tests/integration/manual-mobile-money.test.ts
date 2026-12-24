@@ -22,6 +22,9 @@ test('manual mobile-money deposits are deduplicated, admin-reviewed and ledger c
  const adminClient=harness.client();await adminClient.login(admin.email,admin.password);
  const ownApproval=await player.post(`/api/admin/deposits/${created.body.id}/approve`,{confirm:true,reason:'player self approval'});
  assert.equal(ownApproval.status,403);
+ const settings=await adminClient.get('/api/admin/mobile-money/settings');assert.equal(settings.status,200);
+ const updated=await adminClient.put('/api/admin/mobile-money/settings',{operatorName:'Updated Operator',operatorNumber:'+263776544035',supportPhone:'+263783291237',supportEmail:'support@example.com',depositNotice:'Verified during active hours',withdrawalNotice:'Processed daily at midday'});
+ assert.equal(updated.status,200,JSON.stringify(updated.body));assert.equal(updated.body.operatorName,'Updated Operator');
  const queue=await adminClient.get('/api/admin/mobile-money/queue?search=MobilePlayer');
  assert.equal(queue.status,200,JSON.stringify(queue.body));assert.equal(queue.body.deposits.length,1);
  const approved=await adminClient.post(`/api/admin/deposits/${created.body.id}/approve`,{confirm:true,reason:'verified demo receipt reference'});

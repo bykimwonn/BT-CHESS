@@ -126,7 +126,7 @@ export function AnalysisPage() {
 
       <div className="board-stage">
         <div className="board-column">
-          <ChessBoard fen={current.fen} legalMoves={legalMoves} lastMove={lastMove} onMove={onMove}
+          <ChessBoard className="compact-board" fen={current.fen} legalMoves={legalMoves} lastMove={lastMove} onMove={onMove}
             onIllegal={(message) => toast.info('Illegal move', message)} arrows={arrows} allowArrows />
           <div className="card" style={{ marginTop: '1rem' }}>
             <div className="card-header"><h2 className="card-title">Moves &amp; notation</h2><span className="pill">Ply {replayPly} / {moves.length}</span></div>

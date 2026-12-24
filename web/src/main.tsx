@@ -15,6 +15,10 @@ const queryClient = new QueryClient({
   },
 });
 
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => { void navigator.serviceWorker.register('/sw.js').catch((error) => console.warn('App offline support could not initialize', error)); }, { once: true });
+}
+
 const root = document.getElementById('root');
 if (!root) throw new Error('Root element is missing');
 

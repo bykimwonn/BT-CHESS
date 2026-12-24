@@ -292,6 +292,7 @@ export function TrainPage() {
         <div className="board-column">
           <div className="train-player"><span className={`turn-dot ${phase === 'playing' && !isPlayerTurn ? 'live' : ''}`} aria-hidden="true" />{topLabel}</div>
           <ChessBoard
+            className="compact-board"
             fen={fen}
             orientation={playerIsWhite ? 'white' : 'black'}
             onMove={isPlayerTurn ? onPlayerMove : undefined}

@@ -32,7 +32,7 @@ export class AuthService {
   async publicUser(userId: string): Promise<PublicUser> {
     const result = await this.db.query<Row>(`
       SELECT u.id, u.username, u.role, u.status, u.email_verified, u.age_verified,
-             u.country, u.country_shared, u.timezone, u.timezone_shared,
+             u.country, u.country_shared, u.timezone, u.timezone_shared, u.must_change_password,
              u.account_currency, u.created_at, p.display_name, p.rating
       FROM users u JOIN profiles p ON p.user_id = u.id WHERE u.id = $1`, [userId]);
     const row = result.rows[0];
@@ -40,7 +40,7 @@ export class AuthService {
     return {
       id: String(row.id), username: String(row.username), displayName: String(row.display_name),
       role: row.role as 'player' | 'admin', status: String(row.status),
-      emailVerified: Boolean(row.email_verified), ageVerified: Boolean(row.age_verified),
+      emailVerified: Boolean(row.email_verified), ageVerified: Boolean(row.age_verified), mustChangePassword: Boolean(row.must_change_password),
       country: String(row.country),
       countryShared: Boolean(row.country_shared),
       timezone: Boolean(row.timezone_shared) ? String(row.timezone) : null,
@@ -252,14 +252,15 @@ export class AuthService {
 
   async changePassword(userId: string, current: string, next: string): Promise<void> {
     const password = passwordSchema.parse(next);
-    const result = await this.db.query<Row>('SELECT password_hash FROM users WHERE id = $1', [userId]);
+    const result = await this.db.query<Row>('SELECT password_hash, must_change_password FROM users WHERE id = $1', [userId]);
     if (!result.rows.length) throw notFound('Account not found');
     if (!await verifyPassword(String(result.rows[0].password_hash), current)) throw unauthorized('Current password is incorrect');
+    if (current === next) throw badRequest('Choose a new password that differs from your temporary password.');
     await this.db.query(
-      `UPDATE users SET password_hash = $1, updated_at = now() WHERE id = $2`,
+      `UPDATE users SET password_hash = $1, must_change_password = false, updated_at = now() WHERE id = $2`,
       [await hashPassword(password), userId],
     );
-    await this.revokeAllSessions(userId);
+    if (!Boolean(result.rows[0].must_change_password)) await this.revokeAllSessions(userId);
     await this.db.query(
       `INSERT INTO security_events (user_id, kind, detail) VALUES ($1,'password_changed','{}'::jsonb)`,
       [userId],

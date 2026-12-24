@@ -105,6 +105,7 @@ export interface PublicUser {
   status: string;
   emailVerified: boolean;
   ageVerified: boolean;
+  mustChangePassword?: boolean;
   country: string;
   countryShared: boolean;
   timezone: string | null;

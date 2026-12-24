@@ -19,10 +19,16 @@ export class ManualMobileMoneyService {
     private readonly eligibility: EligibilityService, private readonly auth: AuthService) {}
 
   enabled(): boolean { return env.mobileMoneyManualEnabled; }
-  publicConfig(): Record<string, unknown> {
-    return { enabled: this.enabled(), operatorNumber: env.mobileMoneyOperatorNumber, approvalWindowHours: env.mobileMoneyApprovalWindowHours,
-      payoutWindowHours: env.mobileMoneyPayoutWindowHours, mode: this.compliance.testMode ? 'test' : this.compliance.realMoneyEnabled ? 'real' : 'free',
-      realMoneyAllowed: this.compliance.realMoneyEnabled };
+  async publicConfig(): Promise<Record<string, unknown>> {
+    const result = await this.db.query<Row>("SELECT value FROM platform_config WHERE key='mobile_money_operator_details'");
+    const details = (result.rows[0]?.value ?? {}) as Record<string, unknown>;
+    return { enabled: this.enabled(), operatorName: details.operatorName ?? process.env.MOBILE_MONEY_OPERATOR_NAME ?? 'Bongani Tshuma', operatorNumber: details.operatorNumber ?? env.mobileMoneyOperatorNumber, supportPhone: details.supportPhone ?? process.env.MOBILE_MONEY_SUPPORT_PHONE ?? '+263783291237', supportEmail: details.supportEmail ?? process.env.MOBILE_MONEY_SUPPORT_EMAIL ?? 'bykimtann@gmail.com', depositNotice: details.depositNotice ?? process.env.MOBILE_MONEY_DEPOSIT_NOTICE ?? 'Verified within 10–30 minutes during active hours', withdrawalNotice: details.withdrawalNotice ?? process.env.MOBILE_MONEY_WITHDRAWAL_NOTICE ?? 'Processed daily at 12:00 PM and 6:00 PM', approvalWindowHours: env.mobileMoneyApprovalWindowHours,
+      payoutWindowHours: env.mobileMoneyPayoutWindowHours, mode: this.compliance.testMode ? 'test' : this.compliance.realMoneyEnabled ? 'real' : 'free', realMoneyAllowed: this.compliance.realMoneyEnabled };
+  }
+
+  async updateOperatorDetails(actorId: string, input: Record<string,string>): Promise<void> {
+    await this.db.query(`INSERT INTO platform_config (key,value,updated_by,updated_at,version) VALUES ('mobile_money_operator_details',$1::jsonb,$2,now(),1)
+      ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=now(),version=platform_config.version+1`, [JSON.stringify(input),actorId]);
   }
 
   private assertRequestAllowed(): boolean {

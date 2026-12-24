@@ -7,6 +7,7 @@ import { useAuth } from './AuthProvider';
 import { usePreferences } from './ThemeProvider';
 import { useSocket, useSocketEvent } from './SocketProvider';
 import { Icon } from '../components/Icon';
+import { InstallAppButton } from '../components/InstallAppButton';
 
 const NAV = [
   { to: '/play', label: 'Play', icon: 'board' },
@@ -78,7 +79,7 @@ function Notifications({ open, setOpen }: { open: boolean; setOpen: (open: boole
 }
 
 export function Layout() {
-  const { user, logout } = useAuth();
+  const { user, logout, refresh } = useAuth();
   const { theme, toggleTheme } = usePreferences();
   const { connectionState } = useSocket();
   const location = useLocation();
@@ -86,6 +87,10 @@ export function Layout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenu, setUserMenu] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [temporaryPassword, setTemporaryPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [passwordError, setPasswordError] = useState('');
+  const [passwordBusy, setPasswordBusy] = useState(false);
   useEffect(() => { setMobileOpen(false); setUserMenu(false); window.scrollTo({ top: 0, behavior: 'auto' }); }, [location.pathname, location.hash]);
 
   return (
@@ -104,6 +109,7 @@ export function Layout() {
             </NavLink>)}
           </nav>
           <div className="header-actions">
+            <InstallAppButton />
             {user && <span className={`pill ${connectionState === 'connected' ? 'pill-success' : connectionState === 'reconnecting' ? 'pill-accent' : 'pill-danger'}`} title="Real-time connection">
               <span aria-hidden="true">●</span> {connectionState === 'connected' ? 'Live' : connectionState === 'reconnecting' ? 'Reconnecting' : connectionState === 'connecting' ? 'Connecting' : 'Offline'}
             </span>}
@@ -168,6 +174,7 @@ export function Layout() {
           Rookstone Arena is a software implementation, not legal advice. Real-money competitions remain disabled until independently verified authorisation. Stockfish is GPL-3.0 licensed.
         </div>
       </footer>
+      {user?.mustChangePassword && <div className="modal-backdrop" role="presentation"><section className="modal card" role="dialog" aria-modal="true" aria-labelledby="temporary-password-title"><h2 id="temporary-password-title">Change your temporary password</h2><p className="small soft">Set a strong new password before using administrator, wallet, or game actions.</p><form className="stack" onSubmit={(event)=>{event.preventDefault();setPasswordError('');setPasswordBusy(true);void api('/auth/change-password',{method:'POST',body:{currentPassword:temporaryPassword,newPassword}}).then(async()=>{await refresh();navigate('/admin',{replace:true});}).catch((error:unknown)=>setPasswordError(error instanceof Error?error.message:'Password change failed')).finally(()=>setPasswordBusy(false));}}><label className="field"><span className="field-label">Temporary password</span><input className="input" type="password" required autoComplete="current-password" value={temporaryPassword} onChange={e=>setTemporaryPassword(e.target.value)} /></label><label className="field"><span className="field-label">New strong password</span><input className="input" type="password" required minLength={12} autoComplete="new-password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} /></label>{passwordError&&<p className="alert alert-danger">{passwordError}</p>}<button className="btn btn-primary" disabled={passwordBusy||!newPassword||newPassword===temporaryPassword}>{passwordBusy?'Updating…':'Change password and continue'}</button></form></section></div>}
     </div>
   );
 }

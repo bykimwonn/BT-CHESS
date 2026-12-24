@@ -90,6 +90,7 @@ export class TestClient {
   get<T = any>(urlPath: string, options?: { mfaCode?: string; headers?: Record<string, string> }) { return this.request<T>('GET', urlPath, undefined, options); }
   post<T = any>(urlPath: string, body?: unknown, options?: { mfaCode?: string; headers?: Record<string, string> }) { return this.request<T>('POST', urlPath, body, options); }
   patch<T = any>(urlPath: string, body?: unknown, options?: { mfaCode?: string; headers?: Record<string, string> }) { return this.request<T>('PATCH', urlPath, body, options); }
+  put<T = any>(urlPath: string, body?: unknown, options?: { mfaCode?: string; headers?: Record<string, string> }) { return this.request<T>('PUT', urlPath, body, options); }
   delete<T = any>(urlPath: string, body?: unknown, options?: { mfaCode?: string; headers?: Record<string, string> }) { return this.request<T>('DELETE', urlPath, body, options); }
 
   fork(base: string): TestClient {

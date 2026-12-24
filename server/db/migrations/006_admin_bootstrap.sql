@@ -1,0 +1,2 @@
+ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT false;
+INSERT INTO platform_config (key,value) VALUES ('mobile_money_operator_details', '{"operatorName":"Bongani Tshuma","operatorNumber":"+263776544035","supportPhone":"+263783291237","supportEmail":"bykimtann@gmail.com","depositNotice":"Verified within 10–30 minutes during active hours","withdrawalNotice":"Processed daily at 12:00 PM and 6:00 PM"}'::jsonb) ON CONFLICT (key) DO NOTHING;

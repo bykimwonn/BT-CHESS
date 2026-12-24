@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatMoney } from '@shared/contracts';
@@ -36,6 +36,7 @@ export function AdminPage() {
   const [agentForm, setAgentForm] = useState({ usernameOrEmail: '', code: '', name: '', location: '', voucherLimit: '1000', dailyDepositLimit: '5000', dailyPayoutLimit: '5000' });
   const [remitForm, setRemitForm] = useState<{ agentId: string; amount: string; reference: string } | null>(null);
   const [tellerCode, setTellerCode] = useState('');
+  const [operatorDetails,setOperatorDetails]=useState({operatorName:'Bongani Tshuma',operatorNumber:'+263776544035',supportPhone:'+263783291237',supportEmail:'bykimtann@gmail.com',depositNotice:'Verified within 10–30 minutes during active hours',withdrawalNotice:'Processed daily at 12:00 PM and 6:00 PM'});
 
   const production = import.meta.env.PROD;
   const mfaReady = mfaEnabled ? mfaCode.length === 6 : !production;
@@ -75,6 +76,8 @@ export function AdminPage() {
   const deposits = useQuery({ queryKey: ['admin', 'deposits', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/deposits'), enabled: mfaReady && tab === 'providers' });
   const withdrawals = useQuery({ queryKey: ['admin', 'withdrawals', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/withdrawals'), enabled: mfaReady && tab === 'providers' });
   const mobileMoneyQueue = useQuery({queryKey:['admin','mobile-money',search,mfaReady],queryFn:()=>adminApi<{deposits:Array<Record<string,any>>;withdrawals:Array<Record<string,any>>}>(`/admin/mobile-money/queue?search=${encodeURIComponent(search)}`),enabled:mfaReady&&tab==='mobile-money'});
+  const mobileMoneySettings=useQuery({queryKey:['admin','mobile-money-settings',mfaReady],queryFn:()=>adminApi<typeof operatorDetails>('/admin/mobile-money/settings'),enabled:mfaReady&&tab==='mobile-money'});
+  useEffect(()=>{if(mobileMoneySettings.data)setOperatorDetails(mobileMoneySettings.data);},[mobileMoneySettings.data]);
   const providerEvents = useQuery({ queryKey: ['admin', 'provider-events', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/provider-events'), enabled: mfaReady && tab === 'providers' });
   const emailStatus = useQuery({ queryKey: ['admin', 'email', mfaReady], queryFn: () => adminApi<Record<string, any>>('/admin/email'), enabled: mfaReady && tab === 'providers' });
   const cashAgents = useQuery({ queryKey: ['admin', 'cash-agents', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/cash-agents'), enabled: mfaReady && tab === 'agents' });
@@ -199,6 +202,7 @@ export function AdminPage() {
       </div>}
 
       {mfaReady && tab === 'mobile-money' && <div className="stack">
+        <section className="card"><h2 className="card-title">Operator Payment Details</h2><p className="card-subtitle">Saved immediately and shown to players without redeploying.</p><form className="grid-2" onSubmit={e=>{e.preventDefault();setBusy(true);void adminApi('/admin/mobile-money/settings',{method:'PUT',body:operatorDetails}).then(()=>{toast.success('Operator details saved');void queryClient.invalidateQueries({queryKey:['admin','mobile-money-settings']});void queryClient.invalidateQueries({queryKey:['manual-mobile-money-config']});}).catch(err=>toast.error('Could not save details',errorMessage(err))).finally(()=>setBusy(false));}}>{([['operatorName','Operator name'],['operatorNumber','EcoCash / InnBucks number'],['supportPhone','Contact phone'],['supportEmail','Support email'],['depositNotice','Deposit window notice'],['withdrawalNotice','Withdrawal window notice']] as const).map(([key,label])=><label className="field" key={key}><span className="field-label">{label} *</span><input className="input" required value={operatorDetails[key]} onChange={e=>setOperatorDetails(v=>({...v,[key]:e.target.value}))}/></label>)}<button className="btn btn-primary" disabled={busy}>Save operator details</button></form></section>
         <section className="card"><div className="card-header"><div><h2 className="card-title">Manual Mobile Money Queue</h2><p className="card-subtitle">Verify external receipts/payouts before approving. Every decision is locked, journaled and audited.</p></div><span className="pill">{(mobileMoneyQueue.data?.deposits.length??0)+(mobileMoneyQueue.data?.withdrawals.length??0)} pending</span></div>
           <input className="input" placeholder="Search code, name, phone or username" aria-label="Search mobile money requests" value={search} onChange={e=>setSearch(e.target.value)} />
           {mobileMoneyQueue.error&&<ErrorState message={errorMessage(mobileMoneyQueue.error)} retry={()=>void mobileMoneyQueue.refetch()} />}

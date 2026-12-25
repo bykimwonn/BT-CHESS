@@ -4,7 +4,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from './app/ToastProvider';
 import { ThemeProvider } from './app/ThemeProvider';
 import { AuthProvider } from './app/AuthProvider';
-import { SocketProvider } from './app/SocketProvider';
 import { App } from './app/App';
 import './styles/app.css';
 
@@ -23,17 +22,15 @@ const root = document.getElementById('root');
 if (!root) throw new Error('Root element is missing');
 
 // StrictMode is intentionally not used: double-mounting Web Workers and
-// authenticated WebSocket connections would create misleading reconnections.
+// authenticated polling requests would duplicate work during development.
 createRoot(root).render(
   <QueryClientProvider client={queryClient}>
     <ToastProvider>
       <ThemeProvider>
         <AuthProvider>
-          <SocketProvider>
-            <BrowserRouter>
-              <App />
-            </BrowserRouter>
-          </SocketProvider>
+          <BrowserRouter>
+            <App />
+          </BrowserRouter>
         </AuthProvider>
       </ThemeProvider>
     </ToastProvider>

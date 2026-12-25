@@ -62,6 +62,7 @@ export class ManualMobileMoneyService {
 
   async requestDeposit(userId: string, input: RequestInput): Promise<Row> {
     const testMode = this.assertRequestAllowed();
+    if (!testMode) await this.eligibility.assertRealMoneyEligible(userId);
     const data = this.validate(input);
     const code = data.approvalCode?.trim();
     if (!code) throw badRequest('Enter the mobile-money transaction reference shown on your receipt.');
@@ -85,6 +86,7 @@ export class ManualMobileMoneyService {
   async requestWithdrawal(userId: string, input: RequestInput): Promise<Row> {
     const testMode = this.assertRequestAllowed();
     if (testMode) throw forbidden('Demo/test credits have no cash value and cannot be withdrawn.');
+    await this.eligibility.assertRealMoneyEligible(userId);
     const data = this.validate(input);
     const payoutReference = `MMO-${uuid().replaceAll('-','').slice(0,16).toUpperCase()}`;
     const id = uuid();

@@ -115,7 +115,14 @@ async function playMove(page, from, to) {
 }
 
 async function overflow(page) {
-  return page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
+  return page.evaluate(() => {
+    const innerWidth = window.innerWidth;
+    const offenders = [...document.querySelectorAll('body *')].map((el) => {
+      const rect = el.getBoundingClientRect();
+      return { tag: el.tagName, className: typeof el.className === 'string' ? el.className : '', text: (el.textContent ?? '').trim().slice(0, 50), left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width) };
+    }).filter((el) => el.width > 0 && el.right > innerWidth + 1).slice(0, 5);
+    return { scrollWidth: document.documentElement.scrollWidth, innerWidth, offenders };
+  });
 }
 
 async function run() {
@@ -207,9 +214,9 @@ async function run() {
     const providerStatus = await pageA.evaluate(async () => (await fetch('/api/status')).json());
     check('free chess is independent of configured payment providers',
       providerStatus.providerHealth.every((provider) => provider.configured === false));
-    await pageA.locator('header .pill').filter({ hasText: /Live/ }).waitFor({ timeout: 20_000 });
-    await pageB.locator('header .pill').filter({ hasText: /Live/ }).waitFor({ timeout: 20_000 });
-    check('both browsers established authenticated WebSocket connections', true);
+    await pageA.getByRole('button', { name: /Find a game/i }).waitFor({ timeout: 10_000 });
+    await pageB.getByRole('button', { name: /Find a game/i }).waitFor({ timeout: 10_000 });
+    check('both browsers are ready to use authenticated HTTP game and matchmaking APIs', true);
 
     // Private invitation must work in a different authenticated browser session.
     await pageA.getByRole('button', { name: /Create challenge/i }).first().click();
@@ -276,7 +283,7 @@ async function run() {
     await playMove(blackPage, 'e7', 'e5');
     await whitePage.locator('.move-list').getByText('e5', { exact: true }).waitFor({ timeout: 15_000 });
     const moveListAfterTwoMoves = await whitePage.locator('.move-list').innerText();
-    check('two legal moves synchronised through Socket.IO in real browsers',
+    check('two legal moves synchronised through authoritative HTTP polling in real browsers',
       /e4/.test(moveListAfterTwoMoves) && /e5/.test(moveListAfterTwoMoves), { moveListAfterTwoMoves });
     const localA = await pageA.getByTestId('viewer-local-time').innerText();
     const localB = await pageB.getByTestId('viewer-local-time').innerText();
@@ -285,7 +292,7 @@ async function run() {
     await whitePage.reload({ waitUntil: 'domcontentloaded' });
     await whitePage.locator('.move-list').getByText('e5', { exact: true }).waitFor({ timeout: 15_000 });
     const fenAfterReload = await whitePage.locator('input[aria-label="Forsyth-Edwards Notation"]').inputValue();
-    check('reconnection restores authoritative game state',
+    check('reload restores authoritative polled game state',
       fenBeforeReload === fenAfterReload && / e4 e5|1\. e4 e5/.test(await whitePage.locator('textarea[aria-label="Portable Game Notation"]').inputValue()),
       { fenBeforeReload, fenAfterReload });
 
@@ -424,7 +431,7 @@ async function run() {
     await playMove(whitePage, 'g1', 'f3');
     await blackPage.locator('.move-list').getByText('Nf3', { exact: true }).waitFor({ timeout: 20_000 });
     const postRestartMoves = await blackPage.locator('.move-list').innerText();
-    check('moves still synchronise over Socket.IO after a real API restart', /Nf3/.test(postRestartMoves), { postRestartMoves });
+    check('moves still synchronise through HTTP polling after a real API restart', /Nf3/.test(postRestartMoves), { postRestartMoves });
 
     // Resigning ends the game for both players, publishes the result and rates
     // the game with FIDE arithmetic: both are new to the list (K = 40), so a

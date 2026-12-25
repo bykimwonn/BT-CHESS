@@ -198,6 +198,27 @@ try {
   }
 
   // -------------------------------------------------------------------------
+  // 2c. Vercel's system URL supplies an origin for deployments that have not
+  //     configured a custom canonical PUBLIC_ORIGIN yet.
+  // -------------------------------------------------------------------------
+  const portVercel = takePort();
+  const vercelEnv = baseEnv(portVercel, { VERCEL_PROJECT_PRODUCTION_URL: 'btchess.vercel.app' });
+  delete vercelEnv.PUBLIC_ORIGIN;
+  delete vercelEnv.CORS_ORIGINS;
+  const onVercel = start(process.execPath, ['server.js'], vercelEnv);
+  try {
+    const portOpenMs = await waitForPort(portVercel);
+    const ready = await waitForReady(portVercel);
+    assert.equal(ready.body.status, 'ok');
+    assert.match(onVercel.log, /"publicOriginSource":"platform"/);
+    assert.match(onVercel.log, /"publicOrigin":"https:\/\/btchess\.vercel\.app"/);
+    results.push(`platform origin derived from VERCEL_PROJECT_PRODUCTION_URL (port ${portOpenMs} ms)`);
+    await stop(onVercel);
+  } finally {
+    if (onVercel.exitCode === null) onVercel.kill('SIGKILL');
+  }
+
+  // -------------------------------------------------------------------------
   // 3. Missing build fails immediately, without a runtime build.
   // -------------------------------------------------------------------------
   const emptyDir = mkdtempSync(path.join(os.tmpdir(), 'rookstone-empty-'));

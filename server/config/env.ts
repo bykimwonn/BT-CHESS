@@ -13,12 +13,18 @@ const int = (value: string | undefined, fallback: number) => {
   return Number.isFinite(parsed) ? Math.trunc(parsed) : fallback;
 };
 const trimOrigin = (value: string) => value.trim().replace(/\/+$/, '');
-/** Render injects its own public URL, so a missing PUBLIC_ORIGIN is recoverable there. */
+/** Hosting platforms may provide a deployment URL when PUBLIC_ORIGIN is omitted. */
 const platformOrigin = (() => {
   const renderUrl = trimOrigin(process.env.RENDER_EXTERNAL_URL ?? '');
   if (renderUrl) return renderUrl;
   const renderHost = (process.env.RENDER_EXTERNAL_HOSTNAME ?? '').trim();
-  return renderHost ? `https://${renderHost}` : '';
+  if (renderHost) return `https://${renderHost}`;
+  // Vercel provides VERCEL_PROJECT_PRODUCTION_URL for production and
+  // VERCEL_URL for a deployment/preview. Custom domains should still set an
+  // explicit PUBLIC_ORIGIN so links and origin validation use the canonical URL.
+  const vercelHost = (process.env.VERCEL_PROJECT_PRODUCTION_URL ?? process.env.VERCEL_URL ?? '').trim();
+  if (!vercelHost) return '';
+  return /^https:\/\//i.test(vercelHost) ? trimOrigin(vercelHost) : `https://${vercelHost.replace(/\/+$/, '')}`;
 })();
 const publicOriginOverride = trimOrigin(process.env.PUBLIC_ORIGIN ?? '');
 const corsOriginsOverride = (process.env.CORS_ORIGINS ?? '').trim();
@@ -36,7 +42,7 @@ const publicOriginSource: PublicOriginSource =
 //   3. SMTP_HOST/PORT/...    any other SMTP server
 const emailProviderRaw = (process.env.EMAIL_PROVIDER ?? '').trim().toLowerCase();
 const emailProvider: EmailProvider =
-  emailProviderRaw === 'gmail' || emailProviderRaw === 'smtp' || emailProviderRaw === 'none'
+  emailProviderRaw === 'gmail' || emailProviderRaw === 'smtp' || emailProviderRaw === 'resend' || emailProviderRaw === 'none'
     ? emailProviderRaw
     : process.env.SMTP_URL ? 'smtp'
       : process.env.SMTP_HOST ? 'smtp'
@@ -56,7 +62,7 @@ const emailFrom = emailFromExplicit
   || (smtpUser ? `Rookstone Arena <${smtpUser}>` : 'Rookstone Arena <no-reply@example.invalid>');
 const emailReplyTo = (process.env.EMAIL_REPLY_TO ?? '').trim();
 
-export type EmailProvider = 'gmail' | 'smtp' | 'none';
+export type EmailProvider = 'gmail' | 'smtp' | 'resend' | 'none';
 
 export interface EmailSettings {
   provider: EmailProvider;
@@ -67,6 +73,7 @@ export interface EmailSettings {
   requireTls: boolean;
   user: string;
   pass: string;
+  apiKey: string;
   from: string;
   fromExplicit: boolean;
   replyTo: string;
@@ -100,6 +107,7 @@ export const env = {
     requireTls: bool(process.env.SMTP_REQUIRE_TLS),
     user: smtpUser,
     pass: smtpPass,
+    apiKey: (process.env.RESEND_API_KEY ?? '').trim(),
     from: emailFrom,
     fromExplicit: !!emailFromExplicit,
     replyTo: emailReplyTo,

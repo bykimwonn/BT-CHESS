@@ -88,7 +88,9 @@ export async function openDatabase(options: { databaseUrl?: string; driver?: 'po
     if (!url) throw new Error('DATABASE_URL is required for the postgres driver');
     const pool = new pg.Pool({
       connectionString: url,
-      max: Number(process.env.DB_POOL_SIZE ?? 12),
+      // Serverless instances are short-lived and multiply across concurrent requests;
+      // keep each warm Vercel function's pool deliberately small.
+      max: Number(process.env.DB_POOL_SIZE ?? (process.env.VERCEL ? 2 : 12)),
       ssl: /sslmode=require/.test(url) ? { rejectUnauthorized: true } : undefined,
     });
     return new PgDatabase(pool);

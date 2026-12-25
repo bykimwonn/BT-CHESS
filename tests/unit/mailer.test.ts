@@ -18,10 +18,41 @@ const settings = (overrides: Partial<EmailSettings> = {}): EmailSettings => ({
   requireTls: false,
   user: 'player@gmail.com',
   pass: 'abcd efgh ijkl mnop',
+  apiKey: '',
   from: 'Rookstone Arena <player@gmail.com>',
   fromExplicit: true,
   replyTo: '',
   ...overrides,
+});
+
+test('Resend is configured with a server-side API key and valid sender without SMTP', () => {
+  const resend = settings({ provider: 'resend', apiKey: 're_test_key', host: '', user: '', pass: '', from: 'Rookstone Arena <no-reply@rookstone.example>' });
+  assert.deepEqual(emailProblems(resend), []);
+  const missingKey = emailProblems({ ...resend, apiKey: '' });
+  assert.ok(missingKey.some((problem) => /RESEND_API_KEY/.test(problem)));
+});
+
+test('Resend sends through HTTPS without exposing its API key in the request body', async () => {
+  const resend = settings({ provider: 'resend', apiKey: 're_test_secret', host: '', user: '', pass: '', from: 'Rookstone Arena <no-reply@rookstone.example>' });
+  const mailer = new Mailer(silent, resend);
+  const originalFetch = globalThis.fetch;
+  let requestHeaders: HeadersInit | undefined;
+  let requestBody = '';
+  globalThis.fetch = (async (_input: URL | RequestInfo, init?: RequestInit) => {
+    requestHeaders = init?.headers;
+    requestBody = String(init?.body ?? '');
+    return new Response(JSON.stringify({ id: 'mail_123' }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  try {
+    const result = await mailer.send('user@example.com', 'Verify', 'Click link', '<p>Click link</p>');
+    assert.equal(result.delivered, true);
+    assert.equal(result.messageId, 'mail_123');
+    assert.equal(new Headers(requestHeaders).get('authorization'), 'Bearer re_test_secret');
+    assert.ok(!requestBody.includes('re_test_secret'));
+    assert.match(requestBody, /user@example.com/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('a valid Gmail App Password configuration has no problems', () => {

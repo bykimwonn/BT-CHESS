@@ -2,61 +2,72 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GameSnapshot } from '@shared/contracts';
 import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../app/AuthProvider';
-import { useSocket, useSocketEvent } from '../../app/SocketProvider';
 
 interface ChatMessage { username: string; text: string; at: string }
-interface PendingMove { resolve: (snapshot: GameSnapshot) => void; reject: (error: Error) => void; expectedVersion: number; timer: number }
 
 export function useGame(gameId: string) {
   const { user } = useAuth();
-  const { connected, emit } = useSocket();
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [replayPly, setReplayPly] = useState<number | null>(null);
   const [pendingMove, setPendingMove] = useState(false);
+  const [apiReachable, setApiReachable] = useState(false);
   const serverOffset = useRef(0);
-  const pending = useRef(new Map<string, PendingMove>());
+  const pollInFlight = useRef(false);
 
   const refresh = useCallback(async () => {
+    if (pollInFlight.current) return null;
+    pollInFlight.current = true;
     try {
       const next = await api<GameSnapshot>(`/games/${gameId}`);
       serverOffset.current = Date.parse(next.serverTime) - Date.now();
       setSnapshot(next);
       setError(null);
+      setApiReachable(true);
       return next;
     } catch (err) {
       setError(errorMessage(err));
+      setApiReachable(false);
       throw err;
-    } finally { setLoading(false); }
+    } finally {
+      setLoading(false);
+      pollInFlight.current = false;
+    }
   }, [gameId]);
 
-  useEffect(() => { void refresh().catch(() => undefined); }, [refresh]);
+  useEffect(() => {
+    if (!user || snapshot?.status !== 'active') return;
+    const heartbeat = () => { void api(`/games/${gameId}/presence`, { method: 'POST', body: {} }).catch(() => undefined); };
+    heartbeat();
+    const timer = window.setInterval(heartbeat, 5_000);
+    return () => window.clearInterval(timer);
+  }, [gameId, user?.id, snapshot?.status]);
 
   useEffect(() => {
-    if (!connected) return;
-    void emit('game:join', { gameId }).catch((err) => setError(errorMessage(err)));
-  }, [connected, gameId, emit]);
+    let stopped = false;
+    let timer = 0;
+    const poll = async () => {
+      try { await refresh(); } catch { /* keep retrying while this view is mounted */ }
+      if (!stopped) timer = window.setTimeout(poll, snapshot?.status === 'active' ? 1200 : 5000);
+    };
+    void poll();
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [refresh, snapshot?.status]);
 
-  useSocketEvent<GameSnapshot>('game:state', (next) => {
-    if (next.id !== gameId) return;
-    serverOffset.current = Date.parse(next.serverTime) - Date.now();
-    setSnapshot(next);
-    for (const [nonce, waiter] of pending.current) {
-      if (next.version > waiter.expectedVersion || next.status !== 'active') {
-        window.clearTimeout(waiter.timer);
-        pending.current.delete(nonce);
-        waiter.resolve(next);
-      }
-    }
-  });
-  useSocketEvent<ChatMessage & { gameId: string }>('game:chat', (message) => {
-    if (message.gameId === gameId) setChat((list) => [...list.slice(-49), message]);
-  });
-  useSocketEvent<{ gameId: string }>('game:terminal', (event) => {
-    if (event.gameId === gameId) void refresh().catch(() => undefined);
-  });
+  useEffect(() => {
+    let stopped = false;
+    const loadChat = async () => {
+      try {
+        const data = await api<{ items: ChatMessage[] }>(`/games/${gameId}/chat`);
+        if (!stopped) setChat(data.items);
+      } catch { /* chat is ancillary to the board */ }
+    };
+    void loadChat();
+    const timer = window.setInterval(() => { void loadChat(); }, 2500);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [gameId]);
 
   const [clockTick, setClockTick] = useState(0);
   useEffect(() => {
@@ -74,67 +85,45 @@ export function useGame(gameId: string) {
       else black = Math.max(0, black - elapsed);
     }
     return { white, black };
-    // clockTick is intentionally read to recompute on each interval.
+    // clockTick intentionally triggers local display countdown between polls.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snapshot, clockTick]);
-
-  useEffect(() => () => {
-    for (const waiter of pending.current.values()) {
-      window.clearTimeout(waiter.timer);
-      waiter.reject(new Error('Game view was closed'));
-    }
-    pending.current.clear();
-  }, []);
 
   const submitMove = useCallback(async (from: string, to: string, promotion?: string) => {
     if (!snapshot) throw new Error('Game state is not loaded');
     const nonce = crypto.randomUUID();
     setPendingMove(true);
     try {
-      const promise = new Promise<GameSnapshot>((resolve, reject) => {
-        const timer = window.setTimeout(() => {
-          pending.current.delete(nonce);
-          reject(new Error('The server did not acknowledge the move in time; refresh the game.'));
-        }, 10_000);
-        pending.current.set(nonce, { resolve, reject, expectedVersion: snapshot.version, timer });
+      const result = await api<{ snapshot: GameSnapshot }>(`/games/${gameId}/moves`, {
+        method: 'POST', body: { gameId, version: snapshot.version, from, to, promotion, nonce },
       });
-      const payload = { gameId, version: snapshot.version, from, to, promotion, nonce };
-      if (connected) {
-        await emit('game:move', payload).catch(async (err) => {
-          window.clearTimeout(pending.current.get(nonce)?.timer);
-          pending.current.delete(nonce);
-          await refresh().catch(() => undefined);
-          throw new Error(errorMessage(err));
-        });
-      } else {
-        const result = await api<{ snapshot: GameSnapshot }>(`/games/${gameId}/moves`, { method: 'POST', body: payload });
-        window.clearTimeout(pending.current.get(nonce)?.timer);
-        pending.current.delete(nonce);
-        serverOffset.current = Date.parse(result.snapshot.serverTime) - Date.now();
-        setSnapshot(result.snapshot);
-        return result.snapshot;
-      }
-      return await promise;
+      serverOffset.current = Date.parse(result.snapshot.serverTime) - Date.now();
+      setSnapshot(result.snapshot);
+      setError(null);
+      return result.snapshot;
+    } catch (err) {
+      await refresh().catch(() => undefined);
+      const message = errorMessage(err);
+      setError(message);
+      throw new Error(message);
     } finally { setPendingMove(false); }
-  }, [snapshot, connected, emit, gameId, refresh]);
+  }, [snapshot, gameId, refresh]);
 
-  const action = useCallback(async (event: string, restPath: string, payload: Record<string, unknown> = {}) => {
+  const action = useCallback(async (restPath: string, payload: Record<string, unknown> = {}) => {
     try {
-      if (connected) await emit(event, { gameId, ...payload });
-      else await api(`/games/${gameId}/${restPath}`, { method: 'POST', body: payload });
+      await api(`/games/${gameId}/${restPath}`, { method: 'POST', body: payload });
       await refresh();
     } catch (err) { setError(errorMessage(err)); throw err; }
-  }, [connected, emit, gameId, refresh]);
+  }, [gameId, refresh]);
 
-  const resign = useCallback(() => action('game:resign', 'resign'), [action]);
-  const offerDraw = useCallback(() => action('game:draw-offer', 'draw-offer'), [action]);
-  const answerDraw = useCallback((accept: boolean) => action('game:draw-answer', 'draw-answer', { accept }), [action]);
-  const claimDraw = useCallback(() => action('game:claim-draw', 'claim-draw'), [action]);
-
+  const resign = useCallback(() => action('resign'), [action]);
+  const offerDraw = useCallback(() => action('draw-offer'), [action]);
+  const answerDraw = useCallback((accept: boolean) => action('draw-answer', { accept }), [action]);
+  const claimDraw = useCallback(() => action('claim-draw'), [action]);
   const sendChat = useCallback(async (text: string) => {
-    if (!connected) throw new Error('Chat requires a live connection');
-    await emit('game:chat', { gameId, text });
-  }, [connected, emit, gameId]);
+    const message = await api<ChatMessage>(`/games/${gameId}/chat`, { method: 'POST', body: { text } });
+    setChat((list) => [...list.slice(-49), message]);
+  }, [gameId]);
 
   const viewerColor = useMemo(() => {
     if (!snapshot || !user) return null;
@@ -157,7 +146,7 @@ export function useGame(gameId: string) {
   return {
     snapshot, loading, error, refresh, chat, clocks: displayClocks,
     submitMove, pendingMove, resign, offerDraw, answerDraw, claimDraw, sendChat,
-    viewerColor, isSpectator, isMyTurn, connected,
+    viewerColor, isSpectator, isMyTurn, connected: apiReachable,
     orientation: (viewerColor ?? 'white') as 'white' | 'black',
     replayPly, setReplayPly, replayFen, replayUciMoves,
   };

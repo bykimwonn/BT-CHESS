@@ -1,6 +1,6 @@
 # Testing and verification
 
-Final verification date: **26 October 2026 (UTC)**. All commands below exited **0** in the workspace.
+Final verification date: **18 December 2026 (UTC)**. `npm test` and the explicit Vercel handler typecheck exited **0** in the workspace.
 
 ## Commands
 
@@ -17,8 +17,8 @@ npm run test:unit
 npm run test:integration
 npm run test:ui
 npm run test:e2e
-npm run test:browser
 npm run test:deploy
+npm run test:browser
 ```
 
 `test:browser` first runs `build:server` and `build:web`, then launches a real Chromium binary from `@sparticuz/chromium` via `playwright-core`.
@@ -27,19 +27,19 @@ npm run test:deploy
 
 | Suite | Runner / result | Count |
 | --- | --- | --- |
-| Unit | `tsx --test tests/unit/*.test.ts` — 87 pass, 0 fail | 87 tests |
-| Integration | `tsx --test tests/integration/*.test.ts` — 30 pass, 0 fail | 30 tests |
+| Unit | `tsx --test tests/unit/*.test.ts` — 90 pass, 0 fail | 90 tests |
+| Integration | `tsx --test tests/integration/*.test.ts` — 36 pass, 0 fail | 36 tests |
 | UI | `vitest run --config vitest.config.ts` — 9 files, 30 pass, 0 fail | 30 tests |
 | Server E2E | `tsx tests/e2e.ts` — `ok: true` | 21 checks |
-| Browser | real Chromium + production bundle — `ok: true` | 56 checks |
-| Deployment | `node tests/deploy-entrypoint.mjs` — passes | 8 checks |
+| Browser | real Chromium + production bundle — `ok: true` | 54 checks |
+| Deployment | `node tests/deploy-entrypoint.mjs` — passes | 9 checks |
 | Typecheck | `tsc --noEmit -p server/tsconfig.json && tsc --noEmit -p web/tsconfig.json` | 0 errors |
 | Production build | TypeScript server + Vite web bundle | 0 errors |
 | Clean install | `npm ci` in a fresh copy of the repository | exit 0; postinstall vendored GPL Stockfish assets |
 
-Combined: **147 automated test cases**, **85 end-to-end/browser/deployment assertions**, with **0 failures** in the final run.
+Combined: **156 automated test cases**, **84 end-to-end/browser/deployment assertions**, with **0 failures** in the final run.
 
-The deployment suite runs the exact stale host command `node server.js` against the compiled server and asserts the port opens in well under the 60-second platform scan window (observed: 362 ms bound, 3.1 s ready), that `/api/health` is 200 only when ready and reports its database driver, and that `SIGTERM` shuts down cleanly. It asserts incomplete production configuration keeps the port bound and returns 503 listing every missing setting instead of crash-looping, that `RENDER_EXTERNAL_URL` supplies the public origin when `PUBLIC_ORIGIN` is unset, that a missing build exits 1 with actionable guidance and performs no runtime build, that the install-phase build exists, is idempotent, can be skipped, never breaks a production-only install and is copied into Docker's dependency layer; and that `engines`, `.node-version`, `render.yaml` and `start` stay pinned to the verified runtime.
+The deployment suite runs the exact stale host command `node server.js` against the compiled server and asserts the port opens in well under the 60-second platform scan window (observed: 362 ms bound, 3.1 s ready), that `/api/health` is 200 only when ready and reports its database driver, and that `SIGTERM` shuts down cleanly. It asserts incomplete production configuration keeps the port bound and returns 503 listing every missing setting instead of crash-looping, that `RENDER_EXTERNAL_URL` and `VERCEL_PROJECT_PRODUCTION_URL` supply the public origin when `PUBLIC_ORIGIN` is unset, that a missing build exits 1 with actionable guidance and performs no runtime build, that the install-phase build exists, is idempotent, can be skipped, never breaks a production-only install and is copied into Docker's dependency layer; and that `engines`, `.node-version`, `render.yaml` and `start` stay pinned to the verified runtime.
 
 ## What each suite proves
 

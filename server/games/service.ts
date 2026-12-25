@@ -186,7 +186,7 @@ export class GameService {
       color: m.color as 'w' | 'b', clockMs: Number(m.clock_ms), createdAt: String(m.created_at),
     }));
     const chess = makeChess(game.current_fen);
-    const last = history.at(-1);
+    const last = history[history.length - 1];
     const whiteClock = game.current_fen.split(' ')[1] === 'w' && game.status === 'active'
       ? clockRemaining(game) : Number(game.white_clock_ms);
     const blackClock = game.current_fen.split(' ')[1] === 'b' && game.status === 'active'

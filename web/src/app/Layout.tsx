@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import type { NotificationView, PlatformStatus } from '@shared/contracts';
 import { api } from '../lib/api';
 import { useAuth } from './AuthProvider';
 import { usePreferences } from './ThemeProvider';
-import { useSocket, useSocketEvent } from './SocketProvider';
 import { Icon } from '../components/Icon';
 import { InstallAppButton } from '../components/InstallAppButton';
 
@@ -43,14 +42,12 @@ function StatusBanner() {
 
 function Notifications({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => void }) {
   const { user } = useAuth();
-  const queryClient = useQueryClient();
   const { data, refetch } = useQuery({
     queryKey: ['notifications'],
     queryFn: () => api<{ items: NotificationView[]; unread: number }>('/notifications'),
     enabled: !!user,
-    refetchInterval: 60_000,
+    refetchInterval: 20_000,
   });
-  useSocketEvent('notification:new', () => { void refetch(); void queryClient.invalidateQueries({ queryKey: ['wallet'] }); });
   if (!user) return null;
   const unread = data?.unread ?? 0;
   return (
@@ -81,7 +78,6 @@ function Notifications({ open, setOpen }: { open: boolean; setOpen: (open: boole
 export function Layout() {
   const { user, logout, refresh, mfaEnabled } = useAuth();
   const { theme, toggleTheme } = usePreferences();
-  const { connectionState } = useSocket();
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -115,9 +111,6 @@ export function Layout() {
           </nav>
           <div className="header-actions">
             <InstallAppButton />
-            {user && <span className={`pill ${connectionState === 'connected' ? 'pill-success' : connectionState === 'reconnecting' ? 'pill-accent' : 'pill-danger'}`} title="Real-time connection">
-              <span aria-hidden="true">●</span> {connectionState === 'connected' ? 'Live' : connectionState === 'reconnecting' ? 'Reconnecting' : connectionState === 'connecting' ? 'Connecting' : 'Offline'}
-            </span>}
             <button className="btn btn-icon btn-ghost" onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
               <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={19} />
             </button>

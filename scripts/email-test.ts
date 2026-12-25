@@ -1,5 +1,5 @@
 /**
- * Send a real test email through the configured SMTP transport.
+ * Send a real test email through the configured email provider (SMTP or Resend).
  *
  *   npm run email:test -- you@gmail.com
  *
@@ -23,7 +23,7 @@ async function main(): Promise<void> {
 
   console.log('Email configuration');
   console.log(`  provider : ${env.email.provider}`);
-  console.log(`  host     : ${env.email.host || '(from SMTP_URL)'}:${env.email.port} ${env.email.secure ? '(implicit TLS)' : '(STARTTLS)'}`);
+  console.log(`  endpoint : ${env.email.provider === 'resend' ? 'Resend HTTPS API' : `${env.email.host || '(from SMTP_URL)'}:${env.email.port} ${env.email.secure ? '(implicit TLS)' : '(STARTTLS)'}`}`);
   console.log(`  user     : ${env.email.user || '(none)'}`);
   console.log(`  from     : ${env.email.from}`);
   const problems = emailProblems(env.email);
@@ -34,10 +34,10 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  console.log('\nOpening an SMTP session…');
+  console.log(`\n${env.email.provider === 'resend' ? 'Checking Resend configuration…' : 'Opening an SMTP session…'}`);
   const verified = await mailer.verify();
   if (!verified.ok) {
-    console.error(`SMTP handshake failed: ${verified.reason}`);
+    console.error(`Email provider check failed: ${verified.reason}`);
     process.exit(1);
   }
   console.log('SMTP handshake and authentication succeeded.');
@@ -47,7 +47,7 @@ async function main(): Promise<void> {
     console.error(`\nDelivery failed: ${delivery.reason}`);
     process.exit(1);
   }
-  console.log(`\nTest message accepted by the SMTP server (message id ${delivery.messageId ?? 'unknown'}).`);
+  console.log(`\nTest message accepted by ${env.email.provider === 'resend' ? 'Resend' : 'the SMTP server'} (message id ${delivery.messageId ?? 'unknown'}).`);
   console.log(`Check ${to} — including the spam folder — and confirm the sender is ${env.email.from}.`);
 }
 

@@ -508,6 +508,20 @@ export class CompetitionService {
     return { ...outcome, quote };
   }
 
+  async matchTicketStatus(userId: string): Promise<{ status: 'queued' | 'matched' | 'cancelled' | 'expired' | null; ticketId?: string; gameId?: string }> {
+    const result = await this.db.query<Row>(
+      `SELECT id, status, matched_game_id FROM matchmaking_tickets WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      [userId],
+    );
+    const row = result.rows[0];
+    if (!row) return { status: null };
+    return {
+      status: row.status as 'queued' | 'matched' | 'cancelled' | 'expired',
+      ticketId: String(row.id),
+      gameId: row.matched_game_id ? String(row.matched_game_id) : undefined,
+    };
+  }
+
   async cancelMatchTicket(userId: string): Promise<void> {
     await this.db.query(
       `UPDATE matchmaking_tickets SET status = 'cancelled' WHERE user_id = $1 AND status = 'queued'`, [userId],

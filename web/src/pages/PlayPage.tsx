@@ -8,7 +8,6 @@ import {
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
-import { useSocket, useSocketEvent } from '../app/SocketProvider';
 import { Modal } from '../components/Modal';
 import { Icon } from '../components/Icon';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
@@ -79,7 +78,6 @@ function StakePicker({ stake, setStake, competitionsEnabled }: { stake: number; 
 
 export function PlayPage() {
   const { user } = useAuth();
-  const { connected, emit } = useSocket();
   const toast = useToast();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -89,6 +87,7 @@ export function PlayPage() {
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [queued, setQueued] = useState<{ ticketId: string; timeControl: TimeControl } | null>(null);
+  const [waitingChallengeId, setWaitingChallengeId] = useState<string | null>(null);
   const [timeControl, setTimeControl] = useState<TimeControl>({ ...TIME_PRESETS.blitz });
   const [createTimeControl, setCreateTimeControl] = useState<TimeControl>({ ...TIME_PRESETS.rapid });
   const [stake, setStake] = useState(0);
@@ -113,7 +112,19 @@ export function PlayPage() {
   const challenges = useQuery({
     queryKey: ['challenges', queryString],
     queryFn: () => api<{ items: ChallengeView[]; total: number; limit: number; offset: number }>(`/challenges?${queryString}`),
-    refetchInterval: 20_000,
+    refetchInterval: 5_000,
+  });
+  const queueStatus = useQuery({
+    queryKey: ['matchmaking-status', queued?.ticketId],
+    queryFn: () => api<{ status: 'queued' | 'matched' | 'cancelled' | 'expired' | null; gameId?: string }>('/matchmaking'),
+    enabled: !!queued,
+    refetchInterval: queued ? 2_000 : false,
+  });
+  const waitingChallenge = useQuery({
+    queryKey: ['challenge-status', waitingChallengeId],
+    queryFn: () => api<ChallengeView>(`/challenges/${waitingChallengeId}`),
+    enabled: !!waitingChallengeId,
+    refetchInterval: waitingChallengeId ? 2_000 : false,
   });
   const quickQuote = useQuote({ context: 'matchmaking', timeControl, stakeCents: stake, ratingRange });
   const createQuote = useQuote({ context: 'challenge', kind, opponentUsername: kind === 'direct' ? opponent : undefined, timeControl: createTimeControl, stakeCents: createStake, ratingRange });
@@ -130,21 +141,31 @@ export function PlayPage() {
   });
 
   useEffect(() => {
-    if (!connected) return;
-    void emit('challenge:subscribe', {}).catch(() => undefined);
-  }, [connected, emit]);
+    const challenge = waitingChallenge.data;
+    if (challenge?.status === 'matched' && challenge.gameId) {
+      setWaitingChallengeId(null);
+      toast.success('Opponent found', 'Opening your game.');
+      navigate(`/game/${challenge.gameId}`);
+    }
+  }, [waitingChallenge.data, toast, navigate]);
+
+  useEffect(() => {
+    const result = queueStatus.data;
+    if (!queued || !result) return;
+    if (result.status === 'matched' && result.gameId) {
+      setQueued(null);
+      toast.success('Match found', 'Opening your game.');
+      navigate(`/game/${result.gameId}`);
+    } else if (result.status === 'cancelled' || result.status === 'expired') {
+      setQueued(null);
+      toast.info('Matchmaking ended', 'Your queue entry is no longer active.');
+    }
+  }, [queueStatus.data, queued, toast, navigate]);
 
   const refetchAll = () => {
     void queryClient.invalidateQueries({ queryKey: ['challenges'] });
     void queryClient.invalidateQueries({ queryKey: ['platform-status'] });
   };
-  useSocketEvent('challenge:created', refetchAll);
-  useSocketEvent('challenge:updated', refetchAll);
-  useSocketEvent<{ gameId: string }>('matchmaking:found', (event) => {
-    setQueued(null);
-    toast.success('Match found', 'Two authenticated players are connected. Opening the board.');
-    navigate(`/game/${event.gameId}`);
-  });
 
   const quickMatch = async () => {
     if (!user) { navigate('/auth?next=/play'); return; }
@@ -186,6 +207,7 @@ export function PlayPage() {
         },
       });
       setCreating(false);
+      setWaitingChallengeId(result.challenge.id);
       setInviteUrl(result.inviteUrl);
       toast.success('Challenge created', result.inviteUrl ? 'Share the private invitation to invite a real opponent.' : 'It now appears in the live lobby.');
       refetchAll();
@@ -242,7 +264,7 @@ export function PlayPage() {
             </div>
             {challenges.isLoading && <div className="empty-state"><span className="loading" /> Loading live challenges…</div>}
             {challenges.error && <ErrorState message={errorMessage(challenges.error)} retry={() => void challenges.refetch()} />}
-            {challenges.data?.items.length === 0 && <EmptyState title="No open challenges yet">Create one or join quick match. The lobby is updated in real time when another real account posts a challenge.</EmptyState>}
+            {challenges.data?.items.length === 0 && <EmptyState title="No open challenges yet">Create one or join quick match. The lobby refreshes automatically every few seconds when players post challenges.</EmptyState>}
             <div className="stack">
               {challenges.data?.items.map((challenge) => (
                 <article className="card challenge-card" key={challenge.id}>
@@ -279,7 +301,7 @@ export function PlayPage() {
               {stake > 0 && quickQuote.data && <QuoteDisclosure quote={quickQuote.data} showAccept accepted={termsAccepted} onAccept={setTermsAccepted} />}
               {stake > 0 && quickQuote.isLoading && <span className="loading" />}
               {queued ? (
-                <div className="alert alert-warning"><strong>Waiting in queue.</strong><div className="small">No opponent exists yet. Ticket {queued.ticketId.slice(0, 8)}. You will be redirected when a real player matches.</div>
+                <div className="alert alert-warning"><strong>Waiting in queue.</strong><div className="small">No opponent exists yet. Ticket {queued.ticketId.slice(0, 8)}. The queue is checked automatically and you will be redirected when a real player matches.</div>
                   <button className="btn btn-sm" style={{ marginTop: '.5rem' }} onClick={() => void api('/matchmaking', { method: 'DELETE' }).then(() => setQueued(null))}>Cancel queue</button></div>
               ) : (
                 <button className="btn btn-primary btn-block" onClick={() => void quickMatch()} disabled={busy}>{busy ? <span className="loading" /> : <Icon name="play" size={16} />} Find a game</button>

@@ -1,0 +1,56 @@
+import type { AppContext } from './context.js';
+
+export interface MaintenanceRun {
+  skipped: boolean;
+  timedOutGames: number;
+  abandonedGames: number;
+  challengesExpired: number;
+  ticketsExpired: number;
+  cashItemsExpired: number;
+  settlements: Awaited<ReturnType<AppContext['settlement']['settlePending']>> | null;
+  payments: Awaited<ReturnType<AppContext['payments']['reconcilePending']>> | null;
+}
+
+/**
+ * One durable maintenance pass for an external scheduler. The transaction-scoped
+ * advisory lock prevents overlapping serverless invocations; individual business
+ * operations retain their own idempotency and ledger invariants.
+ */
+const skippedRun = (): MaintenanceRun => ({
+  skipped: true, timedOutGames: 0, abandonedGames: 0, challengesExpired: 0,
+  ticketsExpired: 0, cashItemsExpired: 0, settlements: null, payments: null,
+});
+
+async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
+    const timedOut = await ctx.games.checkTimeouts();
+    const abandoned = await ctx.games.checkAbandonment();
+    const [challengesExpired, ticketsExpired, cashItemsExpired] = await Promise.all([
+      ctx.competition.expireChallenges(),
+      ctx.competition.cleanupTickets(),
+      ctx.cash.expireStale(),
+    ]);
+    const settlements = await ctx.settlement.settlePending();
+    const payments = await ctx.payments.reconcilePending();
+    return {
+      skipped: false,
+      timedOutGames: timedOut.stateGameIds.length,
+      abandonedGames: abandoned.stateGameIds.length,
+      challengesExpired,
+      ticketsExpired,
+      cashItemsExpired: cashItemsExpired.expired,
+      settlements,
+      payments,
+    };
+}
+
+export async function runMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
+  // PGlite integration tests have no concurrent serverless invocations and its
+  // transaction wrapper is not re-entrant; production PostgreSQL uses the lock.
+  if (ctx.db.driver !== 'postgres') return executeMaintenance(ctx);
+  return ctx.db.transaction(async (tx) => {
+    const lock = await tx.query<{ acquired: boolean }>(
+      'SELECT pg_try_advisory_xact_lock(727002) AS acquired',
+    );
+    return lock.rows[0]?.acquired ? executeMaintenance(ctx) : skippedRun();
+  });
+}

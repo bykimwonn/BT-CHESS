@@ -1,9 +1,5 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import http from 'node:http';
-import express, { type Express } from 'express';
-import cors from 'cors';
-import helmet from 'helmet';
+import type { Express } from 'express';
 import { Server as SocketServer } from 'socket.io';
 import { env, assertProductionSafety, ConfigurationError } from './config/env.js';
 import { openDatabase, type Database } from './db/client.js';
@@ -12,8 +8,8 @@ import { createContext } from './services/context.js';
 import { bootstrapDefaultAdmin } from './auth/bootstrap-admin.js';
 import { createLogger } from './services/logger.js';
 import { RealtimeService } from './games/realtime.js';
-import { createApiRouter, apiErrorHandler } from './http/routes.js';
-import { corsOptions, socketOriginCallback } from './http/origins.js';
+import { createHttpApp } from './http/app.js';
+import { socketOriginCallback } from './http/origins.js';
 
 type BootPhase = 'starting' | 'ready' | 'error';
 
@@ -125,6 +121,7 @@ async function main(): Promise<void> {
     const migrations = await runMigrations(db);
     await bootstrapDefaultAdmin(db, process.env.DEFAULT_ADMIN_EMAIL ?? 'bykimtann@gmail.com', process.env.DEFAULT_ADMIN_PASSWORD ?? '');
     ctx = createContext(db, log);
+    ctx.games.useDurablePresence = true;
 
     const emailStatus = ctx.mailer.status();
     if (!emailStatus.configured) {
@@ -134,59 +131,7 @@ async function main(): Promise<void> {
       );
     }
 
-    const app = express();
-    app.disable('x-powered-by');
-    app.set('trust proxy', env.trustProxy);
-    app.use(helmet({
-      contentSecurityPolicy: {
-        useDefaults: false,
-        directives: {
-          defaultSrc: ["'self'"],
-          baseUri: ["'self'"],
-          objectSrc: ["'none'"],
-          scriptSrc: ["'self'", "'wasm-unsafe-eval'"],
-          workerSrc: ["'self'", 'blob:'],
-          styleSrc: ["'self'", "'unsafe-inline'"],
-          imgSrc: ["'self'", 'data:', 'blob:'],
-          fontSrc: ["'self'", 'data:'],
-          connectSrc: ["'self'", 'ws:', 'wss:'],
-          formAction: ["'self'"],
-        },
-      },
-      crossOriginEmbedderPolicy: false,
-      crossOriginOpenerPolicy: false,
-      crossOriginResourcePolicy: false,
-      frameguard: false,
-      hsts: env.isProduction ? { maxAge: 15_768_000, includeSubDomains: true, preload: false } : false,
-    }));
-    app.use(cors(corsOptions));
-    app.use((req, res, next) => {
-      const started = Date.now();
-      res.on('finish', () => {
-        if (req.path.startsWith('/api') || req.path.startsWith('/socket.io')) {
-          log.info({ method: req.method, path: req.path, status: res.statusCode, durationMs: Date.now() - started }, 'http request');
-        }
-      });
-      next();
-    });
-
-    // Provider callbacks need the exact raw bytes for signature verification.
-    app.use('/api/payments/webhook', express.text({ type: '*/*', limit: '256kb' }));
-    app.use(express.json({ limit: '256kb' }));
-    app.use('/api', createApiRouter(ctx));
-    app.use('/api', (_req, res) => res.status(404).json({ error: { code: 'not_found', message: 'API endpoint not found' } }));
-
-    const webRoot = path.join(env.root, 'dist', 'web');
-    if (fs.existsSync(path.join(webRoot, 'index.html'))) {
-      app.use(express.static(webRoot, { index: false, maxAge: env.isProduction ? '1h' : 0, setHeaders: (res, filePath) => {
-        if (filePath.endsWith('.wasm')) res.setHeader('Content-Type', 'application/wasm');
-      } }));
-      app.get('*', (_req, res) => res.sendFile(path.join(webRoot, 'index.html')));
-    } else {
-      app.get('/', (_req, res) => res.type('text/plain').send(
-        'Rookstone Arena API is running. Build the React client with `npm run build:web` or run `npm run dev`.'));
-    }
-    app.use(apiErrorHandler);
+    const app = createHttpApp(ctx, log);
 
     // Socket.IO attaches to the already-listening server and preserves the
     // bootstrap dispatcher for every non-/socket.io request.

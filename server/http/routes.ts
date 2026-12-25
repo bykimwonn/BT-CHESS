@@ -11,6 +11,7 @@ import {
 } from '../../shared/validation.js';
 import { env } from '../config/env.js';
 import type { AppContext } from '../services/context.js';
+import type { Row } from '../db/client.js';
 import { audit } from '../services/audit.js';
 import { AppError, badRequest, forbidden, notFound, unauthorized } from '../services/errors.js';
 import { uuid } from '../services/ids.js';
@@ -44,6 +45,7 @@ const updateProfileSchema = z.object({
   birthYear: z.number().int().min(1900).max(new Date().getUTCFullYear()).nullable().optional(),
 });
 const notificationReadSchema = z.object({ id: z.string().uuid() });
+const gameChatSchema = z.object({ text: z.string().trim().min(1).max(300) });
 const disputeSchema = z.object({ reason: z.string().trim().min(8).max(200), detail: z.string().trim().max(2000).default('') });
 const analysisSchema = z.object({
   fen: z.string().trim().min(20).max(120),
@@ -323,7 +325,50 @@ export function createApiRouter(ctx: AppContext): Router {
   // ----------------------------------------------------------- public chess
   router.get('/games/:id', wrap(async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
+    // Serverless requests replace the process-local timeout worker: adjudicate
+    // this game's expired clock while serving authoritative state.
+    await ctx.games.adjudicateTimeout(id);
     res.json(await ctx.games.getSnapshot(id, (req as AuthedRequest).auth?.id ?? null));
+  }));
+  router.post('/games/:id/presence', protectedRoute, wrap(async (req, res) => {
+    const gameId = z.string().uuid().parse(req.params.id);
+    const userId = user(req).id;
+    await ctx.games.recordPresence(gameId, userId);
+    await ctx.games.checkAbandonment();
+    res.json({ ok: true });
+  }));
+  router.get('/games/:id/chat', authMiddleware, wrap(async (req, res) => {
+    const gameId = z.string().uuid().parse(req.params.id);
+    const userId = user(req).id;
+    const member = await db.query('SELECT id FROM games WHERE id = $1 AND (white_id = $2 OR black_id = $2)', [gameId, userId]);
+    if (!member.rows.length) throw forbidden('Only players may view game chat');
+    const result = await db.query<Row>(
+      `SELECT u.username, m.text, m.created_at AS at FROM game_chat_messages m
+       JOIN users u ON u.id = m.user_id WHERE m.game_id = $1
+       ORDER BY m.created_at DESC LIMIT 50`, [gameId],
+    );
+    res.json({ items: result.rows.reverse().map((row) => ({ username: String(row.username), text: String(row.text), at: new Date(String(row.at)).toISOString() })) });
+  }));
+  router.post('/games/:id/chat', protectedRoute, wrap(async (req, res) => {
+    const gameId = z.string().uuid().parse(req.params.id);
+    const userId = user(req).id;
+    const { text } = gameChatSchema.parse(req.body);
+    const message = await db.transaction(async (tx) => {
+      const member = await tx.query('SELECT id FROM games WHERE id = $1 AND (white_id = $2 OR black_id = $2)', [gameId, userId]);
+      if (!member.rows.length) throw forbidden('Only players may chat in a game');
+      await tx.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [userId]);
+      const recent = await tx.query<{ count: string }>(
+        `SELECT count(*)::text AS count FROM game_chat_messages WHERE user_id = $1 AND created_at > now() - interval '5 seconds'`, [userId],
+      );
+      if (Number(recent.rows[0]?.count ?? 0) >= 5) throw forbidden('Chat is rate limited; wait a few seconds');
+      const inserted = await tx.query<Row>(
+        `INSERT INTO game_chat_messages (id, game_id, user_id, text) VALUES ($1,$2,$3,$4) RETURNING created_at`,
+        [uuid(), gameId, userId, text],
+      );
+      const name = await tx.query<Row>('SELECT username FROM users WHERE id = $1', [userId]);
+      return { username: String(name.rows[0]?.username ?? 'Player'), text, at: new Date(String(inserted.rows[0].created_at)).toISOString() };
+    });
+    res.status(201).json(message);
   }));
   router.get('/games/:id/pgn', wrap(async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
@@ -690,6 +735,9 @@ export function createApiRouter(ctx: AppContext): Router {
     await ctx.competition.cancelChallenge(user(req).id, id);
     await ctx.realtime?.emitChallenge(id, 'updated');
     res.json({ ok: true });
+  }));
+  router.get('/matchmaking', protectedRoute, wrap(async (req, res) => {
+    res.json(await ctx.competition.matchTicketStatus(user(req).id));
   }));
   router.post('/matchmaking', protectedRoute, wrap(async (req, res) => {
     const result = await ctx.competition.createMatchTicket(user(req).id, matchmakingSchema.parse(req.body));

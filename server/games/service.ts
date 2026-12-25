@@ -82,6 +82,8 @@ function canForceMate(fen: string, color: 'w' | 'b'): boolean {
 
 export class GameService {
   presence: PresenceTracker = { isConnected: () => false };
+  /** Use durable heartbeats instead of process-local Socket.IO presence. */
+  useDurablePresence = false;
 
   constructor(
     private readonly db: Database,
@@ -160,13 +162,19 @@ export class GameService {
       SELECT u.id, u.username, u.country, u.country_shared, u.timezone, u.timezone_shared,
              p.rating FROM users u JOIN profiles p ON p.user_id = u.id
       WHERE u.id IN ($1,$2)`, [game.white_id, game.black_id]);
+    const durableConnected = this.useDurablePresence
+      ? new Set((await tx.query<{ user_id: string }>(
+        `SELECT user_id FROM game_presence WHERE game_id = $1 AND last_seen_at > now() - interval '20 seconds'`, [game.id],
+      )).rows.map((row) => String(row.user_id)))
+      : null;
+    const isConnected = (id: string) => durableConnected ? durableConnected.has(id) : this.presence.isConnected(id);
     const seat = (id: string): PlayerSeat => {
       const row = players.rows.find((r) => String(r.id) === id);
       const shared = Boolean(row?.country_shared);
       const timezoneShared = Boolean(row?.timezone_shared);
       return {
         userId: id, username: String(row?.username ?? 'Unknown'), rating: Number(row?.rating ?? 1500),
-        connected: this.presence.isConnected(id),
+        connected: isConnected(id),
         country: shared ? String(row?.country ?? 'ZZ') : undefined,
         countryShared: shared,
         timezone: timezoneShared ? String(row?.timezone ?? 'UTC') : null,
@@ -206,7 +214,7 @@ export class GameService {
       drawOfferBy: game.draw_offer_by,
       inCheck: chess.isCheck(),
       competition: game.terms ?? null,
-      connection: this.presence.isConnected(viewerId ?? '') ? 'connected' : 'offline',
+      connection: viewerId && isConnected(viewerId) ? 'connected' : 'offline',
       legalMoves: game.status === 'active' ? allLegalUci(chess) : [],
     };
   }
@@ -596,6 +604,33 @@ export class GameService {
     );
   }
 
+  async recordPresence(gameId: string, userId: string): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const game = await this.lockGame(tx, gameId);
+      this.assertPlayer(userId, game);
+      await tx.query(
+        `INSERT INTO game_presence (game_id,user_id,last_seen_at) VALUES ($1,$2,now())
+         ON CONFLICT (game_id,user_id) DO UPDATE SET last_seen_at = now()`, [gameId, userId],
+      );
+      if (game.status !== 'active') return;
+      const connected = new Set((await tx.query<{ user_id: string }>(
+        `SELECT user_id FROM game_presence WHERE game_id = $1 AND last_seen_at > now() - interval '20 seconds'`, [gameId],
+      )).rows.map((row) => String(row.user_id)));
+      const white = connected.has(String(game.white_id));
+      const black = connected.has(String(game.black_id));
+      if (white && black) {
+        await tx.query('UPDATE games SET disconnect_deadline = NULL WHERE id = $1', [gameId]);
+        if (game.clock_paused) {
+          await tx.query('UPDATE games SET clock_paused = FALSE, paused_at = NULL, turn_started_at = now(), version = version + 1 WHERE id = $1', [gameId]);
+        }
+      } else {
+        await tx.query(
+          `UPDATE games SET disconnect_deadline = COALESCE(disconnect_deadline, now() + interval '90 seconds') WHERE id = $1`, [gameId],
+        );
+      }
+    });
+  }
+
   async clearDisconnectDeadline(gameId: string): Promise<void> {
     await this.db.query('UPDATE games SET disconnect_deadline = NULL WHERE id = $1 AND status = $2', [gameId, 'active']);
   }
@@ -667,8 +702,13 @@ export class GameService {
       await this.db.transaction(async (tx) => {
         const locked = await this.lockGame(tx, String(game.id));
         if (locked.status !== 'active') return;
-        const white = this.presence.isConnected(String(game.white_id));
-        const black = this.presence.isConnected(String(game.black_id));
+        const durable = this.useDurablePresence
+          ? new Set((await tx.query<{ user_id: string }>(
+            `SELECT user_id FROM game_presence WHERE game_id = $1 AND last_seen_at > now() - interval '20 seconds'`, [game.id],
+          )).rows.map((row) => String(row.user_id)))
+          : null;
+        const white = durable ? durable.has(String(game.white_id)) : this.presence.isConnected(String(game.white_id));
+        const black = durable ? durable.has(String(game.black_id)) : this.presence.isConnected(String(game.black_id));
         if (white && black) {
           await tx.query('UPDATE games SET disconnect_deadline = NULL WHERE id = $1', [game.id]);
           return;

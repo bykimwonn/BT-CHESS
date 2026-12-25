@@ -1,0 +1,36 @@
+# Vercel migration plan
+
+## Target architecture
+
+- **Vercel** serves the React app and short-lived HTTP API functions.
+- **Supabase PostgreSQL** remains the canonical database. Use its pooler / transaction-safe connection mode for functions; do not use a local database or a direct connection that exhausts the project's connection limit.
+- **Vercel Functions + short polling** replace the persistent Socket.IO dependency for client updates. The browser submits every move/action/chat message through the authenticated HTTP API and periodically fetches authoritative game/queue state. Polling may add latency and function invocations, but it avoids keeping untrusted client broadcasts authoritative. Supabase Realtime can be added later as a private notification/presence optimization, never as the source of truth for moves, wallet updates, or ledger entries.
+- **Resend HTTPS API** delivers verification, password-reset, and security messages. The server-side `RESEND_API_KEY` stays in Vercel's encrypted environment variables. The sender domain must be verified with Resend.
+
+This is the preferred all-managed path for this codebase. Simply deploying the current Node server to Vercel is not sufficient: the app currently opens an HTTP listener, attaches a persistent Socket.IO server, keeps in-memory connection/presence/rate state, and starts process-local maintenance timers. Those assumptions do not carry over to short-lived serverless functions. Do not deploy the current entrypoint as if it were a Vercel function or let each function instance run migrations/bootstrap jobs.
+
+## Migration order and safeguards
+
+1. **Keep the current behavior while preparing deployment.** Configure Vercel preview/production environment variables, Supabase PostgreSQL connectivity, and Resend sender credentials. Keep the app in Free mode and all cash rails disabled until separate legal and provider activation checks are complete.
+2. **Extract an HTTP-only application factory.** Separate Express router construction from `listen()`, Socket.IO attachment, startup migrations, admin bootstrap, and timers. Build Vercel request handlers around that factory with bounded database pools and per-request context. Run migrations as a single controlled release task, not on concurrent cold starts.
+3. **Move recurring work out of process memory.** Replace maintenance timers with scheduled, authenticated jobs. Each job must be idempotent, protected against overlap, and auditable; no scheduled function may silently settle or modify the ledger outside existing business rules.
+4. **Replace Socket.IO.** Use authenticated HTTP actions and bounded polling for game snapshots and matchmaking status. Chat is persisted in PostgreSQL with player-membership checks and per-user throttling. Clock expiry is adjudicated from PostgreSQL timestamps when an authoritative game snapshot is requested or a move is submitted. Presence/abandonment behavior still needs a durable serverless design; do not imply that every client is live-connected until that is implemented.
+5. **Verify and cut over gradually.** Test auth/session cookies, CSRF, origin checks, rate limits, WebSocket/realtime authorization, database concurrency, payments, ledger reconciliation, admin MFA, email delivery, and cold-start behavior. Run previews and a controlled smoke test before changing production DNS or disabling the existing deployment.
+
+## Email on Vercel
+
+Use `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and an `EMAIL_FROM` address on a sender domain verified with Resend. Configure these only in Vercel's Environment Variables UI/secret manager; never put the key in Git, a URL, client-side variables, or chat. Send a test email and verify the real inbox before treating email verification as operational. The code's configuration check only confirms that a key and sender are present; it does not prove inbox delivery.
+
+## Identity and age checks
+
+Moving hosting does not itself verify identity or age. Keep identity and age as blocking eligibility requirements. Add a compliant, approved verification vendor only after its supported jurisdictions, age/identity checks, webhook signature verification, retention/deletion practices, and legal terms are reviewed. Provider callbacks must be authenticated and should record only the minimum verification result/reference required; do not accept self-declared age, email verification, or user-uploaded ID as provider verification.
+
+## Implementation status
+
+The HTTP application has been extracted into a listener-free factory, and a Vercel catch-all API function plus Vite static output configuration are in place. The existing long-running Node entrypoint still uses the same factory and retains Socket.IO for non-Vercel deployments. The browser's board actions, persistent player-only chat, and matchmaking status now use authenticated HTTP requests and polling; clock timeouts are checked from server/database state when the board is read.
+
+For a Vercel deployment with no custom domain configured yet, the server can derive its initial origin from `VERCEL_PROJECT_PRODUCTION_URL`; preview environments can use `VERCEL_URL`. Set `PUBLIC_ORIGIN` explicitly when using a custom domain so email links and origin checks use that canonical address.
+
+The protected `GET /api/cron/maintenance` handler runs game timeout/abandonment checks, lobby expirations, pending settlement recovery, and payment reconciliation. It requires a 32+ character `CRON_SECRET` bearer token and uses a PostgreSQL transaction-scoped advisory lock to skip overlapping runs. Configure a scheduler that calls it at an operationally appropriate cadence; do not assume the Vercel plan supports frequent cron intervals. Keep the secret only in the server environment. The handler is integration-tested, but production scheduling and monitoring are not yet configured.
+
+This is not yet a production-ready Vercel deployment. The Vercel function intentionally does not start Socket.IO, migrations, admin bootstrap, or recurring timers. Durable presence heartbeats and timeout-on-read now cover active board status and abandoned games; they are exercised by integration tests. The protected maintenance handler exists but still needs a real scheduler, secret, and production verification. The BTCHESS Supabase project has migrations 001–008 applied; 007/008 were applied through the Supabase connector and their checksums recorded in the application's `schema_migrations` table. The BTCHESS Vercel project has been created with Vite build settings and fail-closed Free-mode environment flags, but it has no Git deployment, database connection string, session secret, email credentials, CRON_SECRET, or public deployment URL. The Supabase database currently has one admin account with MFA enabled; its production sign-in and recovery still need an operational smoke test. Do not deploy until the missing secrets have been provisioned safely, the maintenance schedule is configured and verified, and the deployment has passed an end-to-end smoke test.

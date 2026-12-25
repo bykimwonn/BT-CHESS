@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { EligibilityView, PlatformStatus } from '@shared/contracts';
 import { browserTimeZone, countryOptions, formatLocalDateTime, isValidTimeZone } from '@shared/countries';
@@ -11,15 +11,16 @@ import { PageHeader } from '../components/PageHeader';
 import { ConfirmDialog } from '../components/Modal';
 import { Icon } from '../components/Icon';
 
-type Tab = 'account' | 'security' | 'preferences' | 'international' | 'responsible' | 'compliance';
+type Tab = 'account' | 'verification' | 'security' | 'preferences' | 'international' | 'responsible' | 'compliance';
 
 export function SettingsPage() {
   const { user, logout, refresh, setMfaEnabled, mfaEnabled } = useAuth();
   const prefs = usePreferences();
   const toast = useToast();
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<Tab>('account');
+  const [tab, setTab] = useState<Tab>(() => location.hash === '#verification' ? 'verification' : 'account');
   const [profile, setProfile] = useState({ displayName: user?.displayName ?? '', bio: '', avatarUrl: '', birthYear: '' });
   const [password, setPassword] = useState({ current: '', next: '', confirm: '' });
   const [mfa, setMfa] = useState<{ secret: string; otpauthUrl: string } | null>(null);
@@ -38,13 +39,17 @@ export function SettingsPage() {
   const status = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
   const sessions = useQuery({ queryKey: ['sessions'], queryFn: () => api<{ items: Array<Record<string, unknown>> }>('/auth/sessions'), enabled: tab === 'security' });
   const restrictions = useQuery({ queryKey: ['restrictions'], queryFn: () => api<{ items: Array<Record<string, unknown>> }>('/responsible-play/restrictions'), enabled: tab === 'responsible' });
-  const eligibility = useQuery({ queryKey: ['me-international'], queryFn: () => api<EligibilityView>('/me/international'), enabled: tab === 'international' });
+  const eligibility = useQuery({ queryKey: ['me-international'], queryFn: () => api<EligibilityView>('/me/international'), enabled: tab === 'international' || tab === 'verification' });
   const mobileMoneyQuery = useQuery({ queryKey: ['mobile-money-profile'], enabled: Boolean(user), queryFn: () => api<{legal_name:string;mobile_money_number:string;mobile_money_provider:'ecocash'|'innbucks'}>('/me/mobile-money') });
   const me = useQuery({
     queryKey: ['me'],
     enabled: Boolean(user),
     queryFn: () => api<{ display_name?: string; bio?: string; avatar_url?: string | null; birth_year?: number | null }>('/me'),
   });
+
+  useEffect(() => {
+    if (location.hash === '#verification') setTab('verification');
+  }, [location.hash]);
 
   useEffect(() => {
     if (!mobileMoneyQuery.data) return;
@@ -189,7 +194,7 @@ export function SettingsPage() {
     <div className="container">
       <PageHeader eyebrow="Account" title="Settings" description="Manage your profile, security, board preferences, responsible-play controls and compliance information." />
       <div className="tabs" role="tablist" aria-label="Settings sections">
-        {(['account', 'security', 'preferences', 'international', 'responsible', 'compliance'] as Tab[]).map((value) => (
+        {(['account', 'verification', 'security', 'preferences', 'international', 'responsible', 'compliance'] as Tab[]).map((value) => (
           <button key={value} className={`tab ${tab === value ? 'active' : ''}`} role="tab" aria-selected={tab === value} onClick={() => setTab(value)}>{value}</button>
         ))}
       </div>
@@ -221,6 +226,22 @@ export function SettingsPage() {
             <p className="tiny muted" style={{ marginBottom: 0 }}>Real-money competitions require provider-verified 18+ status. A self-declared birth date is not sufficient.</p>
           </div>
         </aside>
+      </div>}
+
+      {tab === 'verification' && <div className="split" id="verification">
+        <section className="card"><div className="card-header"><div><h2 className="card-title">Identity &amp; age verification</h2><p className="card-subtitle">Real-money access requires independent provider verification. Self-declared age or uploading a file here is not verification.</p></div></div>
+          {eligibility.isLoading&&<div className="small muted"><span className="loading"/> Checking verification status…</div>}
+          {eligibility.error&&<div className="alert alert-warning">Could not load your current eligibility status. <button className="btn btn-sm" onClick={()=>void eligibility.refetch()}>Retry</button></div>}
+          {eligibility.data&&<div className="stack">
+            <div className={`alert ${user?.emailVerified?'alert-success':'alert-warning'}`}><strong>Email:</strong> {user?.emailVerified?'Verified':'Not verified'}{!user?.emailVerified&&<button className="btn btn-sm" disabled={busy} onClick={()=>void sendVerificationEmail()}>Send verification email</button>}</div>
+            <div className={`alert ${user?.ageVerified?'alert-success':'alert-warning'}`}><strong>Age check:</strong> {user?.ageVerified?'Provider verified 18+':'Not provider verified'}</div>
+            <div className={`alert ${!eligibility.data.moneyMatches.blockers.some(b=>b.toLowerCase().includes('identity verification is required'))?'alert-success':'alert-warning'}`}><strong>Government ID / identity:</strong> {!eligibility.data.moneyMatches.blockers.some(b=>b.toLowerCase().includes('identity verification is required'))?'Provider verified':'Not provider verified'}</div>
+            <div className={`alert ${eligibility.data.moneyMatches.allowed?'alert-success':'alert-warning'}`}><strong>Money eligibility:</strong> {eligibility.data.moneyMatches.allowed?'All account-level checks passed':'Restricted until required checks are completed'}</div>
+            {!eligibility.data.moneyMatches.allowed&&<div><strong className="small">Outstanding checks</strong><ul className="small soft">{eligibility.data.moneyMatches.blockers.map((reason,index)=><li key={`${index}-${reason}`}>{reason}</li>)}</ul></div>}
+            <p className="small soft">ID checks must be completed through the operator-approved identity provider. This site currently does not accept ID images or documents directly. Do not send identity documents by chat or ordinary email; contact support to receive a secure verification route.</p>
+          </div>}
+        </section>
+        <aside className="card"><h2 className="card-title">Need to complete verification?</h2><p className="small soft">Use the independently approved verification route provided by the operator. Your eligibility updates here after the provider confirms it securely.</p><a className="btn btn-primary" href="mailto:bykimtann@gmail.com?subject=Secure%20identity%20verification%20link">Request secure verification link</a><p className="tiny muted">This contact request does not itself verify your ID or authorize real-money activity.</p></aside>
       </div>}
 
       {tab === 'security' && <div className="split">

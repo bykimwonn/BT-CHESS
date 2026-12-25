@@ -47,13 +47,14 @@ const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  */
 export function emailProblems(settings: EmailSettings): string[] {
   if (settings.provider === 'none') {
-    return ['Email delivery is disabled (EMAIL_PROVIDER=none); set EMAIL_PROVIDER=gmail or EMAIL_PROVIDER=smtp with credentials'];
+    return ['Email delivery is not configured (EMAIL_PROVIDER=none); set EMAIL_PROVIDER=resend with RESEND_API_KEY, or configure SMTP'];
   }
   const problems: string[] = [];
   const sender = parseAddress(settings.from);
-  if (settings.smtpUrl) {
+  if (settings.provider === 'resend' && !settings.apiKey) problems.push('RESEND_API_KEY is required when EMAIL_PROVIDER=resend');
+  if (settings.provider !== 'resend' && settings.smtpUrl) {
     if (!/^smtps?:\/\//i.test(settings.smtpUrl)) problems.push('SMTP_URL must start with smtp:// or smtps://');
-  } else {
+  } else if (settings.provider !== 'resend') {
     if (!settings.host) problems.push('SMTP_HOST or EMAIL_PROVIDER=gmail is required');
     if (!settings.user) problems.push('SMTP_USER is required');
     if (!settings.pass) {
@@ -125,7 +126,7 @@ export class Mailer {
     private readonly log: AppLogger,
     private readonly settings: EmailSettings = env.email,
   ) {
-    this.transporter = this.settings.provider === 'none' ? null : this.buildTransport();
+    this.transporter = this.settings.provider === 'none' || this.settings.provider === 'resend' ? null : this.buildTransport();
   }
 
   private buildTransport(): Transporter {
@@ -156,7 +157,7 @@ export class Mailer {
   }
 
   get configured(): boolean {
-    return !!this.transporter && emailProblems(this.settings).length === 0;
+    return (this.settings.provider === 'resend' ? Boolean(this.settings.apiKey) : !!this.transporter) && emailProblems(this.settings).length === 0;
   }
 
   status(): MailStatus {
@@ -177,11 +178,12 @@ export class Mailer {
 
   /** Open a real SMTP connection and authenticate without sending a message. */
   async verify(): Promise<{ ok: boolean; reason?: string }> {
-    if (!this.transporter) {
-      return { ok: false, reason: 'SMTP is not configured (set EMAIL_PROVIDER=gmail plus SMTP_USER and SMTP_PASS)' };
-    }
     const problems = emailProblems(this.settings);
     if (problems.length) return { ok: false, reason: problems.join('; ') };
+    if (this.settings.provider === 'resend') return { ok: true, reason: 'Resend configuration is present; send a test message to confirm delivery.' };
+    if (!this.transporter) {
+      return { ok: false, reason: 'Email transport is not configured' };
+    }
     try {
       await this.transporter.verify();
       this.lastError = null;
@@ -205,12 +207,6 @@ export class Mailer {
    * caller and logged, and the server never claims an email was delivered.
    */
   async send(to: string, subject: string, text: string, html?: string): Promise<MailDelivery> {
-    if (!this.transporter) {
-      const reason = 'SMTP is not configured; email was not delivered';
-      this.lastError = reason;
-      this.log.warn({ subject }, 'email not delivered: SMTP is not configured');
-      return { delivered: false, reason };
-    }
     const problems = emailProblems(this.settings);
     if (problems.length) {
       const reason = problems.join('; ');
@@ -220,6 +216,46 @@ export class Mailer {
     }
     if (!EMAIL_SHAPE.test(parseAddress(to).address)) {
       return { delivered: false, reason: 'Recipient address is not a valid email address' };
+    }
+    if (this.settings.provider === 'resend') {
+      try {
+        const response = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${this.settings.apiKey}`, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            from: this.settings.from,
+            to: [to],
+            reply_to: this.settings.replyTo || undefined,
+            subject,
+            text,
+            html,
+            headers: { 'X-Auto-Response-Suppress': 'All', 'Auto-Submitted': 'auto-generated' },
+          }),
+          signal: AbortSignal.timeout(12_000),
+        });
+        const payload = await response.json() as { id?: string; message?: string; name?: string };
+        if (!response.ok) {
+          const reason = `Resend API returned ${response.status}: ${(payload.message ?? payload.name ?? 'email rejected').slice(0, 180)}`;
+          this.lastError = reason;
+          this.log.error({ status: response.status, subject }, 'Resend email delivery failed');
+          return { delivered: false, reason };
+        }
+        this.lastError = null;
+        this.lastSuccessAt = new Date().toISOString();
+        this.log.info({ messageId: payload.id, subject }, 'email accepted by Resend');
+        return { delivered: true, messageId: payload.id };
+      } catch (error) {
+        const reason = `Resend API request failed: ${(error as Error).message.slice(0, 180)}`;
+        this.lastError = reason;
+        this.log.error({ err: (error as Error).message, subject }, 'Resend email delivery failed');
+        return { delivered: false, reason };
+      }
+    }
+    if (!this.transporter) {
+      const reason = 'Email transport is not configured';
+      this.lastError = reason;
+      this.log.warn({ subject }, 'email not delivered: transport is not configured');
+      return { delivered: false, reason };
     }
     try {
       const info = await this.transporter.sendMail({

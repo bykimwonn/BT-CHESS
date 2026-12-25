@@ -12,9 +12,20 @@ Email is **not optional in production**. Without a working SMTP transport, a pla
 
 ## Supported configurations
 
-Pick one. The first one that is present wins.
+Pick one. For Vercel or other serverless hosting, use the Resend HTTPS API: it avoids outbound SMTP port restrictions. SMTP remains supported on hosts that allow outbound mail connections.
 
-### 1. Gmail or Google Workspace (recommended starting point)
+### 1. Resend API (recommended for Vercel)
+
+```bash
+EMAIL_PROVIDER=resend
+RESEND_API_KEY=re_...                 # store as a Vercel encrypted/sensitive environment variable
+EMAIL_FROM="Rookstone Arena <no-reply@your-verified-domain>"
+EMAIL_REPLY_TO=support@yourdomain.co.zw # optional
+```
+
+Verify your sender domain in Resend and publish the DNS records Resend provides before using a production sender. The app calls Resend's HTTPS API from the server; the API key is never sent to the browser. `npm run email:test -- you@example.com` sends a real test message. The admin test email action also sends a real message; configuration status alone cannot prove delivery.
+
+### 2. Gmail or Google Workspace (SMTP)
 
 ```bash
 EMAIL_PROVIDER=gmail

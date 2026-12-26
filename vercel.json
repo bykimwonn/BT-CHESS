@@ -5,6 +5,21 @@
   "functions": {
     "api/[...path].ts": {
       "maxDuration": 60
+    },
+    "api/auth/[...path].ts": {
+      "maxDuration": 60
+    },
+    "api/auth/register.ts": {
+      "maxDuration": 60
+    },
+    "api/auth/session.ts": {
+      "maxDuration": 60
+    },
+    "api/auth/login.ts": {
+      "maxDuration": 60
+    },
+    "api/games/[...path].ts": {
+      "maxDuration": 60
     }
   },
   "rewrites": [

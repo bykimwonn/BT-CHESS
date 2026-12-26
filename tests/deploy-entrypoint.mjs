@@ -308,6 +308,15 @@ try {
   assert.match(renderYaml, /buildCommand: npm ci --include=dev && npm run build/);
   results.push('Node 22.22.3, build command, start command and health path pinned');
 
+  // Root-level Vercel catch-all only routes one path segment reliably. Keep
+  // explicit nested auth endpoints so signup/session/login are not edge 404s.
+  const vercel = JSON.parse(readFileSync(path.join(root, 'vercel.json'), 'utf8'));
+  for (const route of ['api/auth/register.ts', 'api/auth/session.ts', 'api/auth/login.ts']) {
+    assert.ok(existsSync(path.join(root, route)), `missing explicit nested Vercel route: ${route}`);
+    assert.equal(vercel.functions[route]?.maxDuration, 60, `${route} should retain the API timeout`);
+  }
+  results.push('explicit nested Vercel routes exist for register, session and login');
+
   console.log('deploy entrypoint checks passed');
   for (const line of results) console.log(`  - ${line}`);
   process.exit(0);

@@ -24,6 +24,12 @@ import { verificationEmail } from '../services/email-templates.js';
 const errorLog = createLogger();
 import type { ProviderId } from '../payments/types.js';
 
+/**
+ * Game ids in URLs are public. A malformed id means "no such game", so the
+ * public replay routes answer 404 instead of leaking a UUID validation error.
+ */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 type AsyncHandler = (req: AuthedRequest, res: Response, next: NextFunction) => Promise<unknown> | unknown;
 const wrap = (fn: AsyncHandler) => (req: Request, res: Response, next: NextFunction) => {
   Promise.resolve(fn(req as AuthedRequest, res, next)).catch(next);
@@ -344,6 +350,7 @@ export function createApiRouter(ctx: AppContext): Router {
     }) });
   }));
   router.get('/games/:id', wrap(async (req, res) => {
+    if (!UUID_PATTERN.test(req.params.id)) throw notFound('Game not found');
     const id = z.string().uuid().parse(req.params.id);
     // Serverless requests replace the process-local timeout worker: adjudicate
     // this game's expired clock while serving authoritative state.
@@ -391,6 +398,7 @@ export function createApiRouter(ctx: AppContext): Router {
     res.status(201).json(message);
   }));
   router.get('/games/:id/pgn', wrap(async (req, res) => {
+    if (!UUID_PATTERN.test(req.params.id)) throw notFound('Game not found');
     const id = z.string().uuid().parse(req.params.id);
     const snapshot = await ctx.games.getSnapshot(id);
     res.type('application/x-chess-pgn').set('Content-Disposition', `attachment; filename="rookstone-${id}.pgn"`).send(snapshot.pgn);

@@ -162,23 +162,35 @@ p { margin: 0 0 1rem; }
   border-radius: 9px; color: var(--text-soft); font-size: .9rem; font-weight: 650;
 }
 .nav-link:hover, .nav-link.active { background: var(--surface-2); color: var(--text); text-decoration: none; }
-.nav-link.active { box-shadow: inset 0 -2px 0 var(--accent); }
+.nav-link.active { box-shadow: inset 0 -2px 0 var(--accent); background: var(--surface-2); }
+.nav-link.active { color: var(--text); }
 .header-actions { display: flex; align-items: center; gap: .5rem; margin-left: auto; }
 .btn.mobile-nav-toggle { display: none; }
 .mobile-nav { display: none; }
+.mobile-nav-extras { display: flex; gap: .4rem; grid-column: 1 / -1; flex-wrap: wrap; align-items: center; }
+.mobile-nav-extras .btn { flex: 1 1 auto; }
 .site-main { flex: 1; padding: 2rem 0 4rem; }
 .site-footer { border-top: 1px solid var(--border); background: var(--bg-2); padding: 2.5rem 0; }
 .footer-grid { display: grid; grid-template-columns: 1.4fr repeat(3, 1fr); gap: 2rem; }
 .footer-links { display: flex; flex-direction: column; gap: .45rem; }
 .footer-links a { color: var(--text-soft); font-size: .9rem; }
 
+/* One slim, dismissible compliance line instead of a wrapping banner block. */
 .status-banner {
   border-bottom: 1px solid var(--border);
   background: linear-gradient(90deg, rgba(216, 180, 106, .12), rgba(127, 209, 193, .08));
-  font-size: .86rem;
+  font-size: .78rem;
 }
-.status-banner-inner { padding: .55rem 0; display: flex; gap: .7rem; align-items: center; flex-wrap: wrap; }
+.status-banner-inner { min-height: 32px; display: flex; gap: .55rem; align-items: center; flex-wrap: nowrap; }
+.status-banner-inner .pill { padding: .1rem .5rem; font-size: .66rem; letter-spacing: .04em; }
+.status-banner-message { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-soft); }
 .status-banner strong { color: var(--accent); }
+.status-banner-close {
+  border: 0; background: transparent; color: var(--text-muted); padding: .15rem;
+  display: inline-flex; border-radius: 6px; flex: 0 0 auto;
+}
+.status-banner-close:hover { color: var(--text); background: var(--surface-2); }
+@media (max-width: 700px) { .status-banner-inner .small { display: none; } }
 
 /* ------------------------------------------------------------- controls */
 .btn {
@@ -212,6 +224,11 @@ p { margin: 0 0 1rem; }
 .field-error { font-size: .78rem; color: var(--danger); font-weight: 600; }
 .input-with-action { position: relative; display: flex; }
 .input-with-action .input { padding-right: 4.75rem; }
+.mobile-money-status { border: 1px solid var(--border-strong); border-left: 4px solid var(--accent); }
+.password-rules { list-style: none; margin: .1rem 0 0; padding: 0; display: grid; gap: .15rem; }
+.password-rules li { display: flex; align-items: center; gap: .35rem; font-size: .76rem; color: var(--text-muted); }
+.password-rules li.met { color: var(--success); }
+.password-rules li svg { flex: 0 0 auto; }
 .mobile-money-contact { border: 0; padding: 0; margin: 0 0 1rem; }
 .mobile-money-contact legend { padding: 0; margin-bottom: .5rem; }
 .input-with-action .input-action {
@@ -312,16 +329,32 @@ p { margin: 0 0 1rem; }
 .section-head { display: flex; justify-content: space-between; align-items: end; gap: 1rem; margin-bottom: 1.5rem; }
 .section-head p { color: var(--text-muted); max-width: 58ch; margin: 0; }
 
+/* -------------------------------------------------- board route toolbar */
+/* Replaces the tall hero header on /puzzles, /train and /analysis so the whole
+   board fits above the fold on a 1440x900 laptop. */
+.board-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: .75rem;
+  flex-wrap: wrap; margin-bottom: .75rem;
+}
+.board-toolbar-title { display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; min-width: 0; }
+.board-toolbar-title h1 {
+  font-family: var(--font-display); font-size: clamp(1.35rem, 2.2vw, 1.75rem);
+  font-weight: 600; margin: 0; letter-spacing: -.01em;
+}
+.board-toolbar-meta { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+.board-toolbar-meta .pill { padding: .15rem .55rem; font-size: .7rem; }
+.board-toolbar-actions { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+
 /* ------------------------------------------------------------- board */
 .board-stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 1.5rem; align-items: start; }
 .board-column { min-width: 0; }
 .board-shell {
-  /* The board is square, so its width is also its height. It sits below the
-     header (70px), the status banner, the page heading and, on the practice
-     page, the opponent row. Reserving ~440px for that chrome keeps all eight
-     ranks above the fold on a 1440x900 laptop instead of clipping ranks 1-2. */
-  width: min(100%, 680px, max(280px, calc(100vh - 460px)));
-  width: min(100%, 680px, max(280px, calc(100dvh - 460px)));
+  /* The board is square, so its width is also its height. With the slim board
+     toolbar and the 56-70px header, ~300px of chrome sits above it (status
+     strip, toolbar, player rows), which keeps all eight ranks above the fold on
+     a 1440x900 laptop. `dvh` tracks mobile browser bars that `vh` ignores. */
+  width: min(100%, 640px, max(280px, calc(100vh - 300px)));
+  width: min(100%, 640px, max(280px, calc(100dvh - 300px)));
   margin-inline: auto; position: relative;
 }
 .board-frame {
@@ -462,7 +495,8 @@ p { margin: 0 0 1rem; }
 .play-screen { padding-top: 1rem; }
 .play-top { display: flex; align-items: center; justify-content: flex-end; gap: .4rem; flex-wrap: wrap; margin-bottom: .5rem; }
 .play-grid {
-  display: grid; grid-template-columns: min(680px, calc(100vh - 380px)) minmax(300px, 360px);
+  display: grid; grid-template-columns: min(640px, calc(100vh - 340px)) minmax(300px, 360px);
+  grid-template-columns: min(640px, calc(100dvh - 340px)) minmax(300px, 360px);
   gap: 1.25rem; align-items: start; justify-content: center;
 }
 .play-board-column { display: flex; flex-direction: column; gap: .5rem; min-width: 0; width: 100%; }
@@ -596,7 +630,7 @@ p { margin: 0 0 1rem; }
 .toast.success { border-left-color: var(--success); }
 
 /* ------------------------------------------------------------- responsive */
-@media (max-width: 1100px) {
+@media (max-width: 1024px) {
   .hero { grid-template-columns: 1fr; gap: 2rem; }
   .hero-board { max-width: 620px; margin-inline: auto; width: 100%; }
   .board-stage { grid-template-columns: 1fr; }
@@ -615,7 +649,18 @@ p { margin: 0 0 1rem; }
 }
 @media (max-width: 640px) {
   .container, .container-narrow { width: min(100% - 1.25rem, 1280px); }
-  .header-actions { gap: .35rem; }
+  /* One crisp row: logo, theme, notifications, Sign in, menu. Create account and
+     Install move into the drawer, and the header never wraps. */
+  :root { --header-height: 56px; }
+  .site-header { min-height: 56px; }
+  .header-inner { flex-wrap: nowrap; gap: .4rem; min-height: 56px; padding: .35rem 0; }
+  .brand-mark { width: 30px; height: 30px; font-size: 1.15rem; }
+  .brand-text strong { font-size: .92rem; }
+  .brand-text span { font-size: .58rem; }
+  .header-actions { gap: .25rem; }
+  .header-install, .header-signup { display: none; }
+  .header-actions .btn-icon { width: 34px; min-height: 34px; }
+  .header-signin { min-height: 32px; padding: .3rem .6rem; }
   /* Keep a readable label: a bare icon button gave no clue what it installed. */
   .install-app-button { padding: 0 .5rem; font-size: .75rem; gap: .25rem; }
   .site-main { padding: 1.25rem 0 3rem; }
@@ -638,6 +683,23 @@ p { margin: 0 0 1rem; }
   .toast-region { right: .5rem; bottom: .5rem; }
   .tabs { gap: 0; }
   .tab { padding: .6rem .7rem; }
+
+  /* On phones the move list and captured pieces dock under the board as a
+     horizontally scrollable strip instead of a tall stacked card. */
+  .train-moves {
+    display: flex; flex-direction: row; gap: .3rem; max-height: none;
+    overflow-x: auto; overflow-y: hidden; padding-bottom: .25rem;
+    scroll-snap-type: x proximity;
+  }
+  .train-moves li {
+    display: inline-flex; align-items: center; gap: .3rem; flex: 0 0 auto;
+    grid-template-columns: none; border: 1px solid var(--border);
+    border-radius: 999px; padding: .2rem .6rem; background: var(--surface-2);
+    scroll-snap-align: start;
+  }
+  .train-moves li span:first-child { display: none; }
+  .board-toolbar { margin-bottom: .5rem; }
+  .board-toolbar-meta .pill { font-size: .66rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }

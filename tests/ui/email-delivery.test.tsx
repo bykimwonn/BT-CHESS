@@ -16,6 +16,8 @@ const user: PublicUser = {
   createdAt: '2026-01-01T00:00:00.000Z', rating: 1200,
 };
 
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status, headers: { 'content-type': 'application/json' },
@@ -31,7 +33,6 @@ function renderSettings(delivery: { delivered: boolean; reason?: string }) {
     throw new Error(`Unexpected request: ${url}`);
   });
   vi.stubGlobal('fetch', fetchMock);
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <MemoryRouter>
       <QueryClientProvider client={queryClient}>
@@ -66,11 +67,13 @@ function renderRegistration(delivery: { delivered: boolean; reason?: string }) {
   vi.stubGlobal('fetch', fetchMock);
   render(
     <MemoryRouter initialEntries={['/auth?mode=register']}>
-      <ToastProvider>
-        <AuthProvider>
-          <AuthPage />
-        </AuthProvider>
-      </ToastProvider>
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <AuthProvider>
+            <AuthPage />
+          </AuthProvider>
+        </ToastProvider>
+      </QueryClientProvider>
     </MemoryRouter>,
   );
 }

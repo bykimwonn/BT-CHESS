@@ -6,7 +6,7 @@ import { ChessBoard } from '../features/chess/ChessBoard';
 import { EnginePanel, type EngineResultView } from '../features/engine/EnginePanel';
 import { BOARD_THEMES, PIECE_THEMES, usePreferences } from '../app/ThemeProvider';
 import { useToast } from '../app/ToastProvider';
-import { PageHeader } from '../components/PageHeader';
+import { BoardToolbar } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -121,8 +121,9 @@ export function AnalysisPage() {
 
   return (
     <div className="container">
-      <PageHeader eyebrow="Analysis" title="Analysis board" description="Import a FEN or PGN, explore variations and run the genuine Stockfish 19 WASM engine. Every evaluation shown comes from a real UCI result."
-        actions={<span className="pill pill-teal">GPL-3.0 Stockfish UCI</span>} />
+      <BoardToolbar title="Analysis board"
+        description="Import a FEN or PGN, explore variations and run the genuine Stockfish 19 WASM engine. Every evaluation shown comes from a real UCI result."
+        meta={<span className="pill pill-teal">GPL-3.0 Stockfish UCI</span>} />
 
       <div className="board-stage">
         <div className="board-column">

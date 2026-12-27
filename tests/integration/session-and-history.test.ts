@@ -49,5 +49,6 @@ test('/api/games/history reaches the history handler instead of the :id route', 
   assert.equal(guarded.status, 401, 'game history is private to the signed-in player');
 
   const unknownGame = await player.get('/api/games/not-a-uuid');
-  assert.equal(unknownGame.status, 400, 'a malformed game id is still a validation error');
+  assert.equal(unknownGame.status, 404, 'a malformed id is an unknown game, not a body validation error');
+  assert.equal(unknownGame.body.error.code, 'not_found');
 });

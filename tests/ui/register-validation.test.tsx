@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthPage } from '../../web/src/pages/AuthPage';
 import { AuthProvider } from '../../web/src/app/AuthProvider';
 import { ToastProvider } from '../../web/src/app/ToastProvider';
 import { validateRegistration, passwordProblems } from '../../web/src/lib/registerValidation';
+
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 /**
  * The reported bug: creating a second account on a phone produced
@@ -15,11 +18,13 @@ import { validateRegistration, passwordProblems } from '../../web/src/lib/regist
 function renderAuth() {
   return render(
     <MemoryRouter initialEntries={['/auth?mode=register']}>
-      <ToastProvider>
-        <AuthProvider>
-          <AuthPage />
-        </AuthProvider>
-      </ToastProvider>
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <AuthProvider>
+            <AuthPage />
+          </AuthProvider>
+        </ToastProvider>
+      </QueryClientProvider>
     </MemoryRouter>,
   );
 }

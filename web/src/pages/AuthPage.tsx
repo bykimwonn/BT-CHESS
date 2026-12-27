@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, ApiError, errorMessage } from '../lib/api';
 import { firstFieldError, validateRegistration, type FieldErrors } from '../lib/registerValidation';
@@ -8,6 +8,13 @@ import { Icon } from '../components/Icon';
 import { browserTimeZone, countryOptions } from '@shared/countries';
 
 type Mode = 'login' | 'register' | 'forgot' | 'reset' | 'verify';
+
+const PASSWORD_RULES = [
+  { label: 'At least 10 characters', test: (value: string) => value.length >= 10 },
+  { label: 'One uppercase letter', test: (value: string) => /[A-Z]/.test(value) },
+  { label: 'One lowercase letter', test: (value: string) => /[a-z]/.test(value) },
+  { label: 'One number', test: (value: string) => /\d/.test(value) },
+];
 
 function passwordScore(password: string): number {
   return [password.length >= 10, /[a-z]/.test(password), /[A-Z]/.test(password), /\d/.test(password), /[^A-Za-z0-9]/.test(password)]
@@ -36,6 +43,8 @@ export function AuthPage() {
   const [countryShared, setCountryShared] = useState(false);
   const [timezoneShared, setTimezoneShared] = useState(false);
   const [busy, setBusy] = useState(false);
+  // `disabled={busy}` needs a render to land; a ref blocks a second Enter first.
+  const submittingRef = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [devToken, setDevToken] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -58,6 +67,8 @@ export function AuthPage() {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setBusy(true); setNotice(null); setDevToken(null);
     try {
       if (mode === 'login') {
@@ -122,7 +133,7 @@ export function AuthPage() {
         }
         toast.error('Could not continue', errorMessage(error));
       }
-    } finally { setBusy(false); }
+    } finally { submittingRef.current = false; setBusy(false); }
   };
 
   return (
@@ -200,14 +211,24 @@ export function AuthPage() {
                   aria-describedby={fieldErrors.password ? 'password-error' : undefined}
                   onChange={(e) => { setPassword(e.target.value); clearFieldError('password'); }}
                   placeholder={mode === 'login' ? 'Enter your password' : 'At least 10 characters'} />
-                <button type="button" className="btn btn-ghost btn-sm input-action" aria-pressed={showPassword}
+                <button type="button" className="btn btn-ghost btn-icon input-action" aria-pressed={showPassword}
+                  title={showPassword ? 'Hide password' : 'Show password'}
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  onClick={() => setShowPassword((value) => !value)}>{showPassword ? 'Hide' : 'Show'}</button>
+                  onClick={() => setShowPassword((value) => !value)}>
+                  <Icon name={showPassword ? 'eyeOff' : 'eye'} size={18} />
+                </button>
               </div>
               {fieldErrors.password && <span className="field-error" id="password-error" role="alert">{fieldErrors.password}</span>}
               {mode !== 'login' && <>
                 <div className="password-meter" aria-label={`Password strength ${score} of 5`}>{[1, 2, 3, 4, 5].map((n) => <span key={n} className={score >= n ? 'filled' : ''} />)}</div>
-                <span className="field-hint">Use 10+ characters with uppercase, lowercase and a number.</span>
+                <ul className="password-rules" aria-label="Password requirements">
+                  {PASSWORD_RULES.map((rule) => (
+                    <li key={rule.label} className={rule.test(password) ? 'met' : ''}>
+                      <Icon name={rule.test(password) ? 'check' : 'close'} size={13} aria-hidden="true" />
+                      <span>{rule.label}</span>
+                    </li>
+                  ))}
+                </ul>
               </>}
             </label>
           )}

@@ -8,6 +8,8 @@ import { ChessBoard } from '../features/chess/ChessBoard';
 import { Icon } from '../components/Icon';
 import { CompetitionRules } from '../components/Competition';
 import { ModeChoiceCards } from '../components/ModeChoiceCards';
+import { PlayerDashboard } from '../components/PlayerDashboard';
+import { useAuth } from '../app/AuthProvider';
 
 const DEMO_FEN = 'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
 
@@ -21,6 +23,7 @@ const FEATURES = [
 ];
 
 export function LandingPage() {
+  const { user } = useAuth();
   const [fen, setFen] = useState(DEMO_FEN);
   const [history, setHistory] = useState<string[]>([]);
   const [message, setMessage] = useState('Try a legal move on this position.');
@@ -37,6 +40,16 @@ export function LandingPage() {
     setFen(chess.fen());
     setMessage(`${move.san} — legal move accepted by chess.js.`);
   };
+
+  // Signed-in players land on their own board, not a sales page. Rendering the
+  // dashboard here (rather than a redirect) keeps "/" instant and bookmarkable.
+  if (user) {
+    return (
+      <div className="container">
+        <PlayerDashboard />
+      </div>
+    );
+  }
 
   return (
     <>

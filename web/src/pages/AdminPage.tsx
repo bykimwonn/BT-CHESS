@@ -8,8 +8,8 @@ import { useToast } from '../app/ToastProvider';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
 
-type Tab = 'overview' | 'users' | 'games' | 'disputes' | 'fairplay' | 'ledger' | 'mobile-money' | 'providers' | 'agents' | 'security' | 'responsible' | 'compliance';
-const TABS: Tab[] = ['overview', 'users', 'games', 'disputes', 'fairplay', 'ledger', 'mobile-money', 'providers', 'agents', 'security', 'responsible', 'compliance'];
+type Tab = 'overview' | 'users' | 'games' | 'disputes' | 'fairplay' | 'ledger' | 'mobile-money' | 'providers' | 'agents' | 'support' | 'security' | 'responsible' | 'compliance';
+const TABS: Tab[] = ['overview', 'users', 'games', 'disputes', 'fairplay', 'ledger', 'mobile-money', 'providers', 'agents', 'support', 'security', 'responsible', 'compliance'];
 
 /** Agent codes are letters and digits only, always upper case. */
 function agentCodeDraft(value: string): string { return value.replace(/[^A-Za-z0-9]/g, '').toUpperCase(); }
@@ -84,6 +84,7 @@ export function AdminPage() {
   const cashVouchers = useQuery({ queryKey: ['admin', 'cash-vouchers', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/cash-vouchers?limit=200'), enabled: mfaReady && tab === 'agents' });
   const voucherFilter = agentCodeDraft(tellerCode).slice(-4);
   const visibleVouchers = (cashVouchers.data?.items ?? []).filter((row) => !voucherFilter || String(row.codeLast4) === voucherFilter);
+  const supportTickets = useQuery({ queryKey: ['admin', 'support', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/support'), enabled: mfaReady && tab === 'support' });
   const securityEvents = useQuery({ queryKey: ['admin', 'security-events', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/security-events'), enabled: mfaReady && tab === 'security' });
   const auditLogs = useQuery({ queryKey: ['admin', 'audit-logs', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/audit-logs'), enabled: mfaReady && tab === 'security' });
   const adminActions = useQuery({ queryKey: ['admin', 'actions', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/actions'), enabled: mfaReady && tab === 'security' });
@@ -390,6 +391,28 @@ export function AdminPage() {
         </section>
       </div></div>}
 
+      {mfaReady && tab === 'support' && <div className="stack">
+        <section className="card">
+          <div className="card-header"><div><h2 className="card-title">Support requests</h2><p className="card-subtitle">Each ticket carries the page, browser and measured latency captured at submission.</p></div>
+            <button className="btn btn-sm" onClick={() => void supportTickets.refetch()}>Refresh</button></div>
+          {supportTickets.error && <ErrorState message={errorMessage(supportTickets.error)} retry={() => void supportTickets.refetch()} />}
+          {supportTickets.data?.items.length === 0 && <EmptyState title="No support requests">Player reports appear here with their diagnostics.</EmptyState>}
+          <div className="table-wrap"><table className="table">
+            <thead><tr><th>Ref</th><th>Received</th><th>From</th><th>Category</th><th>Page</th><th>Message</th><th>Diagnostics</th></tr></thead>
+            <tbody>{supportTickets.data?.items.map((row) => (
+              <tr key={String(row.id)}>
+                <td className="mono tiny">{String(row.reference)}</td>
+                <td className="tiny">{new Date(String(row.createdAt)).toLocaleString()}</td>
+                <td className="tiny">{String(row.username ?? 'guest')}<div className="muted">{String(row.email)}</div></td>
+                <td className="tiny">{String(row.category)}</td>
+                <td className="tiny mono">{String(row.page ?? '—')}</td>
+                <td className="tiny" style={{ maxWidth: 320, whiteSpace: 'pre-wrap' }}>{String(row.message)}</td>
+                <td className="tiny mono" style={{ maxWidth: 200, overflowWrap: 'anywhere' }}>{JSON.stringify(row.diagnostics ?? {})}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        </section>
+      </div>}
       {mfaReady && tab === 'security' && <div className="stack">
         <section className="card"><h2 className="card-title">Recent admin actions</h2><div className="table-wrap"><table className="table"><thead><tr><th>Date</th><th>Actor</th><th>Action</th><th>Target</th><th>Reason</th><th>Outcome</th></tr></thead><tbody>{adminActions.data?.items.map((row) => <tr key={String(row.id)}><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="mono tiny">{String(row.actor_id).slice(0, 8)}</td><td>{String(row.action)}</td><td>{String(row.target_id).slice(0, 12)}</td><td>{String(row.reason)}</td><td>{String(row.outcome)}</td></tr>)}</tbody></table></div></section>
         <div className="grid-2"><section className="card"><h2 className="card-title">Security events</h2><div style={{ maxHeight: 350, overflowY: 'auto' }}><pre className="mono tiny">{JSON.stringify(securityEvents.data?.items ?? [], null, 2)}</pre></div></section>

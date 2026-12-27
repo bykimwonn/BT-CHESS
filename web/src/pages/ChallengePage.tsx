@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { formatCents, type ChallengeView } from '@shared/contracts';
 import { api, errorMessage } from '../lib/api';
@@ -10,8 +10,11 @@ import { QuoteDisclosure, type CompetitionQuote } from '../components/Competitio
 import { Icon } from '../components/Icon';
 
 export function ChallengePage() {
-  const { idOrToken = '' } = useParams();
+  const params = useParams();
+  // `/c/<token>` is the short share form; both routes land on this page.
+  const idOrToken = params.idOrToken ?? params.code ?? '';
   const isToken = idOrToken.length > 30;
+  const location = useLocation();
   const { user } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
@@ -37,7 +40,8 @@ export function ChallengePage() {
 
   const accept = async () => {
     if (!challenge.data) return;
-    if (!user) { navigate(`/auth?next=${encodeURIComponent(`/challenge/${idOrToken}`)}`); return; }
+    // Return to exactly the link the friend was sent, so the short URL survives sign-in.
+    if (!user) { navigate(`/auth?next=${encodeURIComponent(location.pathname)}`); return; }
     if (challenge.data.stakeCents > 0 && (!accepted || !quote.data?.termsHash)) {
       toast.error('Accept the exact terms', 'Review and accept the hashed competition terms before entering.');
       return;
@@ -72,6 +76,10 @@ export function ChallengePage() {
             <span className="pill">Rating {challenge.data.ratingMin}–{challenge.data.ratingMax}</span>
             <span className="pill">Expires {new Date(challenge.data.expiresAt).toLocaleString()}</span>
             {challenge.data.opponent && <span className="pill">For {challenge.data.opponent.username}</span>}
+            {challenge.data.creatorColor && challenge.data.creatorColor !== 'random' && (
+              <span className="pill">Host plays {challenge.data.creatorColor}</span>
+            )}
+            {challenge.data.creatorColor === 'random' && <span className="pill">Random colours</span>}
           </div>
         </section>
 

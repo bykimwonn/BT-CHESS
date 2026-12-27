@@ -6,6 +6,7 @@ import { ThemeProvider } from './app/ThemeProvider';
 import { AuthProvider } from './app/AuthProvider';
 import { App } from './app/App';
 import { ApiError } from './lib/api';
+import { prefetchIdle } from './lib/prefetch';
 import './styles/app.css';
 
 const queryClient = new QueryClient({
@@ -45,3 +46,16 @@ createRoot(root).render(
     </ToastProvider>
   </QueryClientProvider>,
 );
+
+// After the shell paints, warm the lobby and puzzle data for the likely next tap.
+prefetchIdle(queryClient);
+
+// Hand the boot splash over to the first React frame: two frames of rAF means
+// the shell is laid out, so the fade reveals the app rather than an empty body.
+const splash = document.getElementById('boot-splash');
+if (splash) {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    splash.classList.add('is-hidden');
+    window.setTimeout(() => splash.remove(), 320);
+  }));
+}

@@ -227,7 +227,9 @@ async function run() {
     const inviteDialog = pageA.getByRole('dialog', { name: 'Private invitation ready' });
     await inviteDialog.waitFor();
     const inviteUrl = await inviteDialog.locator('input').inputValue();
-    check('shareable private invitation generated', inviteUrl.includes('/challenge/'));
+    // Invites are shared as the short /c/<token> form; the long /challenge/<id>
+    // route is kept only for internal links.
+    check('shareable private invitation generated', /\/c\/[A-Za-z0-9_-]{20,}$/.test(inviteUrl), { inviteUrl });
     await pageB.goto(inviteUrl, { waitUntil: 'domcontentloaded' });
     await pageB.getByText(/Private invitation/i).first().waitFor();
     try {

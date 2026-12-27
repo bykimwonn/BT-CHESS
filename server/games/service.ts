@@ -123,6 +123,16 @@ export class GameService {
         [input.challengeId, gameId],
       );
     }
+    // Both players are looking at the board the moment a game is created
+    // (matchmaking redirects them straight in). Seeding presence avoids the
+    // "opponent is offline" flicker while the first heartbeat travels, and the
+    // 20-second window means a genuine disconnect still shows within seconds.
+    await tx.query(
+      `INSERT INTO game_presence (game_id, user_id, last_seen_at)
+       VALUES ($1,$2,now()), ($1,$3,now())
+       ON CONFLICT (game_id, user_id) DO UPDATE SET last_seen_at = now()`,
+      [gameId, input.whiteId, input.blackId],
+    );
     await audit(tx, 'game.created', 'game', gameId, {
       whiteId: input.whiteId, blackId: input.blackId, mode: input.mode,
       timeControl: input.timeControl, stakeCents: input.terms?.stakeCents ?? 0,

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../app/AuthProvider';
 import { Icon } from '../components/Icon';
@@ -57,16 +57,26 @@ const APP_VERSION = 'web-2026.12';
 export function SupportPage() {
   const { user } = useAuth();
   const location = useLocation();
-  const [category, setCategory] = useState<(typeof CATEGORIES)[number]['key']>('feature');
+  const [category, setCategory] = useState<(typeof CATEGORIES)[number]['key']>(
+    new URLSearchParams(window.location.search).get('topic') === 'verification' ? 'account' : 'feature',
+  );
   // The session user object intentionally does not expose the email address,
   // so the reply address is always typed by the player.
   const [email, setEmail] = useState('');
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(() => (
+    new URLSearchParams(window.location.search).get('topic') === 'verification'
+      ? 'Verification request: my age and identity checks are still not provider verified. Please record the check out of band or connect the verification provider, and tell me what else I need to do.'
+      : ''
+  ));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [reference, setReference] = useState<string | null>(null);
   const [latency, setLatency] = useState<number | null>(null);
   const [emailPrefilled, setEmailPrefilled] = useState(false);
+  const [searchParams] = useSearchParams();
+  // A "verification request" link from Settings opens this form pre-aimed, so the
+  // player does not have to work out which category their problem belongs to.
+  const verificationRequested = searchParams.get('topic') === 'verification';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -153,6 +163,14 @@ export function SupportPage() {
         </div>
         <span className="support-status"><DeviceStatusBar showReminders={false} /></span>
       </header>
+
+      {verificationRequested && (
+        <div className="alert alert-warning">
+          <strong>Verification request.</strong> This form is pre-set to Account / Login with a short description of the
+          check you are asking about. Add anything the operator should know (what you tried, what the page said) and send
+          it — you get a reference immediately.
+        </div>
+      )}
 
       <div className="support-grid">
         <section className="card">

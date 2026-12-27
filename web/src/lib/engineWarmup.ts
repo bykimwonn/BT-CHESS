@@ -1,10 +1,18 @@
 /**
- * Warm Stockfish in the background — but only when it is kind to the network.
- * The WASM engine is ~2 MB; downloading it on a metered connection to save a few
- * hundred milliseconds later is a bad trade, so we check the Network Information
- * API first and stay silent when it is absent or slow.
+ * Warm the Stockfish assets — without starting an engine.
+ *
+ * The old version spun up a second worker on idle, which downloaded *and
+ * compiled* the 1.8 MB WASM in parallel with the real analysis worker. On a
+ * phone that doubled the memory pressure and could push the real worker past
+ * its handshake window, which is exactly how "Unavailable" happened. Warming the
+ * HTTP cache gives the same head start for a fraction of the cost.
+ *
+ * Only on an explicitly fast, unmetered connection.
  */
-const ENGINE_URL = '/engine/stockfish-19-lite-single.js';
+const ASSETS = [
+  '/engine/stockfish-19-lite-single.js',
+  '/engine/stockfish-19-lite-single.wasm',
+];
 let warmed = false;
 
 interface ConnectionLike { effectiveType?: string; saveData?: boolean }
@@ -18,26 +26,16 @@ export function shouldWarmEngine(): boolean {
   return connection.effectiveType === '4g';
 }
 
-export function warmEngine(): void {
+export async function warmEngine(): Promise<void> {
   if (warmed || typeof window === 'undefined') return;
   if (!shouldWarmEngine()) return;
   warmed = true;
-  try {
-    const worker = new Worker(ENGINE_URL);
-    const done = () => { worker.terminate(); };
-    worker.onmessage = (event: MessageEvent<string>) => {
-      if (String(event.data).includes('uciok')) done();
-    };
-    worker.onerror = done;
-    worker.postMessage('uci');
-    // A warm-up must never keep a worker alive longer than a few seconds.
-    window.setTimeout(done, 8000);
-  } catch { warmed = false; }
+  await Promise.all(ASSETS.map((url) => fetch(url, { cache: 'force-cache' }).catch(() => undefined)));
 }
 
 export function warmEngineWhenIdle(): void {
   if (typeof window === 'undefined') return;
   const schedule = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
-  if (typeof schedule === 'function') schedule(() => warmEngine(), { timeout: 5000 });
-  else window.setTimeout(() => warmEngine(), 3000);
+  if (typeof schedule === 'function') schedule(() => { void warmEngine(); }, { timeout: 5000 });
+  else window.setTimeout(() => { void warmEngine(); }, 3000);
 }

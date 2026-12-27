@@ -46,6 +46,7 @@ const paths: Record<string, string> = {
   wifi: 'M5 12a10 10 0 0 1 14 0M8 15.5a5.5 5.5 0 0 1 8 0M12 19h.01',
   support: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 5v4m0 3h.01M4 20l3.2-3.2',
   mail: 'M3 6h18v12H3zM3 7l9 6 9-6',
+  refresh: 'M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7',
 };
 
 export function Icon({ name, size = 20, ...props }: { name: keyof typeof paths | string; size?: number } & SVGProps<SVGSVGElement>) {

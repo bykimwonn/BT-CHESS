@@ -10,6 +10,7 @@ import { BOARD_THEMES, PIECE_THEMES, usePreferences } from '../app/ThemeProvider
 import { PageHeader } from '../components/PageHeader';
 import { ConfirmDialog } from '../components/Modal';
 import { Icon } from '../components/Icon';
+import { VerificationPanel } from '../components/VerificationPanel';
 
 type Tab = 'account' | 'verification' | 'security' | 'preferences' | 'international' | 'responsible' | 'compliance';
 
@@ -279,66 +280,31 @@ export function SettingsPage() {
       {tab === 'verification' && <div className="split" id="verification">
         <section className="card">
           <div className="card-header"><div>
-            <h2 className="card-title">Verification</h2>
-            <p className="card-subtitle">Payment methods unlock once the account checks below are recorded. Checks are recorded by the operator after an out-of-band check — you are never asked to upload identity documents here, and a self-declared date is never accepted as proof of age.</p>
+            <h2 className="card-title">Identity &amp; age verification</h2>
+            <p className="card-subtitle">Tap any check below to do it. When the identity provider is connected, age and ID are confirmed automatically; otherwise an operator records an audited check. You never upload documents here, and a self-declared date is never accepted as proof of age.</p>
           </div></div>
           {eligibility.isLoading&&<div className="small muted"><span className="loading"/> Checking verification status…</div>}
           {eligibility.error&&<div className="alert alert-warning">Could not load your current eligibility status. <button className="btn btn-sm" onClick={()=>void eligibility.refetch()}>Retry</button></div>}
-          {eligibility.data&&(()=>{
-            const steps = eligibility.data.verification;
-            const rows = [
-              { key:'email', label:'Email address', done:Boolean(steps?.emailVerified ?? user?.emailVerified), detail:'Confirms you can receive account and settlement mail.', action: !(steps?.emailVerified ?? user?.emailVerified) ? <button className="btn btn-sm" disabled={busy} onClick={()=>void sendVerificationEmail()}>Send verification email</button> : null },
-              { key:'age', label:'Age 18+', done:Boolean(steps?.ageVerified ?? user?.ageVerified), detail:'Recorded by the operator after an age check. Self-declared dates are not accepted.', action:null },
-              { key:'identity', label:'Identity', done:Boolean(steps?.identityVerified), detail:'Operator-approved identity check.', action:null },
-              { key:'jurisdiction', label:'Eligibility jurisdiction', done:Boolean(steps?.jurisdictionVerified), detail:'A verified country of eligibility — the country you select in Preferences is not enough.', action:null },
-              { key:'location', label:'Location', done:Boolean(steps?.locationVerified), detail:'Location check tied to the verified jurisdiction.', action:null },
-            ];
-            const remaining = rows.filter((row)=>!row.done).length;
-            const providerConfigured = Boolean(steps?.providerConfigured);
-            const pending = Boolean(steps?.pending);
-            return <div className="stack">
-              {kycReturned&&<div className="alert alert-warning"><span className="loading"/> Waiting for the provider to confirm your check. This page updates on its own; you can close it and come back.</div>}
-              {providerConfigured&&remaining>0&&<div className="alert alert-success">
-                <strong>Verify in a couple of minutes:</strong>{' '}
-                Age and identity are checked automatically by our verification provider — no operator, no documents sent by email.
-                <div className="row" style={{ marginTop: '.5rem' }}>
-                  <button className="btn btn-primary" disabled={kycStarting||pending} onClick={()=>void startKycVerification()}>{pending?'Verification in progress…':'Verify age and identity now'}</button>
-                </div>
-              </div>}
-              {!providerConfigured&&remaining>0&&<div className="alert alert-warning">
-                <strong>Automatic verification is not connected on this deployment.</strong>{' '}
-                Ask the operator to record your check, or to connect a verification provider.
-              </div>}
-              <div className={`alert ${remaining===0?'alert-success':'alert-warning'}`}>
-                <strong>{remaining===0?'All account checks recorded':'Next step'}:</strong>{' '}
-                {remaining===0
-                  ? 'Your account-level checks are complete. Money matches still depend on the platform operating mode shown below.'
-                  : rows.find((row)=>!row.done)!.label}
-              </div>
-              <ul className="checklist">
-                {rows.map((row)=><li key={row.key} className={row.done?'is-done':undefined}>
-                  <span className={`checklist-mark ${row.done?'is-done':''}`} aria-hidden="true">{row.done?'✓':'•'}</span>
-                  <div className="checklist-body">
-                    <div className="checklist-line"><strong>{row.label}</strong><span className={`pill ${row.done?'pill-success':'pill-danger'}`}>{row.done?'Verified':'Not yet recorded'}</span></div>
-                    <p className="tiny muted">{row.detail}</p>
-                    {row.action}
-                  </div>
-                </li>)}
-              </ul>
-              <div className="alert">
-                <strong>{eligibility.data.platform.realMoneyEnabled?'Money matches available':'Money matches are off platform-wide'}:</strong>{' '}
-                {eligibility.data.platform.realMoneyEnabled
-                  ? (eligibility.data.moneyMatches.allowed?'Every account check has passed.':'Some account checks are still outstanding.')
-                  : `The platform is running in ${eligibility.data.platform.mode} mode, so no payment method can be charged yet even when every account check passes.`}
-              </div>
-              {!eligibility.data.moneyMatches.allowed&&<details><summary className="small soft">Outstanding checks ({eligibility.data.moneyMatches.blockers.length})</summary><ul className="small soft">{eligibility.data.moneyMatches.blockers.map((reason,index)=><li key={`${index}-${reason}`}>{reason}</li>)}</ul></details>}
-            </div>;
-          })()}
+          {eligibility.data && (
+            <VerificationPanel
+              steps={eligibility.data.verification}
+              money={eligibility.data.moneyMatches}
+              platform={eligibility.data.platform}
+              emailVerifiedFallback={Boolean(user?.emailVerified)}
+              ageVerifiedFallback={Boolean(user?.ageVerified)}
+              busy={busy}
+              kycStarting={kycStarting}
+              kycReturned={kycReturned}
+              onSendEmail={() => void sendVerificationEmail()}
+              onStartKyc={() => void startKycVerification()}
+              onRefresh={() => void eligibility.refetch()}
+            />
+          )}
         </section>
         <aside className="card"><h2 className="card-title">How this works</h2>
           <p className="small soft">With a verification provider connected, you complete the age and identity check yourself — the result arrives as a signed webhook and the flags below update without an operator. Age is calculated by the server from the provider-verified date of birth.</p>
-          <p className="small soft">If the provider is unavailable or cannot decide, ask the operator to review it.</p>
-          <a className="btn" href="mailto:bykimtann@gmail.com?subject=Verification%20request">Request a manual review</a>
+          <p className="small soft">If the provider is unavailable or cannot decide, send a verification request from the support form — it arrives with your account and page details attached.</p>
+          <Link className="btn" to="/support?topic=verification">Request a manual review</Link>
           <p className="tiny muted">A review request does not itself verify anything; only a provider decision or a recorded check does.</p>
         </aside>
       </div>}

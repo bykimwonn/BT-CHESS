@@ -78,10 +78,11 @@ describe('verification checklist', () => {
       'Identity verification is required.',
     ]));
     expect(await screen.findByText(/Next step/i)).toBeTruthy();
-    expect(screen.getAllByText('Age 18+').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Age check (18+)').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Not yet recorded').length).toBe(5);
     expect(screen.getAllByText('Email address').length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: /Send verification email/i })).toBeTruthy();
+    // Both the "next step" shortcut and the email row itself send the mail.
+    expect(screen.getAllByRole('button', { name: /Send verification email/i }).length).toBeGreaterThanOrEqual(1);
     // The platform-mode line must never imply that finishing checks charges money.
     expect(screen.getByText(/running in free mode/i)).toBeTruthy();
     expect(screen.getByText(/Outstanding checks \(3\)/i)).toBeTruthy();
@@ -104,6 +105,43 @@ describe('verification checklist', () => {
     renderVerification(eligibility({ providerConfigured: true, pending: true }, false, ['Provider-verified 18+ age check is required.']));
     const button = await screen.findByRole('button', { name: /Verification in progress/i });
     expect((button as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('makes every unmet check clickable and explains what to do when no provider is connected', async () => {
+    renderVerification(eligibility({ providerConfigured: false }, false, ['Provider-verified 18+ age check is required.']));
+    const ageRow = await screen.findByRole('button', { name: /Age check \(18\+\)/i });
+    expect(ageRow.getAttribute('data-check')).toBe('age');
+    ageRow.click();
+    // Pressing the row must reveal concrete instructions, not leave it inert.
+    expect(await screen.findByRole('region', { name: /Age check \(18\+\) instructions/i })).toBeTruthy();
+    expect(screen.getByText(/no identity provider connected yet/i)).toBeTruthy();
+    const request = screen.getAllByRole('link', { name: /verification request/i })[0];
+    expect(request.getAttribute('href')).toContain('/support?topic=verification');
+  });
+
+  it('starts the provider session when a connected provider makes the row actionable', async () => {
+    const view = eligibility({ providerConfigured: true }, false, ['Provider-verified 18+ age check is required.']);
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url === '/api/auth/session') return json({ user, csrfToken: 'csrf', mfaEnabled: false });
+      if (url === '/api/status') return json({});
+      if (url === '/api/me/international') return json(view);
+      if (url === '/api/auth/kyc/session') return json({ url: 'https://verify.example/session' }, 201);
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    render(
+      <MemoryRouter initialEntries={['/settings#verification']}>
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider><ThemeProvider><AuthProvider><SettingsPage /></AuthProvider></ThemeProvider></ToastProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    const idRow = await screen.findByRole('button', { name: /Government ID/i });
+    idRow.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls).toContain('/api/auth/kyc/session');
   });
 
   it('congratulates complete account checks without promising real money', async () => {

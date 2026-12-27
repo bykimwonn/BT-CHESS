@@ -67,7 +67,7 @@ test('a provider session posts the documented request and returns the hosted URL
     assert.equal(result.provider, 'didit');
 
     assert.equal(calls.length, 1);
-    assert.equal(calls[0]!.url, 'https://verification.didit.me/v2/session/');
+    assert.equal(calls[0]!.url, 'https://verification.didit.me/v3/session/');
     const headers = calls[0]!.init.headers as Record<string, string>;
     assert.equal(headers['x-api-key'], 'didit-key');
     const body = JSON.parse(String(calls[0]!.init.body));

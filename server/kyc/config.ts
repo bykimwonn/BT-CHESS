@@ -28,6 +28,7 @@ export interface KycSettings {
   authScheme: string;
   ageThreshold: number;
   trustIdForAge: boolean;
+  webhookToleranceSeconds: number;
   webhookPath: string;
   /** Environment variables that must be set before the provider can be used. */
   missing: string[];
@@ -36,7 +37,7 @@ export interface KycSettings {
 
 const text = (value: string | undefined): string => (value ?? '').trim();
 
-export const DIDIT_SESSION_URL = 'https://verification.didit.me/v2/session/';
+export const DIDIT_SESSION_URL = 'https://verification.didit.me/v3/session/';
 
 export function kycSettings(): KycSettings {
   const rawProvider = text(process.env.KYC_PROVIDER).toLowerCase();
@@ -55,6 +56,8 @@ export function kycSettings(): KycSettings {
   const threshold = Number(text(process.env.KYC_AGE_THRESHOLD));
   const ageThreshold = Number.isFinite(threshold) && threshold >= 13 ? Math.trunc(threshold) : 18;
   const authScheme = text(process.env.KYC_AUTH_SCHEME);
+  const toleranceRaw = Number(text(process.env.KYC_WEBHOOK_TOLERANCE_SECONDS));
+  const webhookToleranceSeconds = Number.isFinite(toleranceRaw) && toleranceRaw > 0 ? Math.trunc(toleranceRaw) : 300;
 
   const missing: string[] = [];
   if (provider === 'disabled') {
@@ -80,6 +83,7 @@ export function kycSettings(): KycSettings {
     authHeader: text(process.env.KYC_AUTH_HEADER) || 'x-api-key',
     authScheme: authScheme === 'none' ? '' : authScheme,
     ageThreshold,
+    webhookToleranceSeconds,
     trustIdForAge: /^(1|true|yes|on)$/i.test(text(process.env.KYC_TRUST_ID_FOR_AGE)),
     webhookPath: KYC_WEBHOOK_PATH,
     missing,

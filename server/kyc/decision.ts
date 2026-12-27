@@ -183,39 +183,98 @@ export function normalizeProviderDecision(body: unknown, options: NormaliseOptio
   };
 }
 
-const SIGNATURE_HEADERS = ['x-kyc-signature', 'x-signature', 'x-signature-v2', 'x-didit-signature', 'x-webhook-signature'];
+const SIGNATURE_HEADERS = ['x-kyc-signature', 'x-signature-v2', 'x-signature', 'x-didit-signature', 'x-webhook-signature'];
 
 /**
- * Verify an HMAC-SHA256 webhook signature over the exact raw body.
- * Accepts hex or base64 digests and an optional `sha256=` prefix.
- * Fails closed: no secret means no accepted webhook.
+ * Canonical JSON as Didit signs `X-Signature-V2`: keys sorted recursively,
+ * compact separators, whole-valued floats shortened to integers, Unicode
+ * preserved. Parsing and re-serialising is safe here because the signature is
+ * defined over the canonical form rather than the transmitted bytes.
+ */
+export function canonicalJson(raw: string): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const sortValue = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(sortValue);
+    if (value && typeof value === 'object') {
+      const record = value as Record<string, unknown>;
+      return Object.fromEntries(Object.keys(record).sort().map((key) => [key, sortValue(record[key])]));
+    }
+    return value;
+  };
+  return JSON.stringify(sortValue(parsed));
+}
+
+const digestMatches = (expected: string, presented: string): boolean => {
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(presented, 'utf8');
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+
+export interface SignatureResult {
+  ok: boolean;
+  header: string | null;
+  /** Which form matched: the transmitted bytes or the canonical V2 JSON. */
+  scheme: 'raw' | 'canonical' | null;
+  reason?: 'missing_signature' | 'no_secret' | 'mismatch' | 'stale_timestamp';
+}
+
+/**
+ * Verify a webhook signature.
+ *
+ * Two forms are accepted because vendors differ:
+ *  - HMAC-SHA256 over the exact transmitted bytes (`X-Signature`)
+ *  - HMAC-SHA256 over canonical JSON (`X-Signature-V2`), which survives a
+ *    framework that re-encodes the body
+ *
+ * Hex and base64 digests, with an optional `sha256=` prefix, are accepted.
+ * When the sender supplies `X-Timestamp`, deliveries older than the tolerance
+ * window are rejected. Fails closed: no secret means no accepted webhook.
  */
 export function verifyWebhookSignature(
   raw: string,
   headers: Record<string, string | string[] | undefined>,
   secret: string,
-): { ok: boolean; header: string | null } {
-  if (!secret) return { ok: false, header: null };
+  options: { toleranceSeconds?: number; nowSeconds?: number } = {},
+): SignatureResult {
+  if (!secret) return { ok: false, header: null, scheme: null, reason: 'no_secret' };
   let presented: string | null = null;
   let usedHeader: string | null = null;
   for (const name of SIGNATURE_HEADERS) {
     const value = headers[name];
     const text = Array.isArray(value) ? value[0] : value;
     if (text && String(text).trim()) {
-      presented = String(text).trim();
+      presented = String(text).trim().replace(/^sha256=/i, '');
       usedHeader = name;
       break;
     }
   }
-  if (!presented) return { ok: false, header: null };
-  const digest = presented.replace(/^sha256=/i, '').trim();
-  const hex = createHmac('sha256', secret).update(raw).digest('hex');
-  const base64 = createHmac('sha256', secret).update(raw).digest('base64');
-  const candidates = [hex, base64];
-  const matched = candidates.some((candidate) => {
-    const a = Buffer.from(candidate, 'utf8');
-    const b = Buffer.from(digest, 'utf8');
-    return a.length === b.length && timingSafeEqual(a, b);
-  });
-  return { ok: matched, header: usedHeader };
+  if (!presented) return { ok: false, header: null, scheme: null, reason: 'missing_signature' };
+
+  const timestampHeader = headers['x-timestamp'];
+  const timestampRaw = Array.isArray(timestampHeader) ? timestampHeader[0] : timestampHeader;
+  if (timestampRaw !== undefined && String(timestampRaw).trim() !== '') {
+    const sent = Number(String(timestampRaw).trim());
+    const tolerance = options.toleranceSeconds ?? 300;
+    const now = options.nowSeconds ?? Math.floor(Date.now() / 1000);
+    if (!Number.isFinite(sent) || Math.abs(now - sent) > tolerance) {
+      return { ok: false, header: usedHeader, scheme: null, reason: 'stale_timestamp' };
+    }
+  }
+
+  const forms: Array<{ value: string; scheme: 'raw' | 'canonical' }> = [{ value: raw, scheme: 'raw' }];
+  const canonical = canonicalJson(raw);
+  if (canonical && canonical !== raw) forms.push({ value: canonical, scheme: 'canonical' });
+
+  for (const form of forms) {
+    for (const encoding of ['hex', 'base64'] as const) {
+      const expected = createHmac('sha256', secret).update(form.value, 'utf8').digest(encoding);
+      if (digestMatches(expected, presented)) return { ok: true, header: usedHeader, scheme: form.scheme };
+    }
+  }
+  return { ok: false, header: usedHeader, scheme: null, reason: 'mismatch' };
 }

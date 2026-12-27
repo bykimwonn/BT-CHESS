@@ -31,12 +31,13 @@ No player-facing endpoint can set `age_verified`, `identity_verified`,
 | `KYC_PROVIDER` | `didit` or `generic`. Empty with `DIDIT_API_KEY` set implies `didit`. |
 | `KYC_API_KEY` (or `DIDIT_API_KEY`) | Provider API key used to create sessions. |
 | `KYC_WORKFLOW_ID` (or `DIDIT_WORKFLOW_ID`) | Required for `didit`; the configured verification flow. |
-| `KYC_SESSION_URL` | Session-creation endpoint. Defaults to `https://verification.didit.me/v2/session/` for `didit`; required for `generic`. |
+| `KYC_SESSION_URL` | Session-creation endpoint. Defaults to `https://verification.didit.me/v3/session/` for `didit`; required for `generic`. |
 | `KYC_WEBHOOK_SECRET` | Shared secret for the webhook HMAC. **Required** — without it every webhook is rejected. |
 | `KYC_AUTH_HEADER` | Auth header for session creation (default `x-api-key`). |
 | `KYC_AUTH_SCHEME` | Optional scheme prefix (`Bearer`, or `none` for a raw key). |
 | `KYC_AGE_THRESHOLD` | Age threshold applied to the verified date of birth (default 18, minimum 13). |
 | `KYC_TRUST_ID_FOR_AGE` | `true` only if the provider's approved ID decision implies an age check and the payload never contains a date of birth. Default `false`. |
+| `KYC_WEBHOOK_TOLERANCE_SECONDS` | Accepted clock skew for the `X-Timestamp` header (default 300). A delivery outside the window is rejected. |
 
 `PUBLIC_ORIGIN` (or the Vercel `VERCEL_PROJECT_PRODUCTION_URL`) determines the webhook and
 return URLs. Register this exact webhook URL in the provider dashboard — it is shown in
@@ -54,8 +55,11 @@ content-type: application/json
 x-api-key: <KYC_API_KEY>
 
 { "workflow_id": "<KYC_WORKFLOW_ID>", "vendor_data": "<userId>",
-  "client_reference": "<local session id>", "callback": "https://…/settings?kyc=return#verification" }
+  "callback": "https://…/settings?kyc=return#verification" }
 ```
+
+Didit receives exactly the three fields its documentation lists (`workflow_id`, `vendor_data`,
+`callback`); `generic` providers additionally receive `client_reference` and `redirect_url`.
 
 The response must contain a hosted URL in `url`, `session_url`, `verification_url`,
 `redirect_url` or `link`, and a reference in `session_id`, `id`, `reference` or `request_id`.
@@ -90,15 +94,39 @@ Rules:
 - **Jurisdiction** must be an ISO-3166 alpha-2 code. An approved identity decision that states a
   country also establishes location, which is what `location_verified_at` records.
 - Declined decisions verify nothing and notify the player. Unknown statuses are held as `review`.
-- The signature is HMAC-SHA256 over the raw body (hex or base64, optional `sha256=` prefix),
-  read from `x-kyc-signature`, `x-signature`, `x-signature-v2`, `x-didit-signature` or
-  `x-webhook-signature`. Missing or wrong signature → `401`.
+- **Signatures**: HMAC-SHA256, hex or base64, optional `sha256=` prefix, read from
+  `x-kyc-signature`, `x-signature-v2`, `x-signature`, `x-didit-signature` or `x-webhook-signature`.
+  Two forms are accepted, because vendors differ:
+  - over the **exact transmitted bytes** (Didit's `X-Signature`);
+  - over **canonical JSON** — keys sorted recursively, compact separators, whole floats shortened,
+    Unicode preserved (Didit's `X-Signature-V2`) — so a framework that re-encodes the body cannot
+    break verification, and reordering keys cannot forge a decision either.
+  A changed value always fails; key order alone does not.
+- **Replay window**: when the sender supplies `X-Timestamp`, deliveries older than
+  `KYC_WEBHOOK_TOLERANCE_SECONDS` (default 300) are rejected. Missing or wrong signature, or a
+  stale timestamp, → `401`.
+
+### Didit specifics
+
+- Create the session at `https://verification.didit.me/v3/session/`; the response carries
+  `session_id`, `url` and `session_token`. Open `url` as provided.
+- Register the webhook destination in the Didit console (**API & Webhooks**) with
+  `webhook_version: "v3"` and the `status.updated` event, and store the returned
+  `secret_shared_key` as `KYC_WEBHOOK_SECRET`.
+- The hosted `callback` URL must be on the application's allowed domains in the console.
+- Didit declines sessions outside the **minimum/maximum age** configured per issuing country in
+  the workflow. If your workflow enforces the age rule and the payload carries no date of birth,
+  `KYC_TRUST_ID_FOR_AGE=true` is the explicit way to record that the approved decision implies
+  the age check — it is off by default so no age is ever assumed silently.
+- If a webhook is lost, `GET /v3/session/{session_id}/decision/` returns the same decision;
+  the admin view shows the session reference for a manual reconciliation.
 
 ## Failure behaviour
 
 | Situation | Result |
 | --- | --- |
 | No provider configured | Session creation and webhooks return `503` with the missing variables named |
+| Stale `X-Timestamp` | `401` with a timestamp message; nothing is written |
 | Provider unreachable / non-2xx / no URL | `503` to the player, session marked `failed` with a reason; nothing is verified |
 | Unknown session reference | `200 { applied: false, reason: "unknown_session" }` so the provider stops retrying |
 | Replay of an approved session | `200 { applied: false, reason: "already_applied" }`; flags untouched |

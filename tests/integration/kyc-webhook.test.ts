@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
+import { canonicalJson } from '../../server/kyc/decision.js';
 import { createHarness, createAdmin } from '../helpers.js';
 
 const KYC_ENV = {
@@ -135,6 +136,44 @@ test('signed provider webhooks verify age and identity automatically', async (t)
   });
   assert.equal(unknown.status, 200);
   assert.equal(unknown.body.reason, 'unknown_session');
+
+  // ---- Didit signs X-Signature-V2 over canonical JSON, so a re-encoded body
+  // (whitespace, key order) must still verify.
+  const canonicalPlayer = harness.client();
+  const canonicalAccount = await canonicalPlayer.register('KycCanonical', 'kyc-canonical@example.com');
+  await harness.ctx.db.query(
+    `INSERT INTO kyc_sessions (id, user_id, provider, provider_session_id, status)
+     VALUES ('55555555-5555-4555-8555-555555555555',$1,'generic','prov-session-5','pending')`, [canonicalAccount.user.id]);
+  const canonicalBody = {
+    session_id: 'prov-session-5',
+    vendor_data: canonicalAccount.user.id,
+    status: 'Approved',
+    decision: { document: { document_type: 'NATIONAL_ID', date_of_birth: '1995-02-02', country_code: 'ZW' } },
+  };
+  const canonicalSignature = createHmac('sha256', KYC_ENV.KYC_WEBHOOK_SECRET)
+    .update(canonicalJson(JSON.stringify(canonicalBody))!, 'utf8').digest('hex');
+  const reordered = JSON.stringify({
+    status: 'Approved',
+    decision: { document: { country_code: 'ZW', date_of_birth: '1995-02-02', document_type: 'NATIONAL_ID' } },
+    vendor_data: canonicalAccount.user.id,
+    session_id: 'prov-session-5',
+  }, null, 2);
+  const canonicalResult = await canonicalPlayer.post('/api/auth/kyc/webhook', reordered, {
+    headers: { 'x-signature-v2': canonicalSignature, 'x-timestamp': String(Math.floor(Date.now() / 1000)) },
+  });
+  assert.equal(canonicalResult.status, 200, JSON.stringify(canonicalResult.body));
+  assert.equal(canonicalResult.body.applied, true);
+  const canonicalRow = await harness.ctx.db.query<{ age_verified: boolean; identity_verified: boolean }>(
+    'SELECT age_verified, identity_verified FROM users WHERE id = $1', [canonicalAccount.user.id]);
+  assert.equal(canonicalRow.rows[0]?.age_verified, true);
+  assert.equal(canonicalRow.rows[0]?.identity_verified, true);
+
+  // A stale timestamp is refused even with a valid signature.
+  const stale = await canonicalPlayer.post('/api/auth/kyc/webhook', reordered, {
+    headers: { 'x-signature-v2': canonicalSignature, 'x-timestamp': String(Math.floor(Date.now() / 1000) - 3600) },
+  });
+  assert.equal(stale.status, 401, 'replayed deliveries outside the window are rejected');
+  assert.match(String(stale.body.error.message), /timestamp/i);
 
   // ---- an under-age document is declined, not verified
   const minor = harness.client();

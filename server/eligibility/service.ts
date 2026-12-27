@@ -4,6 +4,7 @@ import type { AppLogger } from '../services/logger.js';
 import { adminAction, audit, notify } from '../services/audit.js';
 import { badRequest, forbidden, notFound, unavailable } from '../services/errors.js';
 import { uuid } from '../services/ids.js';
+import { kycSettings } from '../kyc/config.js';
 import {
   GLOBAL_POLICY, UNDISCLOSED_COUNTRY, countryName,
 } from '../../shared/countries.js';
@@ -139,6 +140,23 @@ export class EligibilityService {
     if (policy.ageVerificationRequired && !row?.age_verified) blockers.push('Age verification is required by this jurisdiction.');
     if (policy.identityVerificationRequired && !row?.identity_verified) blockers.push('Identity verification is required by this jurisdiction.');
 
+    // A provider session that has not been decided yet: the UI shows "waiting
+    // for the provider" instead of asking the user to start over.
+    let pending = false;
+    if (row) {
+      // Fail soft: eligibility must not break if the KYC table has not been
+      // migrated on a given environment yet.
+      try {
+        const session = await this.db.query<{ id: string }>(
+          `SELECT id FROM kyc_sessions
+           WHERE user_id = $1 AND status IN ('created','pending','review')
+             AND created_at > now() - interval '24 hours'
+           ORDER BY created_at DESC LIMIT 1`, [row.id]);
+        pending = session.rows.length > 0;
+      } catch {
+        pending = false;
+      }
+    }
     return {
       authenticated: !!row,
       countryOfResidence: country,
@@ -163,6 +181,8 @@ export class EligibilityService {
         identityVerified: Boolean(row?.identity_verified),
         jurisdictionVerified: Boolean(verifiedJurisdiction && row?.eligibility_verified_at),
         locationVerified: Boolean(row?.location_verified_at),
+        providerConfigured: kycSettings().configured,
+        pending,
       },
       platform: {
         mode: platformMode,
@@ -223,6 +243,101 @@ export class EligibilityService {
 
 
   /**
+   * Single writer for provider evidence: age, identity, jurisdiction and
+   * location. Callers must have authenticated the source (signed webhook or an
+   * audited administrator action) before reaching this point.
+   */
+  private async writeVerification(
+    tx: Queryable,
+    userId: string,
+    input: {
+      ageVerified: boolean;
+      identityVerified: boolean;
+      jurisdiction: string | null;
+      locationVerified: boolean;
+      reference: string | null;
+    },
+  ): Promise<Row> {
+    const result = await tx.query<Row>(
+      `UPDATE users SET
+         age_verified = CASE WHEN $2::boolean THEN TRUE ELSE age_verified END,
+         age_verified_at = CASE WHEN $2::boolean THEN now() ELSE age_verified_at END,
+         identity_verified = CASE WHEN $3::boolean THEN TRUE ELSE identity_verified END,
+         eligibility_jurisdiction = COALESCE($4::char(2), eligibility_jurisdiction),
+         eligibility_verified_at = CASE WHEN $4::char(2) IS NOT NULL THEN now() ELSE eligibility_verified_at END,
+         eligibility_provider_ref = CASE WHEN $4::char(2) IS NOT NULL THEN $5 ELSE eligibility_provider_ref END,
+         location_verified_at = CASE WHEN $4::char(2) IS NOT NULL AND $6::boolean THEN now() ELSE location_verified_at END,
+         updated_at = now()
+       WHERE id = $1
+       RETURNING age_verified, identity_verified, eligibility_jurisdiction`,
+      [userId, input.ageVerified, input.identityVerified, input.jurisdiction, input.reference, input.locationVerified],
+    );
+    if (!result.rows.length) throw notFound('User not found');
+    return result.rows[0]!;
+  }
+
+  /**
+   * Apply a provider webhook decision.
+   *
+   * The signature has already been verified by the caller. Age is derived by
+   * this server from the provider-verified date of birth, which is the point of
+   * the integration: the system decides 18+ instead of an operator.
+   */
+  async applyProviderVerification(input: {
+    userId: string;
+    provider: string;
+    reference: string;
+    ageVerified: boolean;
+    identityVerified: boolean;
+    jurisdiction?: string | null;
+    locationVerified?: boolean;
+    decision?: Record<string, unknown>;
+  }): Promise<{ ageVerified: boolean; identityVerified: boolean; jurisdiction: string | null }> {
+    const jurisdiction = input.jurisdiction ? String(input.jurisdiction).trim().toUpperCase() : null;
+    if (jurisdiction && !/^[A-Z]{2}$/.test(jurisdiction)) throw badRequest('Invalid verified jurisdiction');
+    if (!input.ageVerified && !input.identityVerified && !jurisdiction) {
+      throw badRequest('Provider decision contained no verification evidence');
+    }
+    const locationVerified = Boolean(jurisdiction) && input.locationVerified !== false;
+    let applied: Row | undefined;
+    await this.db.transaction(async (tx: Queryable) => {
+      applied = await this.writeVerification(tx, input.userId, {
+        ageVerified: input.ageVerified,
+        identityVerified: input.identityVerified,
+        jurisdiction,
+        locationVerified,
+        reference: input.reference,
+      });
+      await audit(tx, 'eligibility.provider_verified', 'user', input.userId, {
+        provider: input.provider,
+        reference: input.reference,
+        ageVerified: input.ageVerified,
+        identityVerified: input.identityVerified,
+        jurisdiction,
+        locationVerified,
+        decision: input.decision ?? {},
+      }, { type: 'provider', id: input.provider });
+      await notify(tx, input.userId, {
+        type: 'verification',
+        title: 'Verification complete',
+        body: input.ageVerified
+          ? 'Your age and identity checks were confirmed automatically.'
+          : 'Your identity check was confirmed automatically.',
+        link: '/settings#verification',
+      });
+    });
+    this.log.info({
+      userId: input.userId, provider: input.provider, ageVerified: input.ageVerified,
+      identityVerified: input.identityVerified, jurisdiction,
+    }, 'provider verification applied');
+    return {
+      ageVerified: Boolean(applied?.age_verified),
+      identityVerified: Boolean(applied?.identity_verified),
+      jurisdiction: applied?.eligibility_jurisdiction ? String(applied.eligibility_jurisdiction).trim() : null,
+    };
+  }
+
+  /**
    * Operator-recorded verification.
    *
    * The platform deliberately refuses to infer age or identity from a
@@ -265,21 +380,13 @@ export class EligibilityService {
     ].filter(Boolean).join(', ');
 
     await this.db.transaction(async (tx: Queryable) => {
-      const result = await tx.query<Row>(
-        `UPDATE users SET
-           age_verified = CASE WHEN $2::boolean THEN TRUE ELSE age_verified END,
-           age_verified_at = CASE WHEN $2::boolean THEN now() ELSE age_verified_at END,
-           identity_verified = CASE WHEN $3::boolean THEN TRUE ELSE identity_verified END,
-           eligibility_jurisdiction = COALESCE($4::char(2), eligibility_jurisdiction),
-           eligibility_verified_at = CASE WHEN $4::char(2) IS NOT NULL THEN now() ELSE eligibility_verified_at END,
-           eligibility_provider_ref = CASE WHEN $4::char(2) IS NOT NULL THEN $5 ELSE eligibility_provider_ref END,
-           location_verified_at = CASE WHEN $4::char(2) IS NOT NULL AND $6::boolean THEN now() ELSE location_verified_at END,
-           updated_at = now()
-         WHERE id = $1
-         RETURNING age_verified, identity_verified, eligibility_jurisdiction`,
-        [userId, input.ageVerified, input.identityVerified, jurisdiction, reference, locationVerified],
-      );
-      if (!result.rows.length) throw notFound('User not found');
+      await this.writeVerification(tx, userId, {
+        ageVerified: input.ageVerified,
+        identityVerified: input.identityVerified,
+        jurisdiction,
+        locationVerified,
+        reference,
+      });
       await adminAction(tx, {
         actorId, action: 'user.verification', targetType: 'user', targetId: userId,
         reason, outcome,

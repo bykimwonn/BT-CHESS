@@ -314,6 +314,20 @@ export function createApiRouter(ctx: AppContext): Router {
     await ctx.auth.ageVerificationCallback({ ...input, rawPayload: JSON.stringify(rawPayload) });
     res.json({ ok: true });
   }));
+  // ------------------------------------------------- automated verification
+  // A hosted provider session: the user completes the check with the vendor and
+  // the signed webhook below writes the result. No operator has to be present.
+  router.post('/auth/kyc/session', protectedRoute, authLimiter, wrap(async (req, res) => {
+    res.status(201).json(await ctx.kyc.startSession(user(req).id));
+  }));
+  router.get('/auth/kyc/sessions', protectedRoute, wrap(async (req, res) => {
+    res.json({ items: await ctx.kyc.sessionsFor(user(req).id), providerConfigured: ctx.kyc.settings().configured });
+  }));
+  router.post('/auth/kyc/webhook', wrap(async (req, res) => {
+    // Signature over the exact raw bytes: never re-serialise before verifying.
+    const raw = typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {});
+    res.status(200).json(await ctx.kyc.handleWebhook(raw, req.headers as Record<string, string | string[] | undefined>));
+  }));
   router.get('/eligibility', wrap(async (req, res) => {
     const session = await findSession(db, req.headers).catch(() => null);
     res.json(await ctx.eligibility.stateFor(session?.id ?? null));
@@ -873,6 +887,7 @@ export function createApiRouter(ctx: AppContext): Router {
     });
     res.json({ ok: true, verification });
   }));
+  router.get('/admin/kyc', adminRoute, wrap(async (_req, res) => res.json(await ctx.kyc.overview())));
   router.get('/admin/games', adminRoute, wrap(async (req, res) => res.json({ items: await ctx.admin.gameList({
     status: typeof req.query.status === 'string' ? req.query.status : undefined,
     limit: intParam(req.query.limit, 50, 200), offset: intParam(req.query.offset, 0, 10_000),

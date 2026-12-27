@@ -4,6 +4,7 @@ import { ConfigService } from './config-service.js';
 import { createLogger, type AppLogger } from './logger.js';
 import { Mailer } from './mailer.js';
 import { EligibilityService } from '../eligibility/service.js';
+import { KycService } from '../kyc/service.js';
 import { AuthService } from '../auth/service.js';
 import { LedgerService } from '../finance/ledger.js';
 import { SettlementService } from '../finance/settlement.js';
@@ -26,6 +27,7 @@ export interface AppContext {
   config: ConfigService;
   mailer: Mailer;
   eligibility: EligibilityService;
+  kyc: KycService;
   auth: AuthService;
   ledger: LedgerService;
   settlement: SettlementService;
@@ -46,6 +48,7 @@ export function createContext(db: Database, log: AppLogger = createLogger()): Ap
   const config = new ConfigService(db);
   const mailer = new Mailer(log);
   const eligibility = new EligibilityService(db, compliance, log);
+  const kyc = new KycService(db, eligibility, log);
   const ledger = new LedgerService(db);
   const settlement = new SettlementService(db, ledger, log);
   const games = new GameService(db, settlement, log);
@@ -60,7 +63,7 @@ export function createContext(db: Database, log: AppLogger = createLogger()): Ap
   const analysis = new AnalysisService(db, games, engine, log);
   const admin = new AdminService(db, compliance, config, auth, games, ledger, settlement, payments, engine, analysis, mailer, log);
   return {
-    db, log, compliance, config, mailer, eligibility, auth, ledger, settlement, games,
+    db, log, compliance, config, mailer, eligibility, kyc, auth, ledger, settlement, games,
     competition, tournaments, payments, manualMoney, cash, engine, analysis, admin, realtime: null,
   };
 }

@@ -276,6 +276,10 @@ export interface EligibilityView {
     identityVerified: boolean;
     jurisdictionVerified: boolean;
     locationVerified: boolean;
+    /** True when a hosted verification provider is connected and usable. */
+    providerConfigured: boolean;
+    /** A provider session is open and waiting for the vendor's decision. */
+    pending: boolean;
   };
   platform: { mode: OperatingMode; realMoneyEnabled: boolean; competitionsEnabled: boolean };
 }

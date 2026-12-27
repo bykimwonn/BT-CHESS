@@ -148,6 +148,7 @@ All adapters are unconfigured until credentials and merchant approval are suppli
 - [Operations](docs/OPERATIONS.md)
 - [Payments](docs/PAYMENTS.md)
 - [Email delivery](docs/EMAIL.md)
+- [Automated age & identity verification (KYC)](docs/KYC.md)
 - [Turning on real money](docs/GO-LIVE.md)
 - [Compliance & activation](docs/COMPLIANCE.md)
 - [Security](docs/SECURITY.md)

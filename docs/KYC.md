@@ -1,0 +1,130 @@
+# Automated age & identity verification (KYC)
+
+The platform never accepts a self-declared birth date as proof of age. Verification
+comes from one of two authenticated sources, both of which write the same columns:
+
+| Source | Endpoint | Who is accountable |
+| --- | --- | --- |
+| Hosted provider (this document) | `POST /api/auth/kyc/webhook` (signed) | The provider's decision; the server derives 18+ from the verified date of birth |
+| Operator record | `POST /api/admin/users/:id/verification` | The named administrator, with reason and evidence reference |
+
+No player-facing endpoint can set `age_verified`, `identity_verified`,
+`eligibility_jurisdiction` or `location_verified_at`.
+
+## Flow
+
+1. The player opens **Settings → Verification** and presses **Verify age and identity now**.
+2. `POST /api/auth/kyc/session` creates a local `kyc_sessions` row (status `created`), then
+   calls the provider to create a hosted session. The provider URL is returned to the browser.
+3. The player completes the check on the provider's site. The provider redirects the browser
+   back to `/settings?kyc=return#verification`, which polls `/api/me/international` until the
+   webhook lands (up to ~60 seconds) — the page can be closed without losing the result.
+4. The provider calls `POST /api/auth/kyc/webhook`. The server verifies the HMAC signature over
+   the **exact raw body**, matches the session, derives the verified attributes, writes them,
+   stores the decision JSON, audits and notifies the player.
+5. Later webhooks for the same session are idempotent (`already_applied`).
+
+## Configuration
+
+| Variable | Meaning |
+| --- | --- |
+| `KYC_PROVIDER` | `didit` or `generic`. Empty with `DIDIT_API_KEY` set implies `didit`. |
+| `KYC_API_KEY` (or `DIDIT_API_KEY`) | Provider API key used to create sessions. |
+| `KYC_WORKFLOW_ID` (or `DIDIT_WORKFLOW_ID`) | Required for `didit`; the configured verification flow. |
+| `KYC_SESSION_URL` | Session-creation endpoint. Defaults to `https://verification.didit.me/v2/session/` for `didit`; required for `generic`. |
+| `KYC_WEBHOOK_SECRET` | Shared secret for the webhook HMAC. **Required** — without it every webhook is rejected. |
+| `KYC_AUTH_HEADER` | Auth header for session creation (default `x-api-key`). |
+| `KYC_AUTH_SCHEME` | Optional scheme prefix (`Bearer`, or `none` for a raw key). |
+| `KYC_AGE_THRESHOLD` | Age threshold applied to the verified date of birth (default 18, minimum 13). |
+| `KYC_TRUST_ID_FOR_AGE` | `true` only if the provider's approved ID decision implies an age check and the payload never contains a date of birth. Default `false`. |
+
+`PUBLIC_ORIGIN` (or the Vercel `VERCEL_PROJECT_PRODUCTION_URL`) determines the webhook and
+return URLs. Register this exact webhook URL in the provider dashboard — it is shown in
+**Admin → Compliance → Automated age & identity verification**:
+
+```
+https://<your-domain>/api/auth/kyc/webhook
+```
+
+## Request we send
+
+```http
+POST <KYC_SESSION_URL>
+content-type: application/json
+x-api-key: <KYC_API_KEY>
+
+{ "workflow_id": "<KYC_WORKFLOW_ID>", "vendor_data": "<userId>",
+  "client_reference": "<local session id>", "callback": "https://…/settings?kyc=return#verification" }
+```
+
+The response must contain a hosted URL in `url`, `session_url`, `verification_url`,
+`redirect_url` or `link`, and a reference in `session_id`, `id`, `reference` or `request_id`.
+Anything else is treated as a provider failure (503) and recorded as
+`provider_returned_no_url` — we never invent a session URL.
+
+## Webhook payload we accept
+
+Field names are normalised (see `server/kyc/decision.ts`): `session_id`/`id`/`reference`,
+`vendor_data`/`client_reference`, `status`/`result`, `date_of_birth`/`dob`,
+`identity_verified`/`document_verified`, `country_code`/`issuing_country`/`nationality`.
+
+```json
+{
+  "session_id": "prov-session-1",
+  "vendor_data": "<userId>",
+  "status": "Approved",
+  "decision": {
+    "status": "Approved",
+    "document": { "document_type": "PASSPORT", "date_of_birth": "1990-04-02", "issuing_country": "ZW" }
+  }
+}
+```
+
+Rules:
+
+- **Age** is calculated here from `date_of_birth` against `KYC_AGE_THRESHOLD`, so a date of birth
+  below the threshold is never marked 18+. An explicit provider age signal wins over derivation.
+  Without either, age stays unverified and `age_signal_missing` is recorded.
+- **Identity** is verified by an explicit identity flag, an approved document status, or the
+  presence of document fields in an approved decision.
+- **Jurisdiction** must be an ISO-3166 alpha-2 code. An approved identity decision that states a
+  country also establishes location, which is what `location_verified_at` records.
+- Declined decisions verify nothing and notify the player. Unknown statuses are held as `review`.
+- The signature is HMAC-SHA256 over the raw body (hex or base64, optional `sha256=` prefix),
+  read from `x-kyc-signature`, `x-signature`, `x-signature-v2`, `x-didit-signature` or
+  `x-webhook-signature`. Missing or wrong signature → `401`.
+
+## Failure behaviour
+
+| Situation | Result |
+| --- | --- |
+| No provider configured | Session creation and webhooks return `503` with the missing variables named |
+| Provider unreachable / non-2xx / no URL | `503` to the player, session marked `failed` with a reason; nothing is verified |
+| Unknown session reference | `200 { applied: false, reason: "unknown_session" }` so the provider stops retrying |
+| Replay of an approved session | `200 { applied: false, reason: "already_applied" }`; flags untouched |
+| Approved, but no age signal | Identity/jurisdiction may be written; age stays unverified and the reason is recorded |
+
+## Operator visibility
+
+`GET /api/admin/kyc` (administrator + MFA in production) returns the provider state, the exact
+webhook URL, missing variables, counts per status and the last 25 sessions with the normaliser's
+notes. The same card is rendered in **Admin → Compliance**.
+
+## Verification and tests
+
+```bash
+npx tsx --test tests/unit/kyc-decision.test.ts   # normalisation, age maths, signatures, config
+npx tsx --test tests/unit/kyc-session.test.ts    # provider request shape and failure paths
+npx tsx --test tests/integration/kyc-webhook.test.ts  # signed webhook → verified account
+```
+
+The integration test proves: unsigned/badly signed webhooks are rejected, an approved decision
+with a 1990 date of birth verifies age/identity/jurisdiction and clears the age blocker, a 2012
+date of birth does **not** verify age, replays are idempotent, unknown sessions change nothing,
+and a declined decision notifies the player without verifying anything.
+
+## What this does not do
+
+Connecting a provider does not enable real money. `OPERATING_MODE`, `LEGAL_AUTHORISATION_VERIFIED`,
+`PROVIDER_MERCHANT_APPROVAL_VERIFIED` and the signed activation manifest still gate paid
+competitions, and the verification page says so.

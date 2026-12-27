@@ -23,7 +23,7 @@ Use `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and an `EMAIL_FROM` address on a 
 
 ## Identity and age checks
 
-Moving hosting does not itself verify identity or age. Keep identity and age as blocking eligibility requirements. Add a compliant, approved verification vendor only after its supported jurisdictions, age/identity checks, webhook signature verification, retention/deletion practices, and legal terms are reviewed. Provider callbacks must be authenticated and should record only the minimum verification result/reference required; do not accept self-declared age, email verification, or user-uploaded ID as provider verification.
+Moving hosting does not itself verify identity or age. Keep identity and age as blocking eligibility requirements. Add a compliant, approved verification vendor only after its supported jurisdictions, age/identity checks, webhook signature verification, retention/deletion practices, and legal terms are reviewed. Provider callbacks must be authenticated and should record only the minimum verification result/reference required; do not accept self-declared age, email verification, or user-uploaded ID as provider verification. A hosted provider is wired for this: `POST /api/auth/kyc/session` and the signed `POST /api/auth/kyc/webhook` write the flags automatically, with age derived server-side from the verified date of birth. Set `KYC_PROVIDER`, `KYC_API_KEY`, `KYC_WORKFLOW_ID` (for `didit`), `KYC_WEBHOOK_SECRET` and a 32+ character secret in Vercel, then confirm the webhook URL shown in **Admin → Compliance** at the provider. See [KYC.md](KYC.md). Preview deployments cannot use production-only secrets, so the provider will report as unconfigured there by design.
 
 ## Implementation status
 

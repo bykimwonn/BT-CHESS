@@ -92,9 +92,13 @@ export function SettingsPage() {
   };
 
   const saveMobileMoney = async () => {
+    const legalName = mobileMoney.legalName.trim();
+    const number = mobileMoney.mobileMoneyNumber.trim();
+    if (legalName.length < 2) { toast.error('Enter your legal name', 'Use at least 2 characters.'); return; }
+    if (!/^\+2637\d{8}$/.test(number)) { toast.error('Check the mobile-money number', 'Use Zimbabwe format +2637XXXXXXXX (13 characters including +).'); return; }
     setBusy(true);
     try {
-      await api('/me/mobile-money', {method:'PATCH',body:mobileMoney});
+      await api('/me/mobile-money', {method:'PATCH',body:{...mobileMoney,legalName,mobileMoneyNumber:number}});
       void queryClient.invalidateQueries({queryKey:['mobile-money-profile']});
       toast.success('Mobile-money details saved');
     } catch(error) { toast.error('Could not save mobile-money details',errorMessage(error)); }
@@ -154,7 +158,7 @@ export function SettingsPage() {
     try {
       await api('/auth/mfa/verify', { method: 'POST', body: { code: mfaCode } });
       setMfaEnabled(true); setMfa(null); setMfaCode('');
-      toast.success('MFA enabled', 'Administrator actions will now require a code in production.');
+      toast.success('MFA enabled', user?.role === 'admin' ? 'Your authenticator code is required for administrator actions.' : 'Your authenticator code is required when you sign in.');
     } catch (error) { toast.error('Could not enable MFA', errorMessage(error)); }
   };
   const disableMfa = async () => {
@@ -208,12 +212,12 @@ export function SettingsPage() {
             <label className="field"><span className="field-label">Year of birth (optional)</span>
               <input className="input" inputMode="numeric" maxLength={4} value={profile.birthYear} placeholder="1998"
                 onChange={(e) => setProfile((p) => ({ ...p, birthYear: e.target.value.replace(/\D/g, '').slice(0, 4) }))} />
-              <span className="field-hint">Used only for FIDE's junior coefficient (K = 40 under 2300 until the end of the year of your 18th birthday). Never shown publicly.</span></label>
+              <span className="field-hint">Enter a four-digit year from 1900 through {new Date().getUTCFullYear()}, or leave blank. Used only for FIDE's junior coefficient; never shown publicly.</span></label>
             <button className="btn btn-primary" onClick={() => void saveProfile()} disabled={busy}>Save profile</button>
             <hr />
             <h3>Mobile-money details</h3>
             <label className="field"><span className="field-label">Legal name</span><input className="input" value={mobileMoney.legalName} onChange={e=>setMobileMoney(v=>({...v,legalName:e.target.value}))} maxLength={120} /></label>
-            <label className="field"><span className="field-label">Mobile-money number</span><input className="input" value={mobileMoney.mobileMoneyNumber} onChange={e=>setMobileMoney(v=>({...v,mobileMoneyNumber:e.target.value}))} placeholder="+263771234567" maxLength={13} /></label>
+            <label className="field"><span className="field-label">Mobile-money number</span><input className="input" type="tel" inputMode="tel" autoComplete="tel" aria-describedby="mobile-money-number-hint" value={mobileMoney.mobileMoneyNumber} onChange={e=>setMobileMoney(v=>({...v,mobileMoneyNumber:e.target.value}))} placeholder="+263771234567" maxLength={13} /><span className="field-hint" id="mobile-money-number-hint">Zimbabwe mobile numbers only: +2637 followed by 8 digits (for example, +263771234567).</span></label>
             <label className="field"><span className="field-label">Preferred provider</span><select className="select" value={mobileMoney.provider} onChange={e=>setMobileMoney(v=>({...v,provider:e.target.value as 'ecocash'|'innbucks'}))}><option value="ecocash">EcoCash</option><option value="innbucks">InnBucks</option></select></label>
             <button className="btn" onClick={()=>void saveMobileMoney()} disabled={busy}>Save mobile-money details</button>
           </div>
@@ -265,13 +269,13 @@ export function SettingsPage() {
           </section>
         </div>
         <aside className="card"><div className="card-header"><h2 className="card-title">Multi-factor authentication</h2><span className={`pill ${mfaEnabled ? 'pill-success' : 'pill-danger'}`}>{mfaEnabled ? 'Enabled' : 'Disabled'}</span></div>
-          {!mfaEnabled && !mfa && <div className="stack"><p className="small soft">Add a TOTP authenticator. Production administrators must enable MFA before using privileged controls.</p><button className="btn btn-primary" onClick={() => void setupMfa()}>Set up MFA</button></div>}
+          {!mfaEnabled && !mfa && <div className="stack"><p className="small soft">{user?.role === 'admin' ? 'Required in production: set up an authenticator to unlock privileged administrator controls.' : 'Optional: add an authenticator to protect your sign-ins. This does not grant administrator access.'}</p><button className="btn btn-primary" onClick={() => void setupMfa()}>Set up MFA</button></div>}
           {mfa && <div className="stack"><div className="alert alert-warning"><strong>Save this secret securely.</strong> It is shown once and stored encrypted on the server.</div>
             <label className="field"><span className="field-label">Base32 secret</span><input className="input mono small" readOnly value={mfa.secret} /></label>
             <label className="field"><span className="field-label">otpauth URI</span><textarea className="textarea pgn-box mono" readOnly value={mfa.otpauthUrl} /></label>
             <label className="field"><span className="field-label">Six-digit code</span><input className="input mono" inputMode="numeric" maxLength={6} value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} /></label>
             <button className="btn btn-primary" onClick={() => void enableMfa()} disabled={mfaCode.length !== 6}>Verify and enable</button></div>}
-          {mfaEnabled && <div className="stack"><p className="small soft">MFA is verified at sign-in and for privileged administrator actions.</p>
+          {mfaEnabled && <div className="stack"><p className="small soft">{user?.role === 'admin' ? 'MFA is checked at sign-in and again for privileged administrator actions.' : 'MFA is checked when you sign in. Your account remains a standard player account.'}</p>
             <label className="field"><span className="field-label">Current MFA code</span><input className="input mono" inputMode="numeric" maxLength={6} value={mfaDisableCode} onChange={(e) => setMfaDisableCode(e.target.value)} /></label>
             <label className="field"><span className="field-label">Password</span><input className="input" type="password" value={mfaDisablePassword} onChange={(e) => setMfaDisablePassword(e.target.value)} /></label>
             <button className="btn btn-danger" onClick={() => void disableMfa()} disabled={mfaDisableCode.length !== 6 || !mfaDisablePassword}>Disable MFA</button></div>}

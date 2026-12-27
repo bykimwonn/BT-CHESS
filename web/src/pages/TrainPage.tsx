@@ -9,7 +9,7 @@ import {
   parseUciMove, randomMove, whitePerspective,
 } from '../features/engine/levels';
 import { useToast } from '../app/ToastProvider';
-import { PageHeader } from '../components/PageHeader';
+import { BoardToolbar } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -265,6 +265,9 @@ export function TrainPage() {
   }, [pgn, toast]);
 
   const engineName = engine.engineName || 'Stockfish 19';
+  const engineLabel = engine.status === 'ready' || engine.status === 'analysing'
+    ? `Level ${level.id} · ≈${level.rating} · engine ready`
+    : `Level ${level.id} · engine ${engine.status}`;
   const barPercent = evalBarPercent(evaluation.cp);
   const playerIsWhite = playerColor === 'w';
   const opponent = `Engine · level ${level.id} · ${level.name}`;
@@ -273,10 +276,10 @@ export function TrainPage() {
 
   return (
     <div className="container">
-      <PageHeader
-        eyebrow="Training"
+      <BoardToolbar
         title="Play the engine"
         description="A real Stockfish 19 build plays against you in your browser at eight strengths. Practice games are never rated, never staked and never touch your wallet — use them to learn an opening, drill an endgame or warm up before a rated game."
+        meta={<span className={`pill ${engine.status === 'ready' || engine.status === 'analysing' ? 'pill-teal' : 'pill-accent'}`}>{engineLabel}</span>}
         actions={<Link className="btn btn-ghost btn-sm" to="/analysis"><Icon name="analysis" size={16} /> Analysis board</Link>}
       />
 

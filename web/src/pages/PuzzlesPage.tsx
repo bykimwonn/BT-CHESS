@@ -5,7 +5,7 @@ import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
 import { ChessBoard } from '../features/chess/ChessBoard';
-import { PageHeader, ErrorState } from '../components/PageHeader';
+import { BoardToolbar, ErrorState } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
 
 interface Puzzle { id: string; fen: string; theme: string; rating: number; source: string }
@@ -63,8 +63,10 @@ export function PuzzlesPage() {
 
   return (
     <div className="container">
-      <PageHeader eyebrow="Training" title="Puzzles" description="Original composed positions with server-verified solutions. Puzzle ratings come from persisted attempts — there are no prefabricated statistics."
-        actions={<span className="pill pill-teal">Puzzle rating: {profile.data?.user.puzzleRating ?? (user ? '—' : 'Sign in')}</span>} />
+      <BoardToolbar title="Puzzles"
+        description="Original composed positions with server-verified solutions. Puzzle ratings come from persisted attempts — there are no prefabricated statistics."
+        meta={<span className="pill pill-teal">Puzzle rating {profile.data?.user.puzzleRating ?? (user ? '—' : 'Sign in')}</span>}
+        actions={current ? <span className="pill">{current.theme} · rated {current.rating}</span> : undefined} />
       <div className="split">
         <div className="stack">
           {puzzles.isLoading && <div className="card"><span className="loading" /> Loading puzzles…</div>}

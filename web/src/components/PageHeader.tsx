@@ -34,3 +34,29 @@ export function ErrorState({ message, retry }: { message: string; retry?: () => 
     </div>
   );
 }
+
+/**
+ * A single-row toolbar for pages whose main content is a chess board.
+ *
+ * The tall hero header (eyebrow + display heading + two-line description) pushed
+ * the bottom ranks below the fold on a 1440x900 laptop. Board routes keep the
+ * same identity in one compact row: title on the left, live state and actions on
+ * the right, with the full description available to assistive technology.
+ */
+export function BoardToolbar({ title, description, meta, actions }: {
+  title: string;
+  description?: string;
+  meta?: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="board-toolbar">
+      <div className="board-toolbar-title min-w-0">
+        <h1>{title}</h1>
+        {description && <p className="sr-only">{description}</p>}
+        {meta && <div className="board-toolbar-meta">{meta}</div>}
+      </div>
+      {actions && <div className="board-toolbar-actions">{actions}</div>}
+    </div>
+  );
+}

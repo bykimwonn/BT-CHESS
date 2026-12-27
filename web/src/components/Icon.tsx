@@ -32,6 +32,9 @@ const paths: Record<string, string> = {
   external: 'M14 4h6v6m0-6-9 9M18 13v6H5V6h6',
   lock: 'M6 10h12v11H6zM9 10V7a3 3 0 0 1 6 0v3',
   spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z',
+  eye: 'M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6zm10 2.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+  eyeOff: 'M4 4l16 16M10.6 10.7a2.5 2.5 0 0 0 3.4 3.4M6.3 6.6C3.9 8.2 2 12 2 12s3.6 6 10 6c1.6 0 3-.3 4.2-.9M17.9 15.4C20.2 13.9 22 12 22 12s-3.6-6-10-6c-.7 0-1.4.1-2 .2',
+  eyeOpen: 'M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6zm10 2.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
 };
 
 export function Icon({ name, size = 20, ...props }: { name: keyof typeof paths | string; size?: number } & SVGProps<SVGSVGElement>) {

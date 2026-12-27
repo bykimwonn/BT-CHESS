@@ -4,9 +4,11 @@ import { useQuery } from '@tanstack/react-query';
 import type { NotificationView, PlatformStatus } from '@shared/contracts';
 import { api } from '../lib/api';
 import { useAuth } from './AuthProvider';
+import { useToast } from './ToastProvider';
 import { usePreferences } from './ThemeProvider';
 import { Icon } from '../components/Icon';
 import { InstallAppButton } from '../components/InstallAppButton';
+import { AppErrorBoundary } from '../components/AppErrorBoundary';
 
 const NAV = [
   { to: '/play', label: 'Play', icon: 'board' },
@@ -19,22 +21,36 @@ const NAV = [
   { to: '/leaderboard', label: 'Leaderboard', icon: 'leaderboard' },
 ];
 
+const BANNER_DISMISSED_KEY = 'rs_status_banner_dismissed';
+
 function StatusBanner() {
   const { data } = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
-  if (!data) return null;
+  // The compliance strip is one slim line and can be dismissed: on a 900px-tall
+  // laptop every pixel above the board counted against the bottom ranks.
+  const [dismissed, setDismissed] = useState(() => {
+    try { return window.localStorage.getItem(BANNER_DISMISSED_KEY) === '1'; } catch { return false; }
+  });
+  if (!data || dismissed) return null;
   const message = data.mode === 'test'
-    ? 'INTERNAL TEST MODE — test credits have no cash value and cannot be withdrawn.'
+    ? 'Internal test mode — test credits have no cash value.'
     : data.realMoneyEnabled
-      ? 'AUTHORISED REAL MONEY MODE — 18+ verified players only. Read the competition rules before entering.'
-      : 'Free chess is available. Paid competitions stay disabled until all required legal, age-verification and payment approvals are verified.';
+      ? 'Authorised real-money mode — 18+ verified players only.'
+      : 'Free chess only. Paid competitions stay disabled until legal, age and payment approvals are verified.';
   return (
     <div className="status-banner">
       <div className="container status-banner-inner">
         <span className={`pill ${data.mode === 'test' ? 'pill-accent' : data.realMoneyEnabled ? 'pill-danger' : 'pill-teal'}`}>
           {data.mode === 'test' ? 'Internal test' : data.realMoneyEnabled ? 'Real money' : 'Free chess'}
         </span>
-        <span>{message}</span>
+        <span className="status-banner-message">{message}</span>
         <Link to="/legal#compliance" className="small">Compliance details</Link>
+        <button className="status-banner-close" type="button" aria-label="Dismiss compliance notice"
+          onClick={() => {
+            setDismissed(true);
+            try { window.localStorage.setItem(BANNER_DISMISSED_KEY, '1'); } catch { /* storage may be blocked */ }
+          }}>
+          <Icon name="close" size={14} />
+        </button>
       </div>
     </div>
   );
@@ -78,6 +94,7 @@ function Notifications({ open, setOpen }: { open: boolean; setOpen: (open: boole
 export function Layout() {
   const { user, logout, refresh, mfaEnabled } = useAuth();
   const { theme, toggleTheme } = usePreferences();
+  const toast = useToast();
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -87,6 +104,13 @@ export function Layout() {
   const [newPassword, setNewPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [passwordBusy, setPasswordBusy] = useState(false);
+  const signOut = () => {
+    // logout() clears the local session synchronously; navigation must not wait
+    // for the request, or a slow logout leaves the signed-in page on screen.
+    const pending = logout();
+    navigate('/', { replace: true });
+    void pending.catch(() => toast.error('Sign out may not have completed', 'Reload the page and try again.'));
+  };
   const adminSetupAllowed = user?.role === 'admin' && !mfaEnabled && location.pathname === '/settings';
   const adminRouteBlocked = user?.role === 'admin' && !location.pathname.startsWith('/admin') && !adminSetupAllowed;
   useEffect(() => {
@@ -105,12 +129,12 @@ export function Layout() {
             <span className="brand-text"><strong>Rookstone</strong><span>Arena</span></span>
           </Link>
           <nav className="main-nav" aria-label="Main navigation">
-            {user?.role === 'admin' ? <NavLink to="/admin" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name="shield" size={16} />Admin dashboard</NavLink> : NAV.map((item) => <NavLink key={item.to} to={item.to} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
-              <Icon name={item.icon} size={16} />{item.label}
+            {user?.role === 'admin' ? <NavLink to="/admin" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>Admin dashboard</NavLink> : NAV.map((item) => <NavLink key={item.to} to={item.to} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+              {item.label}
             </NavLink>)}
           </nav>
           <div className="header-actions">
-            <InstallAppButton />
+            <span className="header-install"><InstallAppButton /></span>
             <button className="btn btn-icon btn-ghost" onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
               <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={19} />
             </button>
@@ -134,14 +158,14 @@ export function Layout() {
                       {user.role === 'agent' && <Link className="nav-link" to="/agent"><Icon name="wallet" size={16} /> Agent</Link>}
                     </>}
                     <button className="nav-link" style={{ width: '100%', border: 0, background: 'transparent', textAlign: 'left' }}
-                      onClick={() => void logout().then(() => navigate('/'))}>Log out</button>
+                      onClick={() => { setUserMenu(false); signOut(); }}>Log out</button>
                   </div>
                 )}
               </div>
             ) : (
               <>
-                <Link className="btn btn-ghost btn-sm" to="/auth">Sign in</Link>
-                <Link className="btn btn-primary btn-sm" to="/auth?mode=register">Create account</Link>
+                <Link className="btn btn-ghost btn-sm header-signin" to="/auth">Sign in</Link>
+                <Link className="btn btn-primary btn-sm header-signup" to="/auth?mode=register">Create account</Link>
               </>
             )}
             <button className="btn btn-icon btn-ghost mobile-nav-toggle" onClick={() => setMobileOpen((v) => !v)} aria-label="Toggle navigation" aria-expanded={mobileOpen}>
@@ -157,10 +181,23 @@ export function Layout() {
             <Link className="nav-link" to="/boards"><Icon name="board" size={16} />Board studio</Link>
             <Link className="nav-link" to="/help"><Icon name="help" size={16} />Help</Link>
             {user?.role === 'agent' && <Link className="nav-link" to="/agent"><Icon name="wallet" size={16} />Agent</Link>}</>}
+            {/* Signed-out and install actions live here on phones so the header
+                stays a single 56px row instead of wrapping into two. */}
+            <div className="mobile-nav-extras">
+              {!user && <>
+                <Link className="btn btn-ghost btn-sm" to="/auth">Sign in</Link>
+                <Link className="btn btn-primary btn-sm" to="/auth?mode=register">Create account</Link>
+              </>}
+              <InstallAppButton />
+            </div>
           </div>
         )}
       </header>
-      <main className="site-main" id="main-content">{adminRouteBlocked ? <div className="container"><div className="card" role="status"><span className="loading" /> Opening Admin dashboard…</div></div> : <Outlet />}</main>
+      <main className="site-main" id="main-content">
+        <AppErrorBoundary key={location.pathname}>
+          {adminRouteBlocked ? <div className="container"><div className="card" role="status"><span className="loading" /> Opening Admin dashboard…</div></div> : <Outlet />}
+        </AppErrorBoundary>
+      </main>
       <footer className="site-footer">
         <div className="container footer-grid">
           <div>

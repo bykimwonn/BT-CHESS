@@ -123,6 +123,12 @@ export function SettingsPage() {
     finally { setBusy(false); }
   };
 
+  const signOut = async () => {
+    const pending = logout();
+    navigate('/', { replace: true });
+    try { await pending; } catch { toast.error('Sign out may not have completed', 'Reload the page and try again.'); }
+  };
+
   const sendVerificationEmail = async () => {
     setBusy(true);
     try {
@@ -228,6 +234,13 @@ export function SettingsPage() {
             <div className="alert"><strong>18+ age check:</strong> {user?.ageVerified ? 'verified by provider' : 'not verified'}</div>
             <button className="btn btn-sm" disabled={busy} onClick={() => void sendVerificationEmail()}>Send verification email</button>
             <p className="tiny muted" style={{ marginBottom: 0 }}>Real-money competitions require provider-verified 18+ status. A self-declared birth date is not sufficient.</p>
+            <hr />
+            {/* Sign-out must be reachable from Settings, not only from the header menu. */}
+            <div className="spread">
+              <div className="min-w-0"><strong className="small">Session</strong>
+                <div className="tiny muted">Signed in as {user?.username}</div></div>
+              <button className="btn btn-danger btn-sm" onClick={() => void signOut()}>Log out</button>
+            </div>
           </div>
         </aside>
       </div>}

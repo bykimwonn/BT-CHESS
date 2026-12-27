@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import type { PublicUser } from '@shared/contracts';
 import { api, ApiError } from '../lib/api';
 
-interface SessionResponse { user: PublicUser; csrfToken: string; mfaEnabled: boolean }
+interface SessionResponse { user: PublicUser | null; csrfToken: string; mfaEnabled: boolean }
 interface RegistrationResult {
   user: PublicUser;
   emailDelivery: { delivered: boolean; reason?: string; messageId?: string };
@@ -27,6 +28,7 @@ interface AuthValue {
 const AuthContext = createContext<AuthValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<PublicUser | null>(null);
   const [mfaEnabled, setMfaEnabled] = useState(false);
   const [csrfToken, setCsrfToken] = useState('');
@@ -62,9 +64,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const logout = useCallback(async () => {
-    try { await api('/auth/logout', { method: 'POST', body: {} }); }
-    finally { setUser(null); setMfaEnabled(false); setCsrfToken(''); }
-  }, []);
+    // Clear the local session first so the header and guarded routes update in
+    // the same tick as the click, instead of waiting for the network round trip
+    // (a slow logout used to leave the signed-in UI on screen for seconds).
+    setUser(null); setMfaEnabled(false); setCsrfToken('');
+    try {
+      await api('/auth/logout', { method: 'POST', body: {} });
+    } finally {
+      // Cached wallet, game and profile data belongs to the account that just
+      // signed out and must not survive into the next session.
+      queryClient.clear();
+    }
+  }, [queryClient]);
 
   const value = useMemo<AuthValue>(() => ({
     user, mfaEnabled, loading, csrfToken, refresh, login, register, logout, setMfaEnabled,

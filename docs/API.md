@@ -43,11 +43,11 @@ Validation failures (`400`, code `validation_error`) also include the problem pe
 
 | Area | Endpoints |
 | --- | --- |
-| Session | `GET /auth/session`, `POST /auth/logout`, `GET /auth/sessions`, `DELETE /auth/sessions/:id`, `POST /auth/revoke-sessions`, `POST /auth/change-password`, `POST /auth/email-verification/send` |
+| Session | `GET /auth/session` (200 with `user: null` when signed out), `POST /auth/logout`, `GET /auth/sessions`, `DELETE /auth/sessions/:id`, `POST /auth/revoke-sessions`, `POST /auth/change-password`, `POST /auth/email-verification/send` |
 | MFA | `POST /auth/mfa/setup`, `/auth/mfa/verify`, `/auth/mfa/disable` |
 | Account | `GET/PATCH /me`, `GET/POST /notifications`, `/notifications/:id/read`, `/notifications/read-all` |
 | Wallet | `GET /wallet`, `/wallet/transactions`, `/wallet/statement.csv`, `/wallet/receipt/:id`, `/wallet/deposits`, `/wallet/withdrawals`, `POST /wallet/deposit`, `/wallet/withdraw`, `/wallet/test-credits`, `/wallet/deposits/:id/confirm`, `/wallet/withdrawals/:id/confirm` |
-| Games | `GET /games`, `POST /games/:id/moves`, `/games/:id/resign`, `/games/:id/draw-offer`, `/games/:id/draw-answer`, `/games/:id/claim-draw`, `/games/:id/dispute` |
+| Games | `GET /games`, `GET /games/history`, `POST /games/:id/moves`, `/games/:id/resign`, `/games/:id/draw-offer`, `/games/:id/draw-answer`, `/games/:id/claim-draw`, `/games/:id/dispute` |
 | Competitions | `POST /challenges`, `/challenges/:id/accept`, `/challenges/:id/invite`, `DELETE /challenges/:id`, `POST /matchmaking`, `DELETE /matchmaking` |
 | Responsible play | `GET /responsible-play/restrictions`, `POST /responsible-play/limits`, `POST /responsible-play/self-exclude` |
 

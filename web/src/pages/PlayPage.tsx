@@ -24,6 +24,9 @@ function useQuote(input: { context: 'challenge' | 'matchmaking'; kind?: string; 
       context: input.context, kind: input.kind ?? 'open', opponentUsername: input.opponentUsername,
       timeControl: input.timeControl, stakeCents: input.stakeCents, ratingRange: input.ratingRange,
     } }),
+    // Nothing to quote for a free game: requesting a quote on mount only
+    // duplicated a 404 in the network tab.
+    enabled: input.stakeCents > 0,
     staleTime: 30_000,
   });
 }

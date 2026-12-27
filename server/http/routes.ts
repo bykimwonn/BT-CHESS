@@ -15,7 +15,7 @@ import type { Row } from '../db/client.js';
 import { audit } from '../services/audit.js';
 import { AppError, badRequest, forbidden, notFound, unauthorized } from '../services/errors.js';
 import { uuid } from '../services/ids.js';
-import { findSession, requireAdmin, requireAgent, requireAuth, requireCsrf, type AuthedRequest } from '../auth/session.js';
+import { CSRF_COOKIE, findSession, parseCookies, requireAdmin, requireAgent, requireAuth, requireCsrf, type AuthedRequest } from '../auth/session.js';
 import { validFen } from '../games/rules.js';
 import type { GameEvents } from '../games/service.js';
 import { ProviderError } from '../payments/types.js';
@@ -23,6 +23,12 @@ import { createLogger } from '../services/logger.js';
 import { verificationEmail } from '../services/email-templates.js';
 const errorLog = createLogger();
 import type { ProviderId } from '../payments/types.js';
+
+/**
+ * Game ids in URLs are public. A malformed id means "no such game", so the
+ * public replay routes answer 404 instead of leaking a UUID validation error.
+ */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type AsyncHandler = (req: AuthedRequest, res: Response, next: NextFunction) => Promise<unknown> | unknown;
 const wrap = (fn: AsyncHandler) => (req: Request, res: Response, next: NextFunction) => {
@@ -222,9 +228,20 @@ export function createApiRouter(ctx: AppContext): Router {
     res.json({ ok: true });
   }));
   router.get('/auth/session', wrap(async (req, res) => {
-    const session = await ctx.auth.session(req);
-    res.json({ ...session, mfaEnabled: (await db.query<{ mfa_enabled: boolean }>(
-      'SELECT mfa_enabled FROM users WHERE id = $1', [session.user.id])).rows[0]?.mfa_enabled ?? false });
+    res.setHeader('cache-control', 'no-store');
+    // Being signed out is a normal state, not an error. Answering 200 with a
+    // null user keeps every logged-out page load free of a spurious 401 that
+    // surfaced as a red console error in the browser.
+    const current = await findSession(db, req.headers);
+    if (!current) {
+      res.json({ user: null, csrfToken: parseCookies(req.headers.cookie)[CSRF_COOKIE] ?? '', mfaEnabled: false });
+      return;
+    }
+    res.json({
+      user: await ctx.auth.publicUser(current.id),
+      csrfToken: parseCookies(req.headers.cookie)[CSRF_COOKIE] ?? '',
+      mfaEnabled: current.mfaEnabled,
+    });
   }));
   router.post('/auth/forgot', authLimiter, wrap(async (req, res) => {
     const { email } = z.object({ email: emailSchema }).parse(req.body);
@@ -323,7 +340,17 @@ export function createApiRouter(ctx: AppContext): Router {
   }));
 
   // ----------------------------------------------------------- public chess
+  // `/games/history` must be registered before the `/games/:id` parameter route,
+  // otherwise "history" is parsed as a game UUID and rejected as a 400.
+  router.get('/games/history', protectedRoute, wrap(async (req, res) => {
+    res.json({ items: await ctx.games.listGames(user(req).id, {
+      limit: intParam(req.query.limit, 25, 100), offset: intParam(req.query.offset, 0, 10_000),
+      result: typeof req.query.result === 'string' ? req.query.result : undefined,
+      timeCategory: typeof req.query.timeCategory === 'string' ? req.query.timeCategory : undefined,
+    }) });
+  }));
   router.get('/games/:id', wrap(async (req, res) => {
+    if (!UUID_PATTERN.test(req.params.id)) throw notFound('Game not found');
     const id = z.string().uuid().parse(req.params.id);
     // Serverless requests replace the process-local timeout worker: adjudicate
     // this game's expired clock while serving authoritative state.
@@ -371,6 +398,7 @@ export function createApiRouter(ctx: AppContext): Router {
     res.status(201).json(message);
   }));
   router.get('/games/:id/pgn', wrap(async (req, res) => {
+    if (!UUID_PATTERN.test(req.params.id)) throw notFound('Game not found');
     const id = z.string().uuid().parse(req.params.id);
     const snapshot = await ctx.games.getSnapshot(id);
     res.type('application/x-chess-pgn').set('Content-Disposition', `attachment; filename="rookstone-${id}.pgn"`).send(snapshot.pgn);

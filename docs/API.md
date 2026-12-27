@@ -53,9 +53,28 @@ Validation failures (`400`, code `validation_error`) also include the problem pe
 
 ## Administrator
 
-`/admin/overview`, `/admin/users`, `/admin/users/:id/status`, `/admin/games`, `/admin/games/:id`, `/admin/disputes`, `/admin/disputes/:id/resolve`, `/admin/fair-play/:gameId/review`, `/admin/reviews`, `/admin/reviews/:id/close`, `/admin/ledger`, `/admin/reconciliation`, `/admin/commission`, `/admin/settlements`, `/admin/settlements/reconcile`, `/admin/deposits`, `/admin/withdrawals`, `/admin/provider-events`, `/admin/providers`, `/admin/email`, `/admin/email/test`, `/admin/system-health`, `/admin/security-events`, `/admin/audit-logs`, `/admin/actions`, `/admin/compliance`, `/admin/config`, `/admin/config/commission`, `/admin/responsible-play`.
+`/admin/overview`, `/admin/users`, `/admin/users/:id/status`, `/admin/users/:id/verification`, `/admin/games`, `/admin/games/:id`, `/admin/disputes`, `/admin/disputes/:id/resolve`, `/admin/fair-play/:gameId/review`, `/admin/reviews`, `/admin/reviews/:id/close`, `/admin/ledger`, `/admin/reconciliation`, `/admin/commission`, `/admin/settlements`, `/admin/settlements/reconcile`, `/admin/deposits`, `/admin/withdrawals`, `/admin/provider-events`, `/admin/providers`, `/admin/email`, `/admin/email/test`, `/admin/system-health`, `/admin/security-events`, `/admin/audit-logs`, `/admin/actions`, `/admin/compliance`, `/admin/config`, `/admin/config/commission`, `/admin/responsible-play`.
 
 High-impact admin POSTs require `{ confirm: true, reason: "..." }` and are recorded in `admin_actions` and `audit_events`.
+
+### Operator-recorded verification
+
+`POST /admin/users/:id/verification` is the accountable fallback when no identity vendor is connected. It never accepts a self-declared birth date: the administrator states that an out-of-band check was performed and records the evidence.
+
+```json
+{
+  "ageVerified": true,
+  "identityVerified": true,
+  "jurisdiction": "ZW",
+  "locationVerified": true,
+  "providerReference": "in-person check 2026-12-27",
+  "reason": "checked government photo id in person",
+  "confirm": true
+}
+```
+
+`confirm: true`, a reason of at least 8 characters and a `providerReference` of at least 3 characters are mandatory; a two-letter `jurisdiction` is required to set jurisdiction and location verification. Every call writes `user.verification` to `admin_actions` (with `metadata.selfAttestation` when the actor verifies their own account), writes `eligibility.operator_verified` to `audit_events`, and notifies the account holder. `GET /api/me/international` reports the resulting per-step state under `verification`, so the client can show a checklist instead of a flat blocker list. Recording verification never turns on real money: `OPERATING_MODE`, `LEGAL_AUTHORISATION_VERIFIED` and provider approval still decide that.
+
 
 ## Socket.IO events
 

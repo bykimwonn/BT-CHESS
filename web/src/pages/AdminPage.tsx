@@ -92,6 +92,35 @@ export function AdminPage() {
   const config = useQuery({ queryKey: ['admin', 'config', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/config'), enabled: mfaReady && tab === 'compliance' });
   const jurisdictions = useQuery({ queryKey: ['admin', 'jurisdictions', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/jurisdictions'), enabled: mfaReady && tab === 'compliance' });
   const exchangeRates = useQuery({ queryKey: ['admin', 'rates', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/currencies/rates'), enabled: mfaReady && tab === 'compliance' });
+  const [verifyDraft, setVerifyDraft] = useState<{ id: string; username: string; age: boolean; identity: boolean; jurisdiction: string; location: boolean; reference: string; reason: string; confirm: boolean } | null>(null);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const submitVerification = async () => {
+    if (!verifyDraft) return;
+    if (!verifyDraft.confirm) { toast.error('Confirmation required', 'Confirm that you personally performed or reviewed the check.'); return; }
+    if (verifyDraft.reason.trim().length < 8) { toast.error('Reason required', 'Document how the check was performed (at least 8 characters).'); return; }
+    if (verifyDraft.reference.trim().length < 3) { toast.error('Evidence reference required', 'Record the evidence, e.g. an in-person check date or a provider ticket number.'); return; }
+    if (!verifyDraft.age && !verifyDraft.identity && !verifyDraft.jurisdiction.trim()) { toast.error('Nothing selected', 'Select at least one check to record.'); return; }
+    setVerifyBusy(true);
+    try {
+      const result = await adminApi<Record<string, any>>(`/admin/users/${verifyDraft.id}/verification`, {
+        method: 'POST',
+        body: {
+          ageVerified: verifyDraft.age,
+          identityVerified: verifyDraft.identity,
+          jurisdiction: verifyDraft.jurisdiction.trim() ? verifyDraft.jurisdiction.trim().toUpperCase() : null,
+          locationVerified: verifyDraft.location,
+          providerReference: verifyDraft.reference.trim(),
+          reason: verifyDraft.reason.trim(),
+          confirm: true,
+        },
+      });
+      toast.success('Verification recorded', `Age ${result.verification?.ageVerified ? '18+' : 'unchanged'} · identity ${result.verification?.identityVerified ? 'verified' : 'unchanged'}.`);
+      setVerifyDraft(null);
+      invalidateAll();
+    } catch (error) { toast.error('Verification rejected', errorMessage(error)); }
+    finally { setVerifyBusy(false); }
+  };
+
   const [policy, setPolicy] = useState({ code: 'ZW', label: 'Zimbabwe', freePlayAllowed: true, realMoneyAllowed: false, types: 'free', providers: '', reason: '' });
   const [rate, setRate] = useState({ fromCurrency: 'USD', toCurrency: 'EUR', rate: '0.92', effectiveAt: new Date().toISOString(), source: 'ECB reference', evidenceRef: '' });
 
@@ -151,11 +180,37 @@ export function AdminPage() {
       {mfaReady && tab === 'users' && <section className="card">
         <div className="filter-bar"><input className="input" placeholder="Search username or email" aria-label="Search users" value={search} onChange={(e) => setSearch(e.target.value)} /><span className="small muted">{users.data?.items.length ?? 0} accounts</span></div>
         {users.error && <ErrorState message={errorMessage(users.error)} retry={() => void users.refetch()} />}
-        <div className="table-wrap"><table className="table"><thead><tr><th>User</th><th>Role</th><th>Status</th><th>Rating</th><th>Record</th><th>Verified</th><th>Action</th></tr></thead>
+        <div className="table-wrap"><table className="table"><thead><tr><th>User</th><th>Role</th><th>Status</th><th>Rating</th><th>Record</th><th>Verification</th><th>Actions</th></tr></thead>
           <tbody>{users.data?.items.map((row) => <tr key={String(row.id)}><td><strong>{String(row.username)}</strong><div className="tiny muted">{String(row.email)}</div></td>
             <td>{String(row.role)}</td><td><span className={`pill ${row.status === 'active' ? 'pill-success' : 'pill-danger'}`}>{String(row.status)}</span></td><td>{Number(row.rating)}</td>
-            <td>{Number(row.wins)}/{Number(row.losses)}/{Number(row.draws)}</td><td>{row.email_verified ? 'email' : '—'} · {row.age_verified ? '18+' : '—'}</td>
-            <td><button className="btn btn-sm" disabled={busy} onClick={() => void action(`/admin/users/${String(row.id)}/status`, { status: row.status === 'active' ? 'suspended' : 'active' })}>{row.status === 'active' ? 'Suspend' : 'Activate'}</button></td></tr>)}</tbody></table></div>
+            <td>{Number(row.wins)}/{Number(row.losses)}/{Number(row.draws)}</td>
+            <td className="small">
+              <div className="row" style={{ gap: '.3rem', flexWrap: 'wrap' }}>
+                <span className={`pill ${row.email_verified ? 'pill-success' : ''}`}>email</span>
+                <span className={`pill ${row.age_verified ? 'pill-success' : ''}`}>18+</span>
+                <span className={`pill ${row.identity_verified ? 'pill-success' : ''}`}>ID</span>
+                <span className={`pill ${row.eligibility_jurisdiction ? 'pill-success' : ''}`}>{row.eligibility_jurisdiction ? String(row.eligibility_jurisdiction) : 'no jurisdiction'}</span>
+              </div>
+            </td>
+            <td><div className="row" style={{ gap: '.35rem', flexWrap: 'wrap' }}>
+              <button className="btn btn-sm" disabled={busy} onClick={() => void action(`/admin/users/${String(row.id)}/status`, { status: row.status === 'active' ? 'suspended' : 'active' })}>{row.status === 'active' ? 'Suspend' : 'Activate'}</button>
+              <button className="btn btn-sm" onClick={() => setVerifyDraft({ id: String(row.id), username: String(row.username), age: !row.age_verified, identity: !row.identity_verified, jurisdiction: String(row.eligibility_jurisdiction ?? row.country ?? ''), location: true, reference: '', reason: '', confirm: false })}>Record checks</button>
+            </div></td></tr>)}</tbody></table></div>
+        {verifyDraft && <section className="card" style={{ marginTop: '1rem', background: 'var(--surface-2)' }}>
+          <div className="card-header"><div><h2 className="card-title">Record verification · {verifyDraft.username}</h2><p className="card-subtitle">Only record checks you personally performed or a provider reported. Each record is audited with your administrator identity.</p></div><button className="btn btn-sm" onClick={() => setVerifyDraft(null)}>Close</button></div>
+          <div className="stack">
+            <label className="checkbox"><input type="checkbox" checked={verifyDraft.age} onChange={(e) => setVerifyDraft({ ...verifyDraft, age: e.target.checked })} /><span><strong>Age 18+ check performed</strong><br/><span className="tiny muted">Photo-ID or in-person age check. A self-declared date is never sufficient.</span></span></label>
+            <label className="checkbox"><input type="checkbox" checked={verifyDraft.identity} onChange={(e) => setVerifyDraft({ ...verifyDraft, identity: e.target.checked })} /><span><strong>Identity check performed</strong><br/><span className="tiny muted">Name matches the account holder and a government ID.</span></span></label>
+            <div className="form-grid">
+              <label className="field"><span className="field-label">Verified jurisdiction (ISO-2, blank to skip)</span><input className="input" maxLength={2} placeholder="ZW" value={verifyDraft.jurisdiction} onChange={(e) => setVerifyDraft({ ...verifyDraft, jurisdiction: e.target.value.toUpperCase() })} /></label>
+              <label className="field"><span className="field-label">Evidence reference</span><input className="input" placeholder="In-person check 2026-12-27 / ticket 12345" value={verifyDraft.reference} onChange={(e) => setVerifyDraft({ ...verifyDraft, reference: e.target.value })} /></label>
+            </div>
+            <label className="checkbox"><input type="checkbox" checked={verifyDraft.location} onChange={(e) => setVerifyDraft({ ...verifyDraft, location: e.target.checked })} disabled={!verifyDraft.jurisdiction.trim()} /><span>Location checked against that jurisdiction</span></label>
+            <label className="field"><span className="field-label">Reason (audited, at least 8 characters)</span><textarea className="input" rows={2} value={verifyDraft.reason} onChange={(e) => setVerifyDraft({ ...verifyDraft, reason: e.target.value })} /></label>
+            <label className="checkbox"><input type="checkbox" checked={verifyDraft.confirm} onChange={(e) => setVerifyDraft({ ...verifyDraft, confirm: e.target.checked })} /><span>I performed or reviewed these checks and this record is accurate.</span></label>
+            <div className="row"><button className="btn btn-primary" disabled={verifyBusy} onClick={() => void submitVerification()}>Record verification</button><span className="tiny muted">Recording does not enable real money by itself; platform mode and legal approval still apply.</span></div>
+          </div>
+        </section>}
       </section>}
 
       {mfaReady && (tab === 'games' || tab === 'fairplay') && <div className="stack">

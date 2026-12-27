@@ -76,6 +76,7 @@ export class AdminService {
     params.push(Math.min(options.limit ?? 50, 200), Math.max(options.offset ?? 0, 0));
     const result = await this.db.query<Row>(`
       SELECT u.id, u.username, u.email, u.role, u.status, u.email_verified, u.age_verified,
+             u.identity_verified, u.eligibility_jurisdiction, u.eligibility_verified_at, u.location_verified_at,
              u.country, u.created_at, u.last_login_at, p.rating, p.games_played, p.wins, p.losses, p.draws
       FROM users u JOIN profiles p ON p.user_id = u.id
       WHERE ${clauses.join(' AND ')} ORDER BY u.created_at DESC

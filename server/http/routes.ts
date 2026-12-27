@@ -852,6 +852,27 @@ export function createApiRouter(ctx: AppContext): Router {
     await ctx.admin.setUserStatus(user(req).id, req.params.id, input.status, input.reason, input.confirm);
     res.json({ ok: true });
   }));
+  // Operator-recorded verification: the accountable alternative to an identity
+  // vendor. Confirmation, reason, evidence reference and MFA are enforced.
+  router.post('/admin/users/:id/verification', adminRoute, wrap(async (req, res) => {
+    const input = adminActionSchema.extend({
+      ageVerified: z.boolean().default(false),
+      identityVerified: z.boolean().default(false),
+      jurisdiction: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/).nullish(),
+      locationVerified: z.boolean().optional(),
+      providerReference: z.string().trim().min(3).max(160),
+    }).parse(req.body);
+    const verification = await ctx.eligibility.recordOperatorVerification(user(req).id, req.params.id, {
+      ageVerified: input.ageVerified,
+      identityVerified: input.identityVerified,
+      jurisdiction: input.jurisdiction ?? null,
+      locationVerified: input.locationVerified,
+      providerReference: input.providerReference,
+      reason: input.reason,
+      confirmed: input.confirm,
+    });
+    res.json({ ok: true, verification });
+  }));
   router.get('/admin/games', adminRoute, wrap(async (req, res) => res.json({ items: await ctx.admin.gameList({
     status: typeof req.query.status === 'string' ? req.query.status : undefined,
     limit: intParam(req.query.limit, 50, 200), offset: intParam(req.query.offset, 0, 10_000),

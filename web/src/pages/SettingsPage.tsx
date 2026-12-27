@@ -246,19 +246,55 @@ export function SettingsPage() {
       </div>}
 
       {tab === 'verification' && <div className="split" id="verification">
-        <section className="card"><div className="card-header"><div><h2 className="card-title">Identity &amp; age verification</h2><p className="card-subtitle">Real-money access requires independent provider verification. Self-declared age or uploading a file here is not verification.</p></div></div>
+        <section className="card">
+          <div className="card-header"><div>
+            <h2 className="card-title">Verification</h2>
+            <p className="card-subtitle">Payment methods unlock once the account checks below are recorded. Checks are recorded by the operator after an out-of-band check — you are never asked to upload identity documents here, and a self-declared date is never accepted as proof of age.</p>
+          </div></div>
           {eligibility.isLoading&&<div className="small muted"><span className="loading"/> Checking verification status…</div>}
           {eligibility.error&&<div className="alert alert-warning">Could not load your current eligibility status. <button className="btn btn-sm" onClick={()=>void eligibility.refetch()}>Retry</button></div>}
-          {eligibility.data&&<div className="stack">
-            <div className={`alert ${user?.emailVerified?'alert-success':'alert-warning'}`}><strong>Email:</strong> {user?.emailVerified?'Verified':'Not verified'}{!user?.emailVerified&&<button className="btn btn-sm" disabled={busy} onClick={()=>void sendVerificationEmail()}>Send verification email</button>}</div>
-            <div className={`alert ${user?.ageVerified?'alert-success':'alert-warning'}`}><strong>Age check:</strong> {user?.ageVerified?'Provider verified 18+':'Not provider verified'}</div>
-            <div className={`alert ${!eligibility.data.moneyMatches.blockers.some(b=>b.toLowerCase().includes('identity verification is required'))?'alert-success':'alert-warning'}`}><strong>Government ID / identity:</strong> {!eligibility.data.moneyMatches.blockers.some(b=>b.toLowerCase().includes('identity verification is required'))?'Provider verified':'Not provider verified'}</div>
-            <div className={`alert ${eligibility.data.moneyMatches.allowed?'alert-success':'alert-warning'}`}><strong>Money eligibility:</strong> {eligibility.data.moneyMatches.allowed?'All account-level checks passed':'Restricted until required checks are completed'}</div>
-            {!eligibility.data.moneyMatches.allowed&&<div><strong className="small">Outstanding checks</strong><ul className="small soft">{eligibility.data.moneyMatches.blockers.map((reason,index)=><li key={`${index}-${reason}`}>{reason}</li>)}</ul></div>}
-            <p className="small soft">ID checks must be completed through the operator-approved identity provider. This site currently does not accept ID images or documents directly. Do not send identity documents by chat or ordinary email; contact support to receive a secure verification route.</p>
-          </div>}
+          {eligibility.data&&(()=>{
+            const steps = eligibility.data.verification;
+            const rows = [
+              { key:'email', label:'Email address', done:Boolean(steps?.emailVerified ?? user?.emailVerified), detail:'Confirms you can receive account and settlement mail.', action: !(steps?.emailVerified ?? user?.emailVerified) ? <button className="btn btn-sm" disabled={busy} onClick={()=>void sendVerificationEmail()}>Send verification email</button> : null },
+              { key:'age', label:'Age 18+', done:Boolean(steps?.ageVerified ?? user?.ageVerified), detail:'Recorded by the operator after an age check. Self-declared dates are not accepted.', action:null },
+              { key:'identity', label:'Identity', done:Boolean(steps?.identityVerified), detail:'Operator-approved identity check.', action:null },
+              { key:'jurisdiction', label:'Eligibility jurisdiction', done:Boolean(steps?.jurisdictionVerified), detail:'A verified country of eligibility — the country you select in Preferences is not enough.', action:null },
+              { key:'location', label:'Location', done:Boolean(steps?.locationVerified), detail:'Location check tied to the verified jurisdiction.', action:null },
+            ];
+            const remaining = rows.filter((row)=>!row.done).length;
+            return <div className="stack">
+              <div className={`alert ${remaining===0?'alert-success':'alert-warning'}`}>
+                <strong>{remaining===0?'All account checks recorded':'Next step'}:</strong>{' '}
+                {remaining===0
+                  ? 'Your account-level checks are complete. Money matches still depend on the platform operating mode shown below.'
+                  : rows.find((row)=>!row.done)!.label}
+              </div>
+              <ul className="checklist">
+                {rows.map((row)=><li key={row.key} className={row.done?'is-done':undefined}>
+                  <span className={`checklist-mark ${row.done?'is-done':''}`} aria-hidden="true">{row.done?'✓':'•'}</span>
+                  <div className="checklist-body">
+                    <div className="checklist-line"><strong>{row.label}</strong><span className={`pill ${row.done?'pill-success':'pill-danger'}`}>{row.done?'Verified':'Not yet recorded'}</span></div>
+                    <p className="tiny muted">{row.detail}</p>
+                    {row.action}
+                  </div>
+                </li>)}
+              </ul>
+              <div className="alert">
+                <strong>{eligibility.data.platform.realMoneyEnabled?'Money matches available':'Money matches are off platform-wide'}:</strong>{' '}
+                {eligibility.data.platform.realMoneyEnabled
+                  ? (eligibility.data.moneyMatches.allowed?'Every account check has passed.':'Some account checks are still outstanding.')
+                  : `The platform is running in ${eligibility.data.platform.mode} mode, so no payment method can be charged yet even when every account check passes.`}
+              </div>
+              {!eligibility.data.moneyMatches.allowed&&<details><summary className="small soft">Outstanding checks ({eligibility.data.moneyMatches.blockers.length})</summary><ul className="small soft">{eligibility.data.moneyMatches.blockers.map((reason,index)=><li key={`${index}-${reason}`}>{reason}</li>)}</ul></details>}
+            </div>;
+          })()}
         </section>
-        <aside className="card"><h2 className="card-title">Need to complete verification?</h2><p className="small soft">Use the independently approved verification route provided by the operator. Your eligibility updates here after the provider confirms it securely.</p><a className="btn btn-primary" href="mailto:bykimtann@gmail.com?subject=Secure%20identity%20verification%20link">Request secure verification link</a><p className="tiny muted">This contact request does not itself verify your ID or authorize real-money activity.</p></aside>
+        <aside className="card"><h2 className="card-title">Need a check recorded?</h2>
+          <p className="small soft">Ask the operator to record your age, identity, jurisdiction and location checks. Once the operator records them, this page updates automatically and payment methods unlock as far as the platform mode allows.</p>
+          <a className="btn btn-primary" href="mailto:bykimtann@gmail.com?subject=Verification%20request">Request a verification review</a>
+          <p className="tiny muted">A request does not itself verify anything; only a recorded check does.</p>
+        </aside>
       </div>}
 
       {tab === 'security' && <div className="split">

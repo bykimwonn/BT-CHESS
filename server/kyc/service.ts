@@ -100,13 +100,14 @@ export class KycService {
       [sessionId, userId, settings.provider, returnUrl],
     );
 
-    const body: Record<string, unknown> = {
-      vendor_data: userId,
-      client_reference: sessionId,
-      callback: returnUrl,
-      redirect_url: returnUrl,
-    };
+    const body: Record<string, unknown> = { vendor_data: userId, callback: returnUrl };
     if (settings.workflowId) body.workflow_id = settings.workflowId;
+    if (settings.provider === 'generic') {
+      // Extra correlation fields for vendors that accept them; Didit strictly
+      // documents workflow_id, vendor_data and callback, so it receives only those.
+      body.client_reference = sessionId;
+      body.redirect_url = returnUrl;
+    }
 
     let response: Response;
     try {
@@ -173,10 +174,14 @@ export class KycService {
     if (settings.provider === 'disabled' || !settings.webhookSecret) {
       throw unavailable('Automated verification webhooks are not configured');
     }
-    const signature = verifyWebhookSignature(raw, headers, settings.webhookSecret);
+    const signature = verifyWebhookSignature(raw, headers, settings.webhookSecret, {
+      toleranceSeconds: settings.webhookToleranceSeconds,
+    });
     if (!signature.ok) {
-      this.log.warn({ provider: settings.provider, header: signature.header }, 'kyc webhook signature rejected');
-      throw unauthorized('Invalid verification webhook signature');
+      this.log.warn({ provider: settings.provider, header: signature.header, reason: signature.reason }, 'kyc webhook signature rejected');
+      throw unauthorized(signature.reason === 'stale_timestamp'
+        ? 'Verification webhook timestamp is outside the accepted window'
+        : 'Invalid verification webhook signature');
     }
     let parsed: unknown;
     try {

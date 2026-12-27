@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { ageOn, deepFind, normalizeProviderDecision, verifyWebhookSignature } from '../../server/kyc/decision.js';
+import { ageOn, canonicalJson, deepFind, normalizeProviderDecision, verifyWebhookSignature } from '../../server/kyc/decision.js';
 import { kycSettings } from '../../server/kyc/config.js';
 
 const now = new Date('2026-12-27T00:00:00Z');
@@ -86,10 +86,44 @@ test('webhook signatures are HMAC over the raw body and fail closed', () => {
   assert.equal(verifyWebhookSignature(raw, { 'x-signature': hex }, secret).ok, true);
   assert.equal(verifyWebhookSignature(raw, { 'x-kyc-signature': `sha256=${hex}` }, secret).ok, true);
   assert.equal(verifyWebhookSignature(raw, { 'x-signature-v2': base64 }, secret).ok, true);
-  // Body must not be re-serialised between signing and verification.
-  assert.equal(verifyWebhookSignature('{"status":"Approved","session_id":"s1"}', { 'x-signature': hex }, secret).ok, false);
+  // Key order alone is tolerated (canonical form), but any changed value is not:
+  // a signature over one payload can never authorise a different decision.
+  assert.equal(verifyWebhookSignature('{"status":"Approved","session_id":"s1"}', { 'x-signature': hex }, secret).ok, true);
+  assert.equal(verifyWebhookSignature('{"status":"Declined","session_id":"s1"}', { 'x-signature': hex }, secret).ok, false);
   assert.equal(verifyWebhookSignature(raw, {}, secret).ok, false);
+  assert.equal(verifyWebhookSignature(raw, {}, secret).reason, 'missing_signature');
   assert.equal(verifyWebhookSignature(raw, { 'x-signature': hex }, '').ok, false, 'no secret means no accepted webhook');
+});
+
+test('Didit X-Signature-V2 is verified over canonical JSON, not the transmitted bytes', () => {
+  const secret = 'didit-webhook-secret';
+  // Didit sorts keys and uses compact separators when signing.
+  const body = { status: 'Approved', session_id: 'sess_v2', vendor_data: 'user-9', decision: { document_type: 'PASSPORT', date_of_birth: '1990-04-02' } };
+  const canonical = canonicalJson(JSON.stringify(body))!;
+  const signature = createHmac('sha256', secret).update(canonical, 'utf8').digest('hex');
+  // The same logical payload, re-encoded with whitespace and different key order.
+  const transmitted = JSON.stringify({ vendor_data: 'user-9', session_id: 'sess_v2', status: 'Approved', decision: { date_of_birth: '1990-04-02', document_type: 'PASSPORT' } }, null, 2);
+  const result = verifyWebhookSignature(transmitted, { 'x-signature-v2': signature }, secret);
+  assert.equal(result.ok, true);
+  assert.equal(result.scheme, 'canonical');
+
+  // A frame that reshapes the payload must still fail.
+  const tampered = transmitted.replace('1990-04-02', '2012-04-02');
+  assert.equal(verifyWebhookSignature(tampered, { 'x-signature-v2': signature }, secret).ok, false);
+});
+
+test('stale webhook timestamps are rejected when the sender supplies one', () => {
+  const secret = 'timestamp-secret';
+  const raw = JSON.stringify({ session_id: 's', status: 'Approved' });
+  const signature = createHmac('sha256', secret).update(raw, 'utf8').digest('hex');
+  const nowSeconds = 1_800_000_000;
+  assert.equal(
+    verifyWebhookSignature(raw, { 'x-signature': signature, 'x-timestamp': String(nowSeconds - 30) }, secret, { nowSeconds }).ok,
+    true,
+  );
+  const stale = verifyWebhookSignature(raw, { 'x-signature': signature, 'x-timestamp': String(nowSeconds - 3600) }, secret, { nowSeconds });
+  assert.equal(stale.ok, false);
+  assert.equal(stale.reason, 'stale_timestamp');
 });
 
 test('KYC settings report exactly which variables are missing', () => {
@@ -120,7 +154,7 @@ test('KYC settings report exactly which variables are missing', () => {
     process.env.KYC_WEBHOOK_SECRET = 'secret';
     const ready = kycSettings();
     assert.equal(ready.configured, true);
-    assert.equal(ready.sessionUrl, 'https://verification.didit.me/v2/session/');
+    assert.equal(ready.sessionUrl, 'https://verification.didit.me/v3/session/');
     assert.equal(ready.ageThreshold, 18);
 
     process.env.KYC_PROVIDER = 'generic';

@@ -603,7 +603,13 @@ p { margin: 0 0 1rem; }
 .pot-summary strong { font-variant-numeric: tabular-nums; }
 /* Puzzles caps lower than the shared board shell so Flip/Keyboard controls stay
    above the fold on a 900px-tall desktop. */
-.board-shell.puzzle-board { width: min(100%, 620px, max(280px, calc(100dvh - 300px))); }
+/* min(100%, min(620px, 100dvh - 300px)): the board never exceeds its column,
+   never exceeds 620px, and always leaves 300px of vertical room for the toolbar,
+   both player strips and the Flip/Keyboard controls on a 1440x900 laptop. */
+.board-shell.puzzle-board {
+  width: min(100%, min(620px, calc(100dvh - 300px)));
+  margin-inline: auto;
+}
 .compact-board .board-container { width: 100%; max-width: 720px; margin-inline: auto; }
 .compact-board .board-caption { max-width: 720px; margin-inline: auto; }
 @media (max-width: 700px) { .compact-board .board-container { width: 100%; } }
@@ -899,3 +905,99 @@ img.brand-mark { background: none; box-shadow: none; object-fit: contain; paddin
 /* The header already carries the device pills on wide screens; inside a page
    card they would only repeat themselves. */
 @media (min-width: 1180px) { .welcome-status, .support-status { display: none; } }
+
+/* ------------------------------------------------------- staked match flow */
+.play-mode-card { padding: .85rem 1rem; }
+.play-mode-card .segmented { width: 100%; }
+.play-mode-card .segmented button { flex: 1 1 0; }
+.pot-card {
+  display: grid; gap: .5rem; padding: .8rem .9rem; border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border));
+  background:
+    radial-gradient(120% 160% at 100% 0%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 62%),
+    var(--surface-2);
+}
+.pot-card-free {
+  display: flex; align-items: baseline; gap: .5rem; flex-wrap: wrap;
+  border-color: var(--border); background: var(--surface-2);
+}
+.pot-card-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.pot-rows { display: grid; gap: .3rem; font-size: .84rem; }
+.pot-rows > div { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; }
+.pot-rows span { color: var(--text-soft); }
+.pot-rows strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pot-winner { border-top: 1px dashed var(--border); padding-top: .35rem; margin-top: .15rem; }
+.pot-winner strong { color: var(--accent-strong); font-size: 1rem; }
+html[data-theme='light'] .pot-winner strong { color: var(--accent); }
+
+.match-contract { display: grid; gap: .2rem; border-top: 2px solid var(--border); }
+.match-contract-staked { border-top-color: var(--accent); }
+.match-contract-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.match-contract-stake { display: grid; gap: .1rem; justify-items: end; text-align: right; }
+.match-contract-amount { font-family: var(--font-display); font-size: 1.9rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.05; }
+.match-contract-staked .match-contract-amount { color: var(--accent-strong); }
+html[data-theme='light'] .match-contract-staked .match-contract-amount { color: var(--accent); }
+.check-row { display: flex; align-items: flex-start; gap: .5rem; }
+.check-row input { margin-top: .15rem; }
+
+/* Stake badge on the live board. */
+.stake-badge {
+  display: inline-flex; align-items: center; gap: .4rem; padding: .3rem .65rem; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  font-size: .78rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.stake-badge.free { border-color: var(--border); background: var(--surface-2); color: var(--text-soft); font-weight: 650; }
+.settlement-grid { display: grid; gap: .3rem; font-size: .84rem; margin-top: .5rem; }
+.settlement-grid > div { display: flex; justify-content: space-between; gap: .75rem; }
+.settlement-grid strong { font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) {
+  .match-contract-head { flex-direction: column; }
+  .match-contract-stake { justify-items: start; text-align: left; }
+}
+
+/* Two clear doors: staked (gold) and free (outline). */
+.btn-outline { background: transparent; border: 1px solid var(--border-strong); color: var(--text); }
+.btn-outline:hover { border-color: var(--accent); color: var(--text); }
+.btn-stakes { box-shadow: 0 10px 26px color-mix(in srgb, var(--accent) 30%, transparent); }
+.hero-actions { flex-wrap: wrap; }
+
+/* ------------------------------------------------------------- skeletons */
+.skeleton {
+  display: block; position: relative; overflow: hidden;
+  background: color-mix(in srgb, var(--surface-3) 70%, transparent);
+  border-radius: 8px;
+}
+.skeleton::after {
+  content: ''; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 12%, transparent), transparent);
+  animation: skeleton-sweep 1.25s ease-in-out infinite;
+}
+.skeleton-line { height: 11px; margin-bottom: .35rem; }
+.skeleton-avatar { width: 56px; height: 56px; border-radius: 16px; }
+.skeleton-card { display: grid; gap: .45rem; align-content: start; }
+@keyframes skeleton-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .skeleton::after { animation: none; } }
+
+/* ------------------------------------------------------------ about page */
+.about-founder-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+.about-facts { display: grid; gap: .55rem; margin: 0; }
+.about-facts > div { display: grid; gap: .1rem; padding-bottom: .45rem; border-bottom: 1px solid var(--border); }
+.about-facts > div:last-child { border-bottom: 0; padding-bottom: 0; }
+.about-facts dt { font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); }
+.about-facts dd { margin: 0; font-size: .92rem; }
+@media (max-width: 760px) { .about-founder-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ------------------------------------------------- mode cards (two doors) */
+.mode-card-primary { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.feature-icon-gold { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.mode-pot-preview {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem .9rem;
+  padding: .7rem .85rem; border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface-2); margin: .75rem 0;
+}
+.mode-pot-preview > span { display: flex; justify-content: space-between; gap: .5rem; font-size: .82rem; }
+.mode-pot-preview em { font-style: normal; color: var(--text-muted); }
+.mode-pot-preview strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mode-pot-winner { grid-column: 1 / -1; padding-top: .35rem; border-top: 1px solid var(--border); }
+.mode-pot-winner strong { color: var(--accent); }

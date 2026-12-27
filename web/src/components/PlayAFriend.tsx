@@ -1,26 +1,48 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { ChallengeView, TimeControl } from '@shared/contracts';
+import { useQuery } from '@tanstack/react-query';
+import {
+  ALLOWED_STAKES_CENTS, TIME_PRESETS, formatStakeCents, isStakeAllowed,
+  type ChallengeView, type TimeControl,
+} from '@shared/contracts';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
 import { Icon } from './Icon';
+import { PotBreakdown } from './PotBreakdown';
 
 /**
- * One-tap "play a friend": pick a time control and colour, get a shareable
- * short link, and send it. Nothing else is required — no modal, no form.
+ * One compact card for "play this person": pick a time control and a stake, and
+ * get a link you can send. Free links are always available; stake links quote the
+ * server first and require the exact hashed terms before creation. If the server
+ * says staking is closed, the card still shows the full pot arithmetic and the
+ * reason — never a silent, dead button.
  */
 const CHOICES: Array<{ key: string; label: string; hint: string; timeControl: TimeControl }> = [
   { key: '1+0', label: '1+0', hint: 'Bullet', timeControl: { category: 'bullet', baseMs: 60_000, incrementMs: 0 } },
-  { key: '3+2', label: '3+2', hint: 'Blitz', timeControl: { category: 'blitz', baseMs: 180_000, incrementMs: 2_000 } },
+  { key: '3+2', label: '3+2', hint: 'Blitz', timeControl: TIME_PRESETS.blitz },
   { key: '5+0', label: '5+0', hint: 'Blitz', timeControl: { category: 'blitz', baseMs: 300_000, incrementMs: 0 } },
   { key: '10+0', label: '10+0', hint: 'Rapid', timeControl: { category: 'rapid', baseMs: 600_000, incrementMs: 0 } },
 ];
-const COLORS = [
+const COLOURS = [
   { key: 'random', label: 'Random' },
   { key: 'white', label: 'White' },
   { key: 'black', label: 'Black' },
 ] as const;
+/** The ladder a bet link may use. $1/$5/$10 are the headline choices. */
+const QUICK_STAKES = [100, 500, 1000];
+const FEE_BPS = 500;
+
+interface BetQuote {
+  terms: { stakeCents: number; potCents: number; feeCents: number; payoutCents: number; feeBps: number } | null;
+  termsHash: string | null;
+  feeBps: number;
+  mode: 'free' | 'test' | 'real';
+  label: string;
+  disclosures: string[];
+  allowed: boolean;
+  blockers: string[];
+}
 
 function label(choiceKey: string): string {
   const choice = CHOICES.find((item) => item.key === choiceKey);
@@ -41,7 +63,11 @@ export function PlayAFriend({ compact = false }: { compact?: boolean }) {
   const toast = useToast();
   const navigate = useNavigate();
   const [choice, setChoice] = useState('3+2');
-  const [color, setColor] = useState<(typeof COLORS)[number]['key']>('random');
+  const [color, setColor] = useState<(typeof COLOURS)[number]['key']>('random');
+  const [stakeCents, setStakeCents] = useState(0);
+  const [customDollars, setCustomDollars] = useState('');
+  const [customOpen, setCustomOpen] = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [invite, setInvite] = useState<{ challenge: ChallengeView; url: string } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -49,6 +75,27 @@ export function PlayAFriend({ compact = false }: { compact?: boolean }) {
   const [qr, setQr] = useState<string | null>(null);
   const [left, setLeft] = useState(0);
   const copyTimer = useRef<number | null>(null);
+
+  const timeControl = CHOICES.find((item) => item.key === choice)?.timeControl;
+
+  // The quote is the server's answer, not a local guess: fee, payout, mode and
+  // whether this player is allowed to stake at all.
+  const quote = useQuery({
+    queryKey: ['bet-link-quote', choice, stakeCents],
+    queryFn: () => api<BetQuote>('/competitions/quote', {
+      method: 'POST',
+      body: { context: 'challenge', kind: 'private', timeControl, stakeCents, ratingRange: 300 },
+    }),
+    enabled: stakeCents > 0 && !!timeControl,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const stakingAllowed = stakeCents === 0 || Boolean(quote.data?.allowed);
+  const feeBps = quote.data?.feeBps ?? FEE_BPS;
+
+  useEffect(() => {
+    setTermsAccepted(false);
+  }, [stakeCents, choice]);
 
   useEffect(() => {
     if (!invite) return;
@@ -69,29 +116,49 @@ export function PlayAFriend({ compact = false }: { compact?: boolean }) {
   }, [showQr, invite, qr]);
 
   const shareText = useMemo(() => invite
-    ? `Play me in ${label(choice)} on Rookstone Arena — free game, no stake: ${invite.url}`
-    : '', [invite, choice]);
+    ? (stakeCents > 0
+      ? `Play me for ${formatStakeCents(stakeCents)} on Rookstone Arena — ${label(choice)}, pot ${formatStakeCents(stakeCents * 2)}: ${invite.url}`
+      : `Play me in ${label(choice)} on Rookstone Arena — free game, no stake: ${invite.url}`)
+    : '', [invite, choice, stakeCents]);
+
+  const customCents = Math.round(Number(customDollars) * 100);
+  const customValid = !customOpen || (Number.isFinite(customCents) && isStakeAllowed(customCents));
 
   const create = async () => {
-      if (!user) { navigate(`/auth?next=${encodeURIComponent('/play')}`); return; }
-    const timeControl = CHOICES.find((item) => item.key === choice)?.timeControl;
+    if (!user) { navigate(`/auth?next=${encodeURIComponent('/play')}`); return; }
     if (!timeControl) return;
+    if (customOpen && !customValid) {
+      toast.error('Unsupported stake', 'Choose one of the listed USD amounts.');
+      return;
+    }
+    if (stakeCents > 0) {
+      if (quote.data && !quote.data.allowed) {
+        toast.error('Stakes are closed on this server', quote.data.blockers[0] ?? 'The server has not enabled money play.');
+        return;
+      }
+      if (!termsAccepted || !quote.data?.termsHash) {
+        toast.error('Accept the exact terms', 'The hashed competition terms must be accepted before a stake link exists.');
+        return;
+      }
+    }
     setBusy(true);
     try {
       const result = await api<{ challenge: ChallengeView; inviteUrl: string | null }>('/challenges', {
         method: 'POST',
-        body: { kind: 'private', timeControl, stakeCents: 0, ratingRange: 300, creatorColor: color },
+        body: {
+          kind: 'private', timeControl, stakeCents, ratingRange: 300, creatorColor: color,
+          ...(stakeCents > 0 ? { acceptedTermsHash: quote.data?.termsHash } : {}),
+        },
       });
       if (!result.inviteUrl) throw new Error('The server did not return an invitation link.');
       setInvite({ challenge: result.challenge, url: result.inviteUrl });
-      // Seed the countdown from the server expiry in the same commit, so the card
-      // never flashes "expired" for a frame while the interval starts.
       setLeft(remaining(result.challenge.expiresAt));
       setQr(null);
       setShowQr(false);
-      toast.success('Invite ready', 'Send the link — the game starts when they accept.');
+      toast.success(stakeCents > 0 ? 'Stake link ready' : 'Invite ready',
+        stakeCents > 0 ? 'Send it — the stakes are only reserved when they accept.' : 'Send the link — the game starts when they accept.');
     } catch (error) {
-      toast.error('Could not create invite', errorMessage(error));
+      toast.error('Could not create the link', errorMessage(error));
     } finally { setBusy(false); }
   };
 
@@ -111,25 +178,24 @@ export function PlayAFriend({ compact = false }: { compact?: boolean }) {
     if (!invite) return;
     try {
       await api(`/challenges/${invite.challenge.id}`, { method: 'DELETE' });
-      toast.info('Invite cancelled', 'The link no longer works.');
+      toast.info('Link cancelled', 'The link no longer works.');
     } catch (error) {
-      toast.error('Could not cancel invite', errorMessage(error));
+      toast.error('Could not cancel the link', errorMessage(error));
     } finally { setInvite(null); setQr(null); setShowQr(false); }
   };
 
-  // Expired is decided by the server timestamp, not by the tick counter (which
-  // is still 0 on the first render after the invite arrives).
   const expired = invite ? Date.parse(invite.challenge.expiresAt) <= Date.now() : false;
 
   if (invite) {
     return (
-      <section className={`card play-friend${compact ? ' play-friend-compact' : ''}`} aria-live="polite">
+      <section id="bet-link" className={`card play-friend${compact ? ' play-friend-compact' : ''}`} aria-live="polite">
         <div className="card-header">
           <div>
-            <h2 className="card-title">{expired ? 'Invite expired' : 'Invite ready'}</h2>
+            <h2 className="card-title">{expired ? 'Link expired' : stakeCents > 0 ? 'Stake link ready' : 'Invite ready'}</h2>
             <p className="card-subtitle">
               {label(choice)} · {invite.challenge.creatorColor === 'random' ? 'random colours' : `${invite.challenge.creatorColor} for you`}
-              {!expired && <> · Expires in <strong>{clock(left)}</strong></>}
+              {stakeCents > 0 && <> · {formatStakeCents(stakeCents)} each</>}
+              {!expired && <> · expires in <strong>{clock(left)}</strong></>}
             </p>
           </div>
           <button className="btn btn-sm" onClick={() => void cancel()}>{expired ? 'Clear' : 'Cancel'}</button>
@@ -137,7 +203,7 @@ export function PlayAFriend({ compact = false }: { compact?: boolean }) {
         <div className="share-strip">
           <input className="input mono" readOnly value={invite.url} aria-label="Invitation link" onFocus={(e) => e.currentTarget.select()} />
           <button className="btn btn-primary" onClick={() => void copy()} disabled={expired}>
-            {copied ? <><Icon name="check" size={16} /> Copied</> : 'Copy link'}
+            {copied ? <><Icon name="check" size={16} /> Copied ✓</> : 'Copy link'}
           </button>
         </div>
         <div className="row" style={{ flexWrap: 'wrap', gap: '.5rem' }}>
@@ -153,48 +219,121 @@ export function PlayAFriend({ compact = false }: { compact?: boolean }) {
           <button className="btn" onClick={() => setShowQr((value) => !value)} aria-pressed={showQr}>
             {showQr ? 'Hide QR' : 'Show QR'}
           </button>
-          {expired && <button className="btn btn-primary" onClick={() => { setInvite(null); void create(); }}>New invite</button>}
+          {expired && <button className="btn btn-primary" onClick={() => { setInvite(null); void create(); }}>New link</button>}
         </div>
         {showQr && qr && (
           <div className="qr-panel">
             <img src={qr} alt="QR code for this invitation link" width={180} height={180} />
-            <p className="tiny muted" style={{ margin: 0 }}>Two phones, one table — scan to open the challenge.</p>
+            <p className="tiny muted" style={{ margin: 0 }}>Two phones, one table — scan to open the match contract.</p>
           </div>
         )}
       </section>
     );
   }
 
+  const quickStake = QUICK_STAKES.includes(stakeCents) ? stakeCents : 0;
+
   return (
     <section className={`card play-friend${compact ? ' play-friend-compact' : ''}`} data-signed-in={Boolean(user)}>
       <div className="card-header">
         <div>
           <h2 className="card-title">Play a friend</h2>
-          <p className="card-subtitle">One tap creates a link. Send it anywhere — WhatsApp, class group, QR on the table.</p>
+          <p className="card-subtitle">One card, one link. Free or staked — WhatsApp, class group, QR on the table.</p>
         </div>
       </div>
-      <div className="segmented" role="group" aria-label="Invite time control">
+
+      <div className="segmented" role="group" aria-label="Link time control">
         {CHOICES.map((item) => (
           <button key={item.key} type="button" aria-pressed={choice === item.key} onClick={() => setChoice(item.key)}>
             {item.label}
           </button>
         ))}
       </div>
+
+      <div className="field" style={{ marginTop: '.65rem' }}>
+        <span className="field-label">Stake each</span>
+        <div className="stake-grid">
+          <button type="button" className="stake-option" aria-pressed={stakeCents === 0}
+            onClick={() => { setStakeCents(0); setCustomOpen(false); }}>Free</button>
+          {QUICK_STAKES.map((amount) => (
+            <button type="button" key={amount} className="stake-option" aria-pressed={quickStake === amount && !customOpen}
+              onClick={() => { setStakeCents(amount); setCustomOpen(false); }}>
+              {formatStakeCents(amount)}
+            </button>
+          ))}
+          <button type="button" className="stake-option" aria-pressed={customOpen}
+            onClick={() => { setCustomOpen(true); setStakeCents(customCents > 0 ? customCents : 250); }}>
+            Custom
+          </button>
+        </div>
+        {customOpen && (
+          <div className="row" style={{ marginTop: '.4rem', gap: '.4rem' }}>
+            <input className="input" style={{ maxWidth: 140 }} inputMode="decimal" placeholder="Amount in USD"
+              value={customDollars}
+              onChange={(event) => {
+                const next = event.target.value.replace(/[^0-9.]/g, '');
+                setCustomDollars(next);
+                const cents = Math.round(Number(next) * 100);
+                if (Number.isFinite(cents) && cents > 0) setStakeCents(cents);
+              }} />
+            <span className="tiny muted">
+              {customDollars === '' ? 'Whole dollars or cents.'
+                : !customValid ? `Not a supported stake. Use ${ALLOWED_STAKES_CENTS.map((c) => formatStakeCents(c)).slice(0, 6).join(', ')}…`
+                  : `Stake ${formatStakeCents(customCents)} per player.`}
+            </span>
+          </div>
+        )}
+      </div>
+
       <div className="row" style={{ marginTop: '.65rem', flexWrap: 'wrap', gap: '.5rem', alignItems: 'center' }}>
         <span className="tiny muted">You play</span>
         <div className="segmented" role="group" aria-label="Your colour">
-          {COLORS.map((item) => (
+          {COLOURS.map((item) => (
             <button key={item.key} type="button" aria-pressed={color === item.key} onClick={() => setColor(item.key)}>
               {item.label}
             </button>
           ))}
         </div>
-        <button className="btn btn-primary" onClick={() => void create()} disabled={busy}>
-          {busy ? <span className="loading" /> : <Icon name="link" size={16} />} Create invite link
+        <button className="btn btn-primary" onClick={() => void create()}
+          disabled={busy || (stakeCents > 0 && (!stakingAllowed || (!!quote.data && !termsAccepted)))}>
+          {busy ? <span className="loading" /> : <Icon name="link" size={16} />}
+          {stakeCents > 0 ? 'Create bet link' : 'Create invite link'}
         </button>
       </div>
+
+      {stakeCents > 0 && (
+        <>
+          <div style={{ marginTop: '.7rem' }}>
+            <PotBreakdown
+              stakeCents={stakeCents}
+              feeBps={feeBps}
+              mode={quote.data?.mode ?? 'free'}
+              terms={quote.data?.terms ?? null}
+              note={quote.data?.label ?? null}
+            />
+          </div>
+          {quote.isLoading && <p className="tiny muted">Checking the server quote…</p>}
+          {quote.error && <p className="tiny muted">The server quote could not be loaded; the link stays disabled until it can.</p>}
+          {quote.data && !quote.data.allowed && (
+            <div className="alert alert-warning" style={{ marginTop: '.5rem' }}>
+              <strong>Stakes are closed on this server.</strong>
+              <div className="tiny" style={{ marginTop: '.25rem' }}>{quote.data.blockers.slice(0, 3).join(' ')}</div>
+              <div className="tiny muted">Your pot preview above is exact; free links are always available.</div>
+            </div>
+          )}
+          {quote.data?.allowed && quote.data.termsHash && (
+            <label className="check-row" style={{ marginTop: '.5rem' }}>
+              <input type="checkbox" checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} />
+              <span className="tiny">
+                I accept the exact hashed terms: {quote.data.label} · draws follow the disclosed policy.
+              </span>
+            </label>
+          )}
+        </>
+      )}
+
       <p className="tiny muted" style={{ margin: '.5rem 0 0' }}>
-        Free game, no stake. Your friend taps the link, signs in if needed, and lands straight on the board.
+        Free links never touch a wallet. Stake links reserve funds on the server only when your friend accepts.
       </p>
     </section>
   );

@@ -45,8 +45,8 @@ export function AboutPage() {
           <h1>Chess, accounted for.</h1>
           <p className="hero-lead">
             Rookstone Arena is an independent online chess arena built around one rule: what the screen
-            shows must be what the server can prove. It is designed and built in Harare, Zimbabwe, and
-            plays the same everywhere.
+            shows must be what the server can prove. It is designed and built in Zimbabwe — in Bulawayo
+            and Chegutu — and plays the same everywhere.
           </p>
           <div className="row" style={{ flexWrap: 'wrap', gap: '.5rem' }}>
             <Link className="btn btn-primary" to="/play"><Icon name="play" size={16} /> Play free</Link>
@@ -66,6 +66,67 @@ export function AboutPage() {
             <p className="small soft" style={{ margin: 0 }}>{pillar.text}</p>
           </article>
         ))}
+      </section>
+
+
+      <section className="card about-founder">
+        <div className="card-header"><h2 className="card-title">Who builds it</h2></div>
+        <div className="about-founder-grid">
+          <div>
+            <p className="small soft" style={{ marginTop: 0 }}>
+              Rookstone Arena is a product of <strong>BT Software Solutions</strong>, an independent
+              Zimbabwean software studio founded by <strong>Bongani Tatenda Tshuma</strong> — known online
+              as <span className="mono">bykimtann</span>. He plays board 1 for the Zimbabwe School of Mines
+              chess team, which is where the product’s bias comes from: a chess app should feel like a
+              tournament board, not a slot machine.
+            </p>
+            <p className="small soft">
+              Everything from the ledger to the board rendering is written and maintained in-house. There is
+              no white-label engine and no third-party game logic deciding who won.
+            </p>
+          </div>
+          <dl className="about-facts">
+            <div><dt>Studio</dt><dd>BT Software Solutions</dd></div>
+            <div><dt>Founder</dt><dd>Bongani Tatenda Tshuma <span className="mono soft">(@bykimtann)</span></dd></div>
+            <div><dt>Built in</dt><dd>Bulawayo &amp; Chegutu, Zimbabwe</dd></div>
+            <div><dt>Chess</dt><dd>Board 1, Zimbabwe School of Mines</dd></div>
+          </dl>
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="card-header"><h2 className="card-title">Head-to-head staked matches</h2></div>
+        <p className="small soft" style={{ marginTop: 0 }}>
+          Two players agree a time control and a stake, the server locks both sides of the pot in escrow,
+          and the winner is paid out of that pot. The platform keeps a flat <strong>5%</strong> of the pot —
+          shown before either player accepts, computed on the server, and never taken from a game that
+          was not completed. A $5 + $5 match makes a $10 pot: $0.50 fee, $9.50 to the winner.
+        </p>
+        <ul className="small soft tips">
+          <li>Terms are hashed (time control, stake, colour, fee) and the hash is stored with the match.</li>
+          <li>An invite link is a contract preview: stake, fee and payout are visible before signing in.</li>
+          <li>Demo stakes run the identical escrow path with credits that cannot be withdrawn.</li>
+          <li>Clocks and results are authoritative on the server; the browser can only propose moves.</li>
+        </ul>
+      </section>
+
+      <section className="card">
+        <div className="card-header"><h2 className="card-title">Built on real parts</h2></div>
+        <ul className="small soft tips" style={{ marginBottom: 0 }}>
+          <li>
+            <strong>Stockfish 19</strong> compiled to WebAssembly, used for analysis and the practice bot.
+            Stockfish is licensed under the{' '}
+            <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noreferrer">GNU GPL v3.0</a>;
+            the unmodified engine build is served from this site and its source is available from the
+            Stockfish project.
+          </li>
+          <li><strong>PostgreSQL</strong> for the ledger, match state and clocks; double-entry, exactly-once settlement.</li>
+          <li>
+            <strong>Compliance-first rails</strong>: licensed operators, age verification and payment providers
+            are configured on the server and switched on only when approved. Until then the app runs in free
+            mode and refuses real-money play rather than half-enabling it.
+          </li>
+        </ul>
       </section>
 
       <section className="card">

@@ -164,9 +164,10 @@ export function PlayerDashboard() {
             </div>
           )}
           <div className="row" style={{ marginTop: '.75rem', flexWrap: 'wrap', gap: '.5rem' }}>
-            <Link className="btn" to="/train"><Icon name="spark" size={16} /> Play Stockfish</Link>
-            <Link className="btn" to="/play"><Icon name="play" size={16} /> Full lobby</Link>
-            <Link className="btn" to="/competitions">Staked matches <span className="pill">status</span></Link>
+            <Link className="btn btn-primary btn-stakes" to="/play?mode=stakes"><Icon name="trophy" size={16} /> Play for stakes</Link>
+            <Link className="btn btn-outline" to="/play"><Icon name="play" size={16} /> Play free</Link>
+            <Link className="btn btn-ghost" to="/train"><Icon name="spark" size={16} /> Play Stockfish</Link>
+            <Link className="btn btn-ghost" to="/play#bet-link"><Icon name="copy" size={16} /> Create bet link</Link>
           </div>
         </section>
 

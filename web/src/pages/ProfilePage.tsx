@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api, errorMessage } from '../lib/api';
+import { SkeletonProfile } from '../components/Skeleton';
 import { countryFlag, countryName, formatLocalDateTime } from '@shared/countries';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
@@ -48,7 +49,7 @@ export function ProfilePage() {
     <div className="container">
       <PageHeader eyebrow="Player profile" title={data?.displayName ?? username} description="Statistics are computed from persisted, server-adjudicated games and rating history. No placeholder achievements or fabricated win streaks."
         actions={<Link className="btn btn-sm" to="/leaderboard"><Icon name="leaderboard" size={15} /> Leaderboard</Link>} />
-      {profile.isLoading && <div className="card"><span className="loading" /> Loading real player statistics…</div>}
+      {profile.isLoading && <SkeletonProfile />}
       {profile.error && <ErrorState message={errorMessage(profile.error)} retry={() => void profile.refetch()} />}
       {data && <>
         <section className="card" style={{ marginBottom: '1.5rem' }}>

@@ -59,10 +59,20 @@ export function LandingPage() {
           <h1>Every move <span>accounted for.</span></h1>
           <p className="hero-lead">Rookstone Arena is a premium online chess arena built around an authoritative server, real-time play, genuine engine analysis and an auditable competition ledger.</p>
           <div className="hero-actions">
-            <Link className="btn btn-primary" to="/play"><Icon name="play" size={17} /> Play free chess</Link>
-            <Link className="btn" to="/analysis"><Icon name="analysis" size={17} /> Open analysis board</Link>
-            <Link className="btn btn-ghost" to="/competitions">How competitions work</Link>
+            {/* Staked matches are the differentiator; free chess is the guarantee.
+                Both are one tap from here. */}
+            <Link className="btn btn-primary btn-stakes" to="/play?mode=stakes" data-testid="play-stakes-hero">
+              <Icon name="trophy" size={17} /> Play for stakes
+            </Link>
+            <Link className="btn btn-outline" to="/play" data-testid="play-free-hero-button">
+              <Icon name="play" size={17} /> Play free
+            </Link>
+            <Link className="btn btn-ghost" to="/analysis">Analysis board</Link>
           </div>
+          <p className="tiny muted" style={{ margin: '.5rem 0 0' }}>
+            Staked matches: transparent 5% pot fee, server escrow, hashed terms. Real money unlocks only after
+            server-side licensing, age and payment checks — free chess never needs a wallet.
+          </p>
           <div className="hero-proof">
             <span><Icon name="check" size={15} /> No simulated opponents</span>
             <span><Icon name="check" size={15} /> No fabricated balances</span>

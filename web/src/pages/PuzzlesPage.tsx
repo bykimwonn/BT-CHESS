@@ -18,13 +18,16 @@ export function PuzzlesPage() {
   const [moves, setMoves] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<{ correct: boolean; delta: number; solution?: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
+  // A server-picked puzzle (rating-aware, skipping solved ones) takes precedence
+  // over the ordered list until the page is reloaded.
+  const [serverPick, setServerPick] = useState<Puzzle | null>(null);
   const puzzles = useQuery({ queryKey: ['puzzles'], queryFn: () => api<{ items: Puzzle[] }>('/puzzles') });
   const profile = useQuery({
     queryKey: ['puzzle-profile', user?.username],
     queryFn: () => api<{ user: { puzzleRating: number; gamesPlayed: number } }>(`/users/${encodeURIComponent(user!.username)}/profile`),
     enabled: !!user,
   });
-  const current = puzzles.data?.items[selected];
+  const current = serverPick ?? puzzles.data?.items[selected];
 
   useEffect(() => { if (current) { setFen(current.fen); setMoves([]); setFeedback(null); } }, [current?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -56,9 +59,17 @@ export function PuzzlesPage() {
     finally { setBusy(false); }
   };
 
-  const next = () => {
-    if (!puzzles.data?.items.length) return;
-    setSelected((index) => (index + 1) % puzzles.data.items.length);
+  const next = async () => {
+    try {
+      const result = await api<{ item: Puzzle | null }>('/puzzles/next');
+      if (result.item) { setServerPick(result.item); return; }
+      toast.info('No unsolved puzzles left', 'You have attempted every position in the set.');
+    } catch {
+      // Offline or older server: fall back to walking the ordered list.
+      if (!puzzles.data?.items.length) return;
+      setServerPick(null);
+      setSelected((index) => (index + 1) % puzzles.data.items.length);
+    }
   };
 
   return (
@@ -82,7 +93,7 @@ export function PuzzlesPage() {
               <div className="row-wrap">
                 <button className="btn btn-primary" onClick={() => void check()} disabled={busy || !user}>{busy ? <span className="loading" /> : <Icon name="check" size={16} />} Check solution</button>
                 <button className="btn" onClick={() => { setFen(current.fen); setMoves([]); setFeedback(null); }}>Reset</button>
-                <button className="btn" onClick={next}>Next puzzle</button>
+                <button className="btn" onClick={() => void next()}>Next puzzle</button>
               </div>
               {feedback && <div className={`alert ${feedback.correct ? 'alert-success' : 'alert-danger'}`} style={{ marginTop: '.75rem' }}>
                 <strong>{feedback.correct ? 'Correct — checkmate verified.' : 'Not the solution.'}</strong>

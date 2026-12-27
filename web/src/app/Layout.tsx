@@ -182,7 +182,10 @@ export function Layout() {
                 {moreOpen && (
                   <div className="notification-popover nav-more-menu" role="menu">
                     {NAV_MORE.map((item) => (
-                      <Link key={item.to} className="nav-link" to={item.to} role="menuitem" onClick={() => setMoreOpen(false)}>
+                      <Link key={item.to} className="nav-link" to={item.to} role="menuitem"
+                        onMouseEnter={() => prefetchRoute(item.to, queryClient)}
+                        onFocus={() => prefetchRoute(item.to, queryClient)}
+                        onClick={() => setMoreOpen(false)}>
                         <Icon name={item.icon} size={16} /> {item.label}
                       </Link>
                     ))}

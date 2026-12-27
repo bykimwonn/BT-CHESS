@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ALLOWED_STAKES_CENTS, TIME_PRESETS, formatMoney, formatStakeCents,
@@ -14,6 +14,8 @@ import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
 import { QuoteDisclosure, type CompetitionQuote } from '../components/Competition';
 import { ModeChoiceCards } from '../components/ModeChoiceCards';
 import { PlayAFriend } from '../components/PlayAFriend';
+import { SkeletonSplit } from '../components/Skeleton';
+import { PotBreakdown } from '../components/PotBreakdown';
 
 type Category = TimeControl['category'];
 
@@ -64,7 +66,9 @@ function TimeControlPicker({ value, onChange }: { value: TimeControl; onChange: 
   );
 }
 
-function StakePicker({ stake, setStake, competitionsEnabled }: { stake: number; setStake: (value: number) => void; competitionsEnabled: boolean }) {
+function StakePicker({ stake, setStake, competitionsEnabled, allowPreview = false }: {
+  stake: number; setStake: (value: number) => void; competitionsEnabled: boolean; allowPreview?: boolean;
+}) {
   return (
     <div className="field">
       <span className="field-label">Stake per player</span>
@@ -72,10 +76,16 @@ function StakePicker({ stake, setStake, competitionsEnabled }: { stake: number; 
         <button type="button" className="stake-option" aria-pressed={stake === 0} onClick={() => setStake(0)}>Free</button>
         {ALLOWED_STAKES_CENTS.map((amount) => (
           <button type="button" key={amount} className="stake-option" aria-pressed={stake === amount}
-            disabled={!competitionsEnabled} onClick={() => setStake(amount)}>{formatStakeCents(amount)}</button>
+            disabled={!competitionsEnabled && !allowPreview} onClick={() => setStake(amount)}>{formatStakeCents(amount)}</button>
         ))}
       </div>
-      {!competitionsEnabled && <span className="field-hint">Paid competitions are disabled until legal, provider and 18+ checks are verified. Free chess remains available.</span>}
+      {!competitionsEnabled && (
+        <span className="field-hint">
+          {allowPreview
+            ? 'Preview the full pot arithmetic here; the server will refuse to create a staked game until money play is approved.'
+            : 'Paid competitions are disabled until legal, provider and 18+ checks are verified. Free chess remains available.'}
+        </span>
+      )}
     </div>
   );
 }
@@ -97,6 +107,19 @@ export function PlayPage() {
   const [stake, setStake] = useState(0);
   const [createStake, setCreateStake] = useState(0);
   const [ratingRange, setRatingRange] = useState(300);
+  // Free / demo / real is a presentation state only: the server's quote decides
+  // whether a staked game can actually exist, and every submit is re-checked.
+  const [searchParams] = useSearchParams();
+  // `?mode=stakes` arrives from the landing page: open the staked lens, whichever
+  // ledger this server actually has, without pretending real money is on.
+  const [playMode, setPlayMode] = useState<'free' | 'demo' | 'real'>(() => {
+    const requested = searchParams.get('mode');
+    if (requested === 'free') return 'free';
+    if (requested === 'demo') return 'demo';
+    if (requested === 'real') return 'real';
+    if (requested === 'stakes') return 'demo';
+    return 'free';
+  });
   const [kind, setKind] = useState<'open' | 'direct' | 'private'>('open');
   const [opponent, setOpponent] = useState('');
   const [termsAccepted, setTermsAccepted] = useState(false);
@@ -104,6 +127,12 @@ export function PlayPage() {
 
   const status = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
   const competitionsEnabled = !!status.data?.competitionsEnabled;
+  const demoLedgerAvailable = status.data?.mode === 'test';
+  // Selecting Free clears any stake: a "free" game that quietly reserved funds
+  // would be the worst possible surprise.
+  useEffect(() => {
+    if (playMode === 'free') { setStake(0); setCreateStake(0); }
+  }, [playMode]);
   const queryString = useMemo(() => {
     const params = new URLSearchParams();
     if (filters.search) params.set('search', filters.search);
@@ -148,7 +177,7 @@ export function PlayPage() {
     if (challenge?.status === 'matched' && challenge.gameId) {
       setWaitingChallengeId(null);
       toast.success('Opponent found', 'Opening your game.');
-      navigate(`/game/${challenge.gameId}`);
+      void openGame(challenge.gameId);
     }
   }, [waitingChallenge.data, toast, navigate]);
 
@@ -158,7 +187,7 @@ export function PlayPage() {
     if (result.status === 'matched' && result.gameId) {
       setQueued(null);
       toast.success('Match found', 'Opening your game.');
-      navigate(`/game/${result.gameId}`);
+      void openGame(result.gameId);
     } else if (result.status === 'cancelled' || result.status === 'expired') {
       setQueued(null);
       toast.info('Matchmaking ended', 'Your queue entry is no longer active.');
@@ -170,9 +199,23 @@ export function PlayPage() {
     void queryClient.invalidateQueries({ queryKey: ['platform-status'] });
   };
 
+  /**
+   * Both seats are marked online by the server when the game is created; pinging
+   * presence before navigation means the opponent's board never renders an
+   * "offline" badge for the player who just arrived.
+   */
+  const openGame = async (gameId: string) => {
+    await api(`/games/${gameId}/presence`, { method: 'POST', body: {} }).catch(() => undefined);
+    navigate(`/game/${gameId}`);
+  };
+
   const quickMatch = async () => {
     if (!user) { navigate('/auth?next=/play'); return; }
-    if (stake > 0 && (!quickQuote.data?.allowed || !termsAccepted)) {
+    if (stake > 0 && quickQuote.data && !quickQuote.data.allowed) {
+      toast.error('Stakes are closed on this server', quickQuote.data.blockers[0] ?? 'Money play has not been approved yet.');
+      return;
+    }
+    if (stake > 0 && !termsAccepted) {
       toast.error('Accept the competition terms', 'Review the quote and confirm the exact terms before entering.');
       return;
     }
@@ -184,7 +227,7 @@ export function PlayPage() {
       });
       if (result.status === 'matched' && result.gameId) {
         toast.success('Match found', 'Opening your game.');
-        navigate(`/game/${result.gameId}`);
+        void openGame(result.gameId);
       } else {
         setQueued({ ticketId: result.ticketId, timeControl });
         toast.info('You are in the queue', 'No opponent has been created. You will be redirected when another real account matches.');
@@ -195,7 +238,11 @@ export function PlayPage() {
 
   const createChallenge = async () => {
     if (!user) { navigate('/auth?next=/play'); return; }
-    if (createStake > 0 && (!createQuote.data?.allowed || !termsAccepted)) {
+    if (createStake > 0 && createQuote.data && !createQuote.data.allowed) {
+      toast.error('Stakes are closed on this server', createQuote.data.blockers[0] ?? 'Money play has not been approved yet.');
+      return;
+    }
+    if (createStake > 0 && !termsAccepted) {
       toast.error('Accept the competition terms', 'Review the quote and confirm the exact terms before creating the challenge.');
       return;
     }
@@ -242,6 +289,34 @@ export function PlayPage() {
       <PageHeader eyebrow="Live lobby" title="Play chess" description="Challenge a real signed-in player, join rating-aware matchmaking, or share a private invitation. No bots or simulated opponents are inserted into the lobby."
         actions={<button className="btn btn-primary" onClick={() => user ? setCreating(true) : navigate('/auth?next=/play')}><Icon name="play" size={17} /> Create challenge</button>} />
 
+      {challenges.isLoading && !challenges.data ? <SkeletonSplit /> : null}
+
+      {/* The three modes are a lens on the same server, not three products. */}
+      <section className="card play-mode-card">
+        <div className="segmented" role="group" aria-label="Play mode">
+          {([
+            { key: 'free', label: 'Free' },
+            { key: 'demo', label: 'Practice Stakes (Demo)' },
+            { key: 'real', label: 'Real Money' },
+          ] as const).map((item) => (
+            <button key={item.key} type="button" aria-pressed={playMode === item.key} onClick={() => setPlayMode(item.key)}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <p className="tiny muted" style={{ margin: '.5rem 0 0' }}>
+          {playMode === 'free'
+            ? 'No stake, no wallet, no payment method — every time control is open.'
+            : playMode === 'demo'
+              ? (demoLedgerAvailable
+                ? 'Demo stakes run the full escrow and ledger with valueless test credits.'
+                : 'Demo stakes need the server test ledger, which is off here. The pot calculator below still works, and free games are unaffected.')
+              : (competitionsEnabled
+                ? 'Real money: server-verified eligibility, hashed terms and escrowed funds.'
+                : 'Real money stays disabled until licensing, age verification and payment approvals are verified on the server. You can still price a match below.')}
+        </p>
+      </section>
+
       {/* Invite-first: the fastest path to a game is a link to one person, so it
           sits above the mode cards and the lobby instead of inside a modal. */}
       <PlayAFriend />
@@ -269,7 +344,7 @@ export function PlayPage() {
                 <option value="newest">Newest</option><option value="stake">Highest stake</option><option value="rating">Creator rating</option><option value="expiry">Expiring soon</option>
               </select>
             </div>
-            {challenges.isLoading && <div className="empty-state"><span className="loading" /> Loading live challenges…</div>}
+            {challenges.isLoading && !challenges.data && <div className="empty-state"><span className="loading" /> Loading live challenges…</div>}
             {challenges.error && <ErrorState message={errorMessage(challenges.error)} retry={() => void challenges.refetch()} />}
             {challenges.data?.items.length === 0 && <EmptyState title="No open challenges yet">Create one or join quick match. The lobby refreshes automatically every few seconds when players post challenges.</EmptyState>}
             <div className="stack">
@@ -302,9 +377,18 @@ export function PlayPage() {
             <div className="card-header"><div><h2 className="card-title">Quick match</h2><p className="card-subtitle">Rating-aware pairing with another real account.</p></div></div>
             <div className="stack">
               <TimeControlPicker value={timeControl} onChange={setTimeControl} />
-              <StakePicker stake={stake} setStake={setStake} competitionsEnabled={competitionsEnabled} />
+              <StakePicker stake={stake} setStake={setStake} allowPreview={playMode !== 'free'}
+                competitionsEnabled={playMode === 'free' ? false : playMode === 'demo' ? demoLedgerAvailable : competitionsEnabled} />
               <label className="field"><span className="field-label">Rating range ±{ratingRange}</span>
                 <input className="input" type="range" min="50" max="1000" step="50" value={ratingRange} onChange={(e) => setRatingRange(Number(e.target.value))} /></label>
+              {stake > 0 && (
+                <PotBreakdown
+                  stakeCents={stake}
+                  mode={quickQuote.data?.mode ?? status.data?.mode ?? 'free'}
+                  terms={quickQuote.data?.terms ?? null}
+                  note={quickQuote.data?.label ?? null}
+                />
+              )}
               {stake > 0 && quickQuote.data && <QuoteDisclosure quote={quickQuote.data} showAccept accepted={termsAccepted} onAccept={setTermsAccepted} />}
               {stake > 0 && quickQuote.isLoading && <span className="loading" />}
               {queued ? (
@@ -332,7 +416,8 @@ export function PlayPage() {
           {kind === 'direct' && <label className="field"><span className="field-label">Opponent username</span><input className="input" value={opponent} onChange={(e) => setOpponent(e.target.value)} placeholder="Exact username" /></label>}
           {kind === 'private' && <p className="small muted">A one-time shareable invitation URL will be generated. Only a signed-in invited player can accept it.</p>}
           <TimeControlPicker value={createTimeControl} onChange={setCreateTimeControl} />
-          <StakePicker stake={createStake} setStake={setCreateStake} competitionsEnabled={competitionsEnabled} />
+          <StakePicker stake={createStake} setStake={setCreateStake} allowPreview={playMode !== 'free'}
+            competitionsEnabled={playMode === 'free' ? false : playMode === 'demo' ? demoLedgerAvailable : competitionsEnabled} />
           {createStake > 0 && createQuote.data && <QuoteDisclosure quote={createQuote.data} showAccept accepted={termsAccepted} onAccept={setTermsAccepted} />}
         </div>
       </Modal>

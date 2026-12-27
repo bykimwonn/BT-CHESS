@@ -308,28 +308,22 @@ try {
   assert.match(renderYaml, /buildCommand: npm ci --include=dev && npm run build/);
   results.push('Node 22.22.3, build command, start command and health path pinned');
 
-  // Vercel compiles a bracketed API filename into a single-segment route, so
-  // nested paths such as /api/wallet/transactions never reached the app and
-  // production answered with Vercel's own 404. Every /api path must therefore
-  // be rewritten onto one plain function, and the rewrite must be the first
-  // rule so it wins over the SPA fallback.
+  // Two legal shapes: the serverless function (today) or a proxy to the Render
+  // service (after the split). Both must send every /api depth to Express and
+  // keep the SPA fallback last, so a cut-over cannot half-apply.
+  const { validateConfig } = await import('../scripts/lib/render-cutover.mjs');
   const vercel = JSON.parse(readFileSync(path.join(root, 'vercel.json'), 'utf8'));
-  assert.ok(existsSync(path.join(root, 'api', 'index.ts')), 'api/index.ts must exist');
-  assert.equal(vercel.functions?.['api/index.ts']?.maxDuration, 60, 'api/index.ts should retain the API timeout');
-
-  const apiFunctions = readdirSync(path.join(root, 'api'), { recursive: true })
-    .map((entry) => String(entry).replaceAll('\\', '/'))
-    .filter((entry) => entry.endsWith('.ts'));
-  assert.deepEqual(apiFunctions.sort(), ['index.ts'],
-    'only api/index.ts may be deployed; a bracketed catch-all only matches one segment');
-
-  const [firstRewrite] = vercel.rewrites ?? [];
-  assert.deepEqual(firstRewrite, { source: '/api/(.*)', destination: '/api' },
-    'the first rewrite must send every /api path to the single Express function');
-  const spaFallback = vercel.rewrites.at(-1);
-  assert.equal(spaFallback?.destination, '/index.html', 'the SPA fallback must stay last');
-  assert.ok(spaFallback.source.includes('(?!api'), 'the SPA fallback must not swallow /api paths');
-  results.push('one Vercel function plus a /api rewrite covers every API depth');
+  const shape = validateConfig(vercel);
+  assert.deepEqual(shape.problems, [], `vercel.json shape is invalid: ${shape.problems.join('; ')}`);
+  if (shape.mode === 'function') {
+    assert.ok(existsSync(path.join(root, 'api', 'index.ts')), 'api/index.ts must exist in function mode');
+    const apiFunctions = readdirSync(path.join(root, 'api'), { recursive: true })
+      .map((entry) => String(entry).replaceAll('\\', '/'))
+      .filter((entry) => entry.endsWith('.ts'));
+    assert.deepEqual(apiFunctions.sort(), ['index.ts'],
+      'only api/index.ts may be deployed; a bracketed catch-all only matches one segment');
+  }
+  results.push(`Vercel /api is served by ${shape.mode === 'render' ? 'the Render proxy' : 'one serverless function'}, SPA fallback last`);
 
   console.log('deploy entrypoint checks passed');
   for (const line of results) console.log(`  - ${line}`);

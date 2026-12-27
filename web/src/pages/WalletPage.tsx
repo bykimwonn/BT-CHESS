@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatMoney, type PlatformStatus, type WalletView } from '@shared/contracts';
 import { api, apiUrl, errorMessage } from '../lib/api';
+import { SkeletonCards } from '../components/Skeleton';
 import { useToast } from '../app/ToastProvider';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
 import { Modal } from '../components/Modal';
@@ -115,7 +116,7 @@ export function WalletPage() {
               <input className="input" type="number" min="0" step="0.01" placeholder="Min $" aria-label="Minimum amount" value={filters.min} onChange={(e) => setFilters((f) => ({ ...f, min: e.target.value }))} />
               <input className="input" type="number" min="0" step="0.01" placeholder="Max $" aria-label="Maximum amount" value={filters.max} onChange={(e) => setFilters((f) => ({ ...f, max: e.target.value }))} />
             </div>
-            {transactions.isLoading && <div className="empty-state"><span className="loading" /> Loading ledger transactions…</div>}
+            {transactions.isLoading && <SkeletonCards count={4} height={56} />}
             {transactions.error && <ErrorState message={errorMessage(transactions.error)} retry={() => void transactions.refetch()} />}
             {transactions.data?.items.length === 0 && <EmptyState title="No transactions match these filters">Deposits, reservations, settlements and withdrawals appear here only after a posted ledger journal.</EmptyState>}
             {!!transactions.data?.items.length && <div className="table-wrap">

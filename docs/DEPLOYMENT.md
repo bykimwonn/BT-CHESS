@@ -112,7 +112,7 @@ Checklist for any host:
 | Health check path | `/api/health` |
 | Node version | `22.22.3` |
 
-`npm run test:deploy` exercises all of this for real: it runs the stale command in production mode, asserts the port opens in well under the 60-second scan window, asserts health is 200 only when ready, asserts a misconfigured process keeps the port bound and lists every problem, asserts a missing build exits immediately without building, and asserts the runtime pins. Do not add application logic to `server.js`; it must stay a compatibility entrypoint only.
+`npm run test:deploy` exercises all of this for real: it runs the stale command in production mode, asserts the port opens in well under the 60-second scan window, asserts health is 200 only when ready, asserts a misconfigured process keeps the port bound and lists every problem, asserts a rejected database password keeps the port bound and explains the fix instead of restart-looping, asserts an unreachable database still exits for a platform restart, asserts a missing build exits immediately without building, and asserts the runtime pins. Do not add application logic to `server.js`; it must stay a compatibility entrypoint only.
 
 ## Render
 
@@ -127,6 +127,46 @@ Required secrets you must set in the Render dashboard: `DATABASE_URL` (from the 
 If an existing Render service still runs `node server.js`, either clear the dashboard override so `render.yaml` applies, or leave it — the compatibility shim handles it. A historical `Error: Cannot find module '/opt/render/project/src/server.js'` means the deploy predates the shim; redeploy `main` and confirm the build log shows the current commit.
 
 Production startup is fail-closed: `SESSION_SECRET` must be at least 32 characters and `DATABASE_URL` must point at PostgreSQL (or `ALLOW_EMBEDDED_DB=true` for an intentional single-node PGlite deployment). Missing settings are reported together over `/api/health` and in the logs. `PORT` is injected by Render and must not be set manually. Do not use Render's expiring free PostgreSQL for financial data.
+
+### When Render reports `password authentication failed for user "postgres"`
+
+This is a `DATABASE_URL` problem, not a database outage. The service now logs the
+target it is about to use (host, database, user, whether TLS is on — never the
+password) and, because a rejected credential fails identically on every restart, it
+**stays up and keeps the port bound** so `/api/health` carries the diagnosis:
+
+```json
+{"status":"error","ready":false,"problems":[
+  "Database connection rejected: password authentication failed for user "postgres"",
+  "The database accepted the username and rejected the password, so DATABASE_URL is malformed or stale rather than unreachable.",
+  "If the password contains #, ?, %, / or : it must be percent-encoded in the URL (# → %23, ? → %3F, % → %25, / → %2F, : → %3A) or copy the connection string from the provider instead of retyping it.",
+  "Fix DATABASE_URL in the hosting dashboard, then redeploy."]}
+```
+
+How to fix it, in order:
+
+1. Open the database provider's dashboard → **Connect** and copy the URI verbatim. Do
+   not retype a password: `#`, `?`, `%`, `/` and `:` all need percent-encoding, and a
+   password rotated after the dashboard value was saved produces exactly this error.
+2. Match the host to the user form. Supabase's direct host
+   `db.<ref>.supabase.co:5432` uses user `postgres`; the pooler
+   `aws-0-<region>.pooler.supabase.com` uses `postgres.<ref>`. A mismatch is rejected
+   as either `28P01` or `28000`.
+3. Prefer port `5432` (session mode) on the pooler for a long-lived server: port `6543`
+   is transaction mode and cannot carry prepared statements across requests. The
+   server logs both mistakes as warnings before the first query.
+4. Keep `sslmode=require` in the string. Without it the driver leaves TLS off and a
+   provider that requires TLS refuses authentication.
+5. Save the variable, then redeploy: Render only reads environment variables at
+   container start. Update **every** host that holds the same URL — a rotated password
+   breaks Vercel and Render together.
+
+Genuinely transient failures (connection refused, DNS failure mid-deploy, a paused
+instance) still exit with code 1 so the platform restarts the service; the deploy test
+suite asserts both behaviours. Other common codes map to their own advice in the log:
+`ENOTFOUND` (hostname), `ENETUNREACH` (IPv6-only direct host → use the pooler),
+`ECONNREFUSED` (port), `3D000` (database name), `53300` (pool exhausted → lower
+`DB_POOL_SIZE`, typically 2 behind a pooler).
 
 ## Railway
 

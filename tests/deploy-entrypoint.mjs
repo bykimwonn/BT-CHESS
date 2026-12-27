@@ -109,6 +109,52 @@ async function stop(child) {
   return waitForExit(child, 20_000);
 }
 
+
+/**
+ * A Postgres stand-in that rejects the startup handshake with 28P01, the exact
+ * error a Render deploy looped on when its DATABASE_URL held a stale password.
+ * Speaking just enough wire protocol keeps the test offline and instant.
+ */
+function startRejectingPostgres() {
+  const server = net.createServer((socket) => {
+    let buffer = Buffer.alloc(0);
+    let saidNoToSsl = false;
+    socket.on('error', () => {});
+    socket.on('data', (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      if (buffer.length < 8) return;
+      if (!saidNoToSsl && buffer.readInt32BE(4) === 80877103) {
+        saidNoToSsl = true;
+        buffer = buffer.subarray(8);
+        socket.write('N');
+      }
+      const length = buffer.length >= 4 ? buffer.readInt32BE(0) : 0;
+      if (length === 0 || buffer.length < length) return;
+      buffer = buffer.subarray(length);
+      const field = (code, value) => Buffer.concat([Buffer.from(code, 'latin1'), Buffer.from(`${value}\0`, 'utf8')]);
+      const body = Buffer.concat([
+        field('S', 'FATAL'),
+        field('V', 'FATAL'),
+        field('C', '28P01'),
+        field('M', 'password authentication failed for user "postgres"'),
+        Buffer.from([0]),
+      ]);
+      const header = Buffer.alloc(5);
+      header.write('E', 0, 'latin1');
+      header.writeInt32BE(body.length + 4, 1);
+      socket.end(Buffer.concat([header, body]));
+    });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      resolve({
+        port: server.address().port,
+        close: () => new Promise((done) => server.close(() => done())),
+      });
+    });
+  });
+}
+
 // ---------------------------------------------------------------------------
 // 1. The legacy provider command must work and must bind the port immediately.
 // ---------------------------------------------------------------------------
@@ -198,7 +244,51 @@ try {
   }
 
   // -------------------------------------------------------------------------
-  // 2c. Vercel's system URL supplies an origin for deployments that have not
+  // 2b-ii. A rejected database password is not transient: the service must keep
+  //        answering and explain the fix instead of restart-looping (28P01).
+  // -------------------------------------------------------------------------
+  const rejectingPg = await startRejectingPostgres();
+  const portAuth = takePort();
+  const authEnv = baseEnv(portAuth, {
+    DB_DRIVER: 'postgres',
+    ALLOW_EMBEDDED_DB: 'false',
+    DATABASE_URL: `postgresql://postgres:wrong-password@127.0.0.1:${rejectingPg.port}/postgres`,
+  });
+  const rejectedDb = start(process.execPath, ['server.js'], authEnv);
+  try {
+    const portOpenMs = await waitForPort(portAuth);
+    const deadline = Date.now() + 30_000;
+    let health = null;
+    while (Date.now() < deadline) {
+      health = await getJson(`http://127.0.0.1:${portAuth}/api/health`);
+      if (health.status === 503 && Array.isArray(health.body?.problems) && health.body.problems.length) break;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    assert.equal(health.status, 503, 'a rejected password must fail health checks');
+    const problems = health.body.problems.join('\n');
+    assert.match(problems, /password authentication failed/i);
+    assert.match(problems, /percent-encoded/i, 'the report must name the encoding trap');
+    assert.match(problems, /Fix DATABASE_URL/, 'the report must tell the operator what to change');
+    assert.match(rejectedDb.log, /"database":"host=127\.0\.0\.1:\d+ db=postgres user=postgres ssl=off"/, 'startup must describe the target first');
+    assert.match(rejectedDb.log, /staying up to report the problem/i);
+    assert.match(rejectedDb.log, /databaseHints/, 'the structured log must carry the hints');
+
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    assert.equal(rejectedDb.exitCode, null, 'a credential failure must not restart-loop');
+    const again = await getJson(`http://127.0.0.1:${portAuth}/api/health`);
+    assert.equal(again.status, 503);
+    assert.ok(!JSON.stringify(again.body).includes('wrong-password'), 'health must never echo the credential');
+
+    results.push(`rejected password kept the port bound (${portOpenMs} ms) and reported guidance over /api/health 503`);
+    const shutdownRejected = await stop(rejectedDb);
+    assert.ok(shutdownRejected.code === 0 || shutdownRejected.signal === 'SIGTERM');
+  } finally {
+    if (rejectedDb.exitCode === null) rejectedDb.kill('SIGKILL');
+    await rejectingPg.close();
+  }
+
+  // -------------------------------------------------------------------------
+  // 2d. Vercel's system URL supplies an origin for deployments that have not
   //     configured a custom canonical PUBLIC_ORIGIN yet.
   // -------------------------------------------------------------------------
   const portVercel = takePort();

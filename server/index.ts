@@ -3,6 +3,12 @@ import type { Express } from 'express';
 import { Server as SocketServer } from 'socket.io';
 import { env, assertProductionSafety, ConfigurationError } from './config/env.js';
 import { openDatabase, type Database } from './db/client.js';
+import {
+  describeDatabaseTarget,
+  explainDatabaseError,
+  formatDatabaseTarget,
+  isPersistentDatabaseFailure,
+} from './db/diagnostics.js';
 import { runMigrations } from './db/migrate.js';
 import { createContext } from './services/context.js';
 import { bootstrapDefaultAdmin } from './auth/bootstrap-admin.js';
@@ -117,6 +123,14 @@ async function main(): Promise<void> {
   try {
     assertProductionSafety();
 
+    // Describe the target before the first query: a misconfigured DATABASE_URL
+    // should read as a diagnosis in the log, not only as an auth failure.
+    if (env.dbDriver === 'postgres' && env.databaseUrl) {
+      const target = describeDatabaseTarget(env.databaseUrl);
+      log.info({ database: formatDatabaseTarget(target) }, 'connecting to postgres');
+      for (const warning of target.warnings) log.warn({ database: target.host }, warning);
+    }
+
     db = await openDatabase();
     const migrations = await runMigrations(db);
     await bootstrapDefaultAdmin(db, process.env.DEFAULT_ADMIN_EMAIL ?? 'bykimtann@gmail.com', process.env.DEFAULT_ADMIN_PASSWORD ?? '');
@@ -220,10 +234,32 @@ async function main(): Promise<void> {
     // bootstrap) are often transient, so exit and let the platform restart the
     // service. Only configuration errors stay alive, because restarting cannot
     // fix a missing secret and would hide the explanation in a crash loop.
+    const databaseHints = explainDatabaseError(error);
+    const persistent = isPersistentDatabaseFailure(error);
     console.error('');
     console.error('Rookstone Arena failed during startup:', error);
+    if (databaseHints.length) {
+      console.error('');
+      console.error('What this means:');
+      for (const hint of databaseHints) console.error(`  - ${hint}`);
+    }
     console.error('');
-    log.error({ err: (error as Error).message }, 'startup failed');
+    log.error(
+      { err: (error as Error).message, ...(databaseHints.length ? { databaseHints } : {}) },
+      'startup failed',
+    );
+    if (persistent) {
+      // A rejected credential fails the same way every restart, so cycling the
+      // service buries the cause. Keep the port bound and report over 503.
+      boot.phase = 'error';
+      boot.problems = [
+        `Database connection rejected: ${(error as Error).message}`,
+        ...databaseHints,
+        'Fix DATABASE_URL in the hosting dashboard, then redeploy.',
+      ];
+      log.error({ problems: boot.problems }, 'database credentials rejected; staying up to report the problem');
+      return;
+    }
     await new Promise<void>((resolve) => {
       const closing = server.close(() => resolve());
       server.closeIdleConnections?.();

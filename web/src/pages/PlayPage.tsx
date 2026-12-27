@@ -97,7 +97,6 @@ export function PlayPage() {
   const [opponent, setOpponent] = useState('');
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [acceptTermsAccepted, setAcceptTermsAccepted] = useState(false);
-  const [mfaCode, setMfaCode] = useState('');
 
   const status = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
   const competitionsEnabled = !!status.data?.competitionsEnabled;
@@ -338,9 +337,7 @@ export function PlayPage() {
           <p><strong>{accepting.creator.username}</strong> · {accepting.timeControl.category} · {accepting.stakeCents === 0 ? 'Free game' : `${formatMoney(accepting.stakeCents)} stake`}</p>
           {accepting.stakeCents > 0 && acceptQuote.data && <QuoteDisclosure quote={acceptQuote.data} showAccept accepted={acceptTermsAccepted} onAccept={setAcceptTermsAccepted} />}
           {accepting.stakeCents > 0 && acceptQuote.isLoading && <span className="loading" />}
-          <label className="field"><span className="field-label">MFA code (if enabled on your account)</span>
-            <input className="input mono" inputMode="numeric" value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} placeholder="Optional at login" /></label>
-          <p className="tiny muted">MFA is verified at sign-in. Administrator actions require an additional per-action code.</p>
+          <p className="tiny muted">Your sign-in session authenticates this action. No separate MFA code is needed to accept a challenge.</p>
         </div>}
       </Modal>
 

@@ -26,6 +26,14 @@ test('registration, sessions, CSRF and role-based admin access', async (t) => {
 
   const forbiddenAdmin = await player.get('/api/admin/overview');
   assert.equal(forbiddenAdmin.status, 403);
+  const forbiddenAdminMutation = await player.post(`/api/admin/users/${registered.user.id}/status`, {
+    status: 'suspended', reason: 'attempted player privilege escalation', confirm: true,
+  });
+  assert.equal(forbiddenAdminMutation.status, 403);
+  const stillActive = await harness.ctx.db.query<{ status: string }>(
+    'SELECT status FROM users WHERE id = $1', [registered.user.id],
+  );
+  assert.equal(stillActive.rows[0]?.status, 'active', 'a player session must not mutate administrator-only account state');
 
   const admin = await createAdmin(harness.ctx, 'AdminOne', 'admin1@example.com');
   const adminClient = harness.client();
@@ -69,6 +77,9 @@ test('TOTP MFA setup, enable, login challenge and disable are enforced', async (
   assert.equal(enabled.body.enabled, true);
   const session = await client.get('/api/auth/session');
   assert.equal(session.body.mfaEnabled, true);
+  assert.equal(session.body.user.role, 'player', 'enabling personal MFA must never promote a player');
+  const stillForbidden = await client.get('/api/admin/overview');
+  assert.equal(stillForbidden.status, 403, 'MFA alone must never grant administrator access');
 
   const fresh = harness.client();
   const noCode = await fresh.post('/api/auth/login', { email: 'mfa@example.com', password: 'Password123!' });

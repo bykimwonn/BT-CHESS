@@ -7,6 +7,7 @@ import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
 import { PageHeader, ErrorState } from '../components/PageHeader';
 import { QuoteDisclosure, type CompetitionQuote } from '../components/Competition';
+import { PotBreakdown } from '../components/PotBreakdown';
 import { Icon } from '../components/Icon';
 
 export function ChallengePage() {
@@ -63,24 +64,46 @@ export function ChallengePage() {
       {challenge.isLoading && <div className="card"><span className="loading" /> Verifying invitation…</div>}
       {challenge.error && <ErrorState message={errorMessage(challenge.error)} retry={() => void challenge.refetch()} />}
       {challenge.data && <div className="stack">
-        <section className="card">
-          <div className="spread" style={{ flexWrap: 'wrap' }}>
+        {/* Match contract: the one card that answers "what am I agreeing to?" */}
+        <section className={`card match-contract${challenge.data.stakeCents > 0 ? ' match-contract-staked' : ''}`}>
+          <div className="match-contract-head">
             <div>
               <span className="pill pill-accent">{challenge.data.kind} challenge</span>
-              <h2 style={{ marginTop: '.75rem' }}>{challenge.data.creator.username} is waiting</h2>
-              <p className="soft">Rating {challenge.data.creator.rating} · {challenge.data.timeControl.category} · {Math.round(challenge.data.timeControl.baseMs / 60000)} min + {challenge.data.timeControl.incrementMs / 1000}s</p>
+              <h2 style={{ margin: '.6rem 0 .2rem' }}>{challenge.data.creator.username} is waiting</h2>
+              <p className="soft" style={{ margin: 0 }}>
+                Rating {challenge.data.creator.rating} · {challenge.data.timeControl.category} ·{' '}
+                {Math.round(challenge.data.timeControl.baseMs / 60000)} min + {challenge.data.timeControl.incrementMs / 1000}s
+              </p>
             </div>
-            <div className="stat"><div className="stat-label">Stake per player</div><div className="stat-value">{challenge.data.stakeCents === 0 ? 'Free' : formatCents(challenge.data.stakeCents)}</div></div>
+            <div className="match-contract-stake">
+              <span className="stat-label">{challenge.data.stakeCents > 0 ? 'Stake each' : 'Entry'}</span>
+              <span className="match-contract-amount">
+                {challenge.data.stakeCents === 0 ? 'Free' : formatCents(challenge.data.stakeCents)}
+              </span>
+              {challenge.data.stakeCents > 0 && quote.data?.terms && (
+                <span className="tiny muted">Winner receives {formatCents(quote.data.terms.payoutCents)}</span>
+              )}
+            </div>
           </div>
-          <div className="row-wrap" style={{ marginTop: '1rem' }}>
+          <div className="row-wrap" style={{ marginTop: '.9rem' }}>
             <span className="pill">Rating {challenge.data.ratingMin}–{challenge.data.ratingMax}</span>
             <span className="pill">Expires {new Date(challenge.data.expiresAt).toLocaleString()}</span>
             {challenge.data.opponent && <span className="pill">For {challenge.data.opponent.username}</span>}
-            {challenge.data.creatorColor && challenge.data.creatorColor !== 'random' && (
-              <span className="pill">Host plays {challenge.data.creatorColor}</span>
-            )}
-            {challenge.data.creatorColor === 'random' && <span className="pill">Random colours</span>}
+            {challenge.data.creatorColor && challenge.data.creatorColor !== 'random'
+              ? <span className="pill">Host plays {challenge.data.creatorColor}</span>
+              : <span className="pill">Random colours</span>}
           </div>
+          {challenge.data.stakeCents > 0 && (
+            <div style={{ marginTop: '.9rem' }}>
+              <PotBreakdown
+                stakeCents={challenge.data.stakeCents}
+                feeBps={quote.data?.feeBps ?? 500}
+                mode={quote.data?.mode ?? 'free'}
+                terms={quote.data?.terms ?? null}
+                note={quote.data?.label ?? null}
+              />
+            </div>
+          )}
         </section>
 
         {challenge.data.stakeCents > 0 && quote.data && <QuoteDisclosure quote={quote.data} showAccept={!!user} accepted={accepted} onAccept={setAccepted} />}
@@ -88,10 +111,21 @@ export function ChallengePage() {
         {challenge.data.stakeCents === 0 && <div className="alert alert-success"><strong>Free chess.</strong> No funds are reserved and no commission is charged.</div>}
 
         <div className="card">
-          {!user && <div className="alert alert-warning"><strong>Sign in required.</strong> You need an authenticated account to accept a challenge. <Link to={`/auth?next=${encodeURIComponent(`/challenge/${idOrToken}`)}`}>Sign in or create an account</Link>.</div>}
+          {!user && (
+            <div className="alert alert-warning">
+              <strong>Sign in to accept.</strong> Your session, rating range and funds are verified server-side,
+              then you come straight back to this contract.
+              <div style={{ marginTop: '.4rem' }}>
+                <Link to={`/auth?next=${encodeURIComponent(location.pathname)}`}>Sign in or create an account</Link>
+              </div>
+            </div>
+          )}
           {user && challenge.data.creator.id === user.id && <div className="alert">This is your own challenge. Share the invitation or wait for another real player to accept it.</div>}
           <button className="btn btn-primary btn-block" onClick={() => void accept()} disabled={busy || (!!user && challenge.data.creator.id === user.id)}>
-            {busy ? <span className="loading" /> : <Icon name="play" size={17} />} {user ? 'Accept challenge and play' : 'Sign in to accept'}
+            {busy ? <span className="loading" /> : <Icon name="play" size={17} />}{' '}
+            {!user ? 'Sign in to accept'
+              : challenge.data.stakeCents > 0 ? `Accept stake & play · ${formatCents(challenge.data.stakeCents)}`
+                : 'Accept & play'}
           </button>
           <p className="tiny muted" style={{ marginBottom: 0, marginTop: '.6rem' }}>A game is created only after the authoritative server has validated every condition.</p>
         </div>

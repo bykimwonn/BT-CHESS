@@ -7,6 +7,7 @@ import { AuthProvider } from './app/AuthProvider';
 import { App } from './app/App';
 import { ApiError } from './lib/api';
 import { prefetchIdle } from './lib/prefetch';
+import { warmEngineWhenIdle } from './lib/engineWarmup';
 import './styles/app.css';
 
 const queryClient = new QueryClient({
@@ -49,6 +50,8 @@ createRoot(root).render(
 
 // After the shell paints, warm the lobby and puzzle data for the likely next tap.
 prefetchIdle(queryClient);
+// Only on an explicitly 4g, unmetered connection (see engineWarmup).
+warmEngineWhenIdle();
 
 // Hand the boot splash over to the first React frame: two frames of rAF means
 // the shell is laid out, so the fade reveals the app rather than an empty body.

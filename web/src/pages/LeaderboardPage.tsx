@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { LeaderboardEntry } from '@shared/contracts';
 import { countryFlag, countryName } from '@shared/countries';
 import { api, errorMessage } from '../lib/api';
+import { SkeletonCards } from '../components/Skeleton';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
 
@@ -16,7 +17,7 @@ export function LeaderboardPage() {
     <div className="container">
       <PageHeader eyebrow="Ratings" title="Leaderboard" description="Ratings and records are calculated from persisted, finished, server-adjudicated games. Accounts with no completed games do not appear." />
       <section className="card">
-        {leaderboard.isLoading && <div className="empty-state"><span className="loading" /> Loading real player records…</div>}
+        {leaderboard.isLoading && <SkeletonCards count={5} height={52} />}
         {leaderboard.error && <ErrorState message={errorMessage(leaderboard.error)} retry={() => void leaderboard.refetch()} />}
         {leaderboard.data?.items.length === 0 && <EmptyState title="No rated games have finished yet">Play a game against another real account to create the first leaderboard entry.</EmptyState>}
         {!!leaderboard.data?.items.length && <div className="table-wrap">

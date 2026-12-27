@@ -243,6 +243,11 @@ export function createApiRouter(ctx: AppContext): Router {
       mfaEnabled: current.mfaEnabled,
     });
   }));
+  // Support tickets need a reply address; never expose it on the public session.
+  router.get('/auth/contact-email', protectedRoute, wrap(async (req, res) => {
+    res.setHeader('cache-control', 'no-store');
+    res.json({ email: await ctx.auth.contactEmail(req.auth!.id) });
+  }));
   router.post('/auth/forgot', authLimiter, wrap(async (req, res) => {
     const { email } = z.object({ email: emailSchema }).parse(req.body);
     res.json(await ctx.auth.forgotPassword(email));
@@ -501,6 +506,28 @@ export function createApiRouter(ctx: AppContext): Router {
   router.get('/puzzles', wrap(async (_req, res) => {
     const result = await db.query('SELECT id, fen, theme, rating, source FROM puzzles ORDER BY rating ASC LIMIT 20');
     res.json({ items: result.rows });
+  }));
+  // The next puzzle for this player: nearest to their puzzle rating, skipping
+  // anything they already attempted. Signed out, it is a rating-ordered walk.
+  router.get('/puzzles/next', wrap(async (req, res) => {
+    const session = await findSession(db, req.headers).catch(() => null);
+    const ratingParam = Number(req.query.rating);
+    let rating = Number.isFinite(ratingParam) && ratingParam > 0 ? Math.round(ratingParam) : 1200;
+    if (session && !Number.isFinite(ratingParam)) {
+      const profile = await db.query<{ puzzle_rating: number }>(
+        'SELECT puzzle_rating FROM profiles WHERE user_id = $1', [session.id]);
+      rating = Number(profile.rows[0]?.puzzle_rating ?? rating);
+    }
+    const result = await db.query(
+      `SELECT p.id, p.fen, p.theme, p.rating, p.source
+       FROM puzzles p
+       WHERE $1::uuid IS NULL
+          OR NOT EXISTS (SELECT 1 FROM puzzle_attempts a WHERE a.puzzle_id = p.id AND a.user_id = $1::uuid)
+       ORDER BY abs(p.rating - $2) ASC, p.rating ASC
+       LIMIT 1`,
+      [session?.id ?? null, rating],
+    );
+    res.json({ item: result.rows[0] ?? null, targetRating: rating });
   }));
   router.post('/puzzles/:id/attempt', protectedRoute, wrap(async (req, res) => {
     const input = z.object({ moves: z.array(z.string().regex(/^[a-h][1-8][a-h][1-8][qrbn]?$/)).max(8) }).parse(req.body);

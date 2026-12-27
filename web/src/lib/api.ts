@@ -9,6 +9,39 @@ export class ApiError extends Error {
   ) { super(message); this.name = 'ApiError'; }
 }
 
+/**
+ * The API lives behind the same origin by default: Vercel (or Express in
+ * production) proxies /api, so cookies stay first-party and no CORS round trip
+ * happens. Setting VITE_API_URL points the client straight at another origin
+ * (a Render service during the split test) without changing any call site.
+ */
+function normaliseBase(raw: string | undefined): string {
+  if (!raw) return '';
+  try {
+    const base = typeof window === 'undefined' ? undefined : window.location.origin;
+    const url = new URL(raw, base);
+    if (url.pathname === '/' || url.pathname === '') return url.origin;
+    return url.toString().replace(/\/+$/, '');
+  } catch { return ''; }
+}
+
+export const API_BASE = normaliseBase(import.meta.env.VITE_API_URL);
+export const API_PREFIX = API_BASE ? `${API_BASE}/api` : '/api';
+
+/**
+ * Socket.IO is optional: nothing in the client requires it, because every live
+ * view polls over HTTP. When VITE_SOCKET_URL is configured a socket-aware client
+ * can connect to it; when it is not, we stay on polling instead of failing.
+ */
+export function socketOrigin(): string | null {
+  const raw = import.meta.env.VITE_SOCKET_URL;
+  if (!raw) return null;
+  try {
+    const base = typeof window === 'undefined' ? undefined : window.location.origin;
+    return new URL(raw, base).origin;
+  } catch { return null; }
+}
+
 export function cookie(name: string): string {
   const prefix = `${name}=`;
   for (const part of document.cookie.split(';')) {
@@ -33,10 +66,12 @@ export async function api<T = unknown>(path: string, options: ApiOptions = {}): 
     const csrf = cookie('rs_csrf');
     if (csrf) requestHeaders.set('X-CSRF-Token', csrf);
   }
-  const response = await fetch(`/api${path}`, {
+  const response = await fetch(`${API_PREFIX}${path}`, {
     ...rest,
     method,
-    credentials: 'same-origin',
+    // Cookies are first-party against the proxy. If a build is pointed straight
+    // at another origin (VITE_API_URL), the request must ask for them explicitly.
+    credentials: API_BASE ? 'include' : 'same-origin',
     headers: requestHeaders,
     body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
     signal: signal ?? undefined,
@@ -54,7 +89,7 @@ export async function api<T = unknown>(path: string, options: ApiOptions = {}): 
   return payload as T;
 }
 
-export function apiUrl(path: string): string { return `/api${path}`; }
+export function apiUrl(path: string): string { return `${API_PREFIX}${path}`; }
 
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return error.message;

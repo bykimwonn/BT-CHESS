@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import { Layout } from './Layout';
 import { RequireAuth } from '../components/RequireAuth';
@@ -10,24 +11,29 @@ import { ChallengePage } from '../pages/ChallengePage';
 import { GamePage } from '../pages/GamePage';
 import { PuzzlesPage } from '../pages/PuzzlesPage';
 import { LearnPage } from '../pages/LearnPage';
-import { AnalysisPage } from '../pages/AnalysisPage';
-import { TrainPage } from '../pages/TrainPage';
-import { BoardsPage } from '../pages/BoardsPage';
 import { LeaderboardPage } from '../pages/LeaderboardPage';
-import { WalletPage } from '../pages/WalletPage';
 import { ProfilePage } from '../pages/ProfilePage';
 import { HistoryPage } from '../pages/HistoryPage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { HelpPage } from '../pages/HelpPage';
-import { AdminPage } from '../pages/AdminPage';
-import { AgentPage } from '../pages/AgentPage';
 import { LegalPage } from '../pages/LegalPage';
 import { AboutPage } from '../pages/AboutPage';
 import { SupportPage } from '../pages/SupportPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
+import { SkeletonCards } from '../components/Skeleton';
+
+// Heavy, rarely-first routes are split so the board, lobby and dashboard never
+// pay for the analysis engine, the admin tables or the wallet ledger on load.
+const AnalysisPage = lazy(() => import('../pages/AnalysisPage').then((module) => ({ default: module.AnalysisPage })));
+const TrainPage = lazy(() => import('../pages/TrainPage').then((module) => ({ default: module.TrainPage })));
+const BoardsPage = lazy(() => import('../pages/BoardsPage').then((module) => ({ default: module.BoardsPage })));
+const WalletPage = lazy(() => import('../pages/WalletPage').then((module) => ({ default: module.WalletPage })));
+const AdminPage = lazy(() => import('../pages/AdminPage').then((module) => ({ default: module.AdminPage })));
+const AgentPage = lazy(() => import('../pages/AgentPage').then((module) => ({ default: module.AgentPage })));
 
 export function App() {
   return (
+    <Suspense fallback={<div className="container" style={{ paddingTop: '1.5rem' }}><SkeletonCards count={2} height={140} /></div>}>
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<LandingPage />} />
@@ -60,5 +66,6 @@ export function App() {
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>
+    </Suspense>
   );
 }

@@ -11,12 +11,13 @@ import { DeviceStatusBar } from '../components/DeviceStatusBar';
  * "the board froze" report can be diagnosed without three round trips.
  */
 
+// Keys are the server's stored categories; labels are what players recognise.
 const CATEGORIES = [
-  { key: 'account', label: 'Account & sign-in' },
-  { key: 'game', label: 'A game went wrong' },
-  { key: 'feature', label: 'Something is broken' },
-  { key: 'fair-play', label: 'Report fair play' },
-  { key: 'other', label: 'Something else' },
+  { key: 'account', label: 'Account / Login' },
+  { key: 'game', label: 'Live Game / Pairing Bug' },
+  { key: 'feature', label: 'Feature Request' },
+  { key: 'fair-play', label: 'Fair-Play Report' },
+  { key: 'other', label: 'General' },
 ] as const;
 
 const FAQ = [
@@ -65,6 +66,7 @@ export function SupportPage() {
   const [error, setError] = useState('');
   const [reference, setReference] = useState<string | null>(null);
   const [latency, setLatency] = useState<number | null>(null);
+  const [emailPrefilled, setEmailPrefilled] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -74,6 +76,21 @@ export function SupportPage() {
       .catch(() => undefined);
     return () => controller.abort();
   }, []);
+
+  // Prefill the reply address for a signed-in player. It is a session-scoped
+  // read (`/auth/contact-email`) because the public user object has no email.
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    void api<{ email: string | null }>('/auth/contact-email')
+      .then((result) => {
+        if (cancelled || !result.email) return;
+        setEmail((current) => current || result.email!);
+        setEmailPrefilled(true);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [user]);
 
   const diagnostics: Diagnostics = {
     userAgent: navigator.userAgent.slice(0, 400),
@@ -155,6 +172,7 @@ export function SupportPage() {
               <span className="field-label">Email for the reply</span>
               <input className="input" type="email" required value={email} autoComplete="email"
                 onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" />
+              {emailPrefilled && <span className="tiny muted">Prefilled from your account — change it if you would rather be reached elsewhere.</span>}
             </label>
             <label className="field">
               <span className="field-label">What happened?</span>

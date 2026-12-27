@@ -18,9 +18,9 @@ services:
       - key: SESSION_SECRET
         sync: false
       - key: PUBLIC_ORIGIN
-        sync: false
+        value: https://btchess.vercel.app
       - key: CORS_ORIGINS
-        sync: false
+        value: https://btchess.vercel.app
       - key: EMAIL_PROVIDER
         value: gmail
       - key: SMTP_USER
@@ -35,22 +35,25 @@ services:
         sync: false
       - key: OPERATING_MODE
         value: free
+      # Free mode while the Render split is being tested: the manual mobile-money
+      # rails stay switched off, and the operator contact details are set in the
+      # Render dashboard (never committed here).
       - key: MOBILE_MONEY_MANUAL_ENABLED
-        value: "true"
+        value: "false"
       - key: MOBILE_MONEY_OPERATOR_NUMBER
-        value: +263776544035
+        sync: false
       - key: MOBILE_MONEY_OPERATOR_NAME
-        value: Bongani Tshuma
+        sync: false
       - key: MOBILE_MONEY_SUPPORT_PHONE
-        value: +263783291237
+        sync: false
       - key: MOBILE_MONEY_SUPPORT_EMAIL
-        value: bykimtann@gmail.com
+        sync: false
       - key: MOBILE_MONEY_DEPOSIT_NOTICE
         value: Verified within 10–30 minutes during active hours
       - key: MOBILE_MONEY_WITHDRAWAL_NOTICE
         value: Processed daily at 12:00 PM and 6:00 PM
       - key: DEFAULT_ADMIN_EMAIL
-        value: bykimtann@gmail.com
+        sync: false
       - key: DEFAULT_ADMIN_PASSWORD
         sync: false
       - key: MOBILE_MONEY_APPROVAL_WINDOW_HOURS

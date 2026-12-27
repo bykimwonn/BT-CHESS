@@ -169,3 +169,59 @@ Use managed PostgreSQL point-in-time recovery plus nightly `pg_dump`. Test resto
 ## Rollback
 
 Because migrations are additive and checksummed, roll back application code to a previous image only if its expected schema version matches. Do not edit an applied migration. If a future migration is incompatible, add a forward-only corrective migration.
+
+## Split topology: SPA on Vercel, Express on Render
+
+The frontend stays on Vercel; the API can move to Render without touching the
+database, the schema, the session secret or any client code.
+
+1. **Create the Render service** from `render.yaml` (Blueprint). It builds with
+   `npm ci --include=dev && npm run build`, starts with `npm start`, and Render
+   polls `healthCheckPath: /api/health`.
+2. **Point Render at the same database.** `DATABASE_URL` must be the *exact* value
+   Vercel uses today. Migrations are checksummed and run at boot, so Render and
+   Vercel see the same schema and the same rows — there is no data migration, no
+   export/import, and no risk of losing games, balances or audit history.
+3. **Reuse the same `SESSION_SECRET`.** Sessions are signed cookies; a different
+   secret on Render would silently sign every existing player out and invalidate
+   CSRF tokens. Copy the value from the Vercel project settings into Render.
+4. **Set `PUBLIC_ORIGIN=https://btchess.vercel.app` and
+   `CORS_ORIGINS=https://btchess.vercel.app`** (already pinned in `render.yaml`).
+   Invitation links and CSRF origin checks are generated from these values.
+5. **Keep `OPERATING_MODE=free` and `MOBILE_MONEY_MANUAL_ENABLED=false`** while the
+   split is being tested. The operator number, support phone, support email and
+   default admin credentials are `sync: false`: they are entered in the Render
+   dashboard and are never committed.
+6. **Flush the Vercel function's in-flight traffic, then cut the proxy over:**
+   ```bash
+   node scripts/switch-to-render.mjs --url https://<service>.onrender.com
+   ```
+   The script removes the `functions` block, rewrites `/api/(.*)` to
+   `<render-origin>/api/$1`, keeps the SPA fallback last, and refuses to write a
+   config that would break either invariant. `--rollback` restores the
+   serverless-function shape; both shapes are covered by the deploy test.
+7. **Free-plan keep-alive:** the Render free instance sleeps after idle. Add an
+   UptimeRobot HTTP(s) monitor on `https://<service>.onrender.com/api/health`,
+   interval **5 minutes**, and expect a cold start of roughly 30–50 seconds after
+   long idle periods. Health checks do not need authentication.
+
+### Sockets and polling
+
+The web client talks to the API over HTTP (same-origin proxy by default). Set
+`VITE_API_URL` to call a different origin directly, and `VITE_SOCKET_URL` when a
+Socket.IO client is deployed. Both are optional: with neither set the app keeps
+working through the Vercel proxy, and every live view (game state, presence,
+queue status) already falls back to polling if a socket is unavailable. Nothing
+in the client requires a websocket to place a move or see an opponent.
+
+### Environment variables to set by hand
+
+| Where | Variable | Why it is manual |
+| --- | --- | --- |
+| Render | `DATABASE_URL` | Must match the existing database exactly |
+| Render | `SESSION_SECRET` | Must match Vercel, or every session is invalidated |
+| Render | `DEFAULT_ADMIN_PASSWORD` | Never committed |
+| Render | `MOBILE_MONEY_OPERATOR_NUMBER`, `MOBILE_MONEY_SUPPORT_PHONE`, `MOBILE_MONEY_SUPPORT_EMAIL` | Personal contact details; also required before manual rails can be enabled |
+| Render | `SMTP_USER`, `SMTP_PASS`, `SMTP_URL`, `EMAIL_FROM`, `EMAIL_REPLY_TO` | Mail credentials |
+| Vercel | `VITE_API_URL` (optional) | Only when bypassing the proxy |
+| Vercel | `VITE_SOCKET_URL` (optional) | Only when a socket origin exists |

@@ -20,9 +20,51 @@
     },
     "api/games/[...path].ts": {
       "maxDuration": 60
+    },
+    "api/users/[...path].ts": {
+      "maxDuration": 60
+    },
+    "api/puzzles/[...path].ts": {
+      "maxDuration": 60
+    },
+    "api/me/[...path].ts": {
+      "maxDuration": 60
+    },
+    "api/notifications/[...path].ts": {
+      "maxDuration": 60
+    },
+    "api/responsible-play/[...path].ts": {
+      "maxDuration": 60
+    },
+    "api/wallet/[...path].ts": {
+      "maxDuration": 60
+    },
+    "api/cash/[...path].ts": {
+      "maxDuration": 60
+    },
+    "api/competitions/[...path].ts": {
+      "maxDuration": 60
+    },
+    "api/challenges/[...path].ts": {
+      "maxDuration": 60
+    },
+    "api/invites/[...path].ts": {
+      "maxDuration": 60
+    },
+    "api/tournaments/[...path].ts": {
+      "maxDuration": 60
+    },
+    "api/admin/[...path].ts": {
+      "maxDuration": 60
+    },
+    "api/payments/[...path].ts": {
+      "maxDuration": 60
     }
   },
   "rewrites": [
-    { "source": "/((?!api/).*)", "destination": "/index.html" }
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
+    }
   ]
 }

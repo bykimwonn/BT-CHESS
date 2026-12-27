@@ -23,6 +23,8 @@ import { AdminPage } from '../pages/AdminPage';
 import { AgentPage } from '../pages/AgentPage';
 import { LegalPage } from '../pages/LegalPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
+import { AboutPage } from '../pages/AboutPage';
+import { SupportPage } from '../pages/SupportPage';
 
 export function App() {
   return (
@@ -45,6 +47,8 @@ export function App() {
         <Route path="leaderboard" element={<LeaderboardPage />} />
         <Route path="profile/:username" element={<ProfilePage />} />
         <Route path="help" element={<HelpPage />} />
+        <Route path="about" element={<AboutPage />} />
+        <Route path="support" element={<SupportPage />} />
         <Route path="legal" element={<LegalPage />} />
         <Route path="wallet" element={<RequireAuth><WalletPage /></RequireAuth>} />
         <Route path="history" element={<RequireAuth><HistoryPage /></RequireAuth>} />

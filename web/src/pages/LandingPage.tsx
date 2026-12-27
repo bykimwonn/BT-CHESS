@@ -46,9 +46,9 @@ export function LandingPage() {
           <h1>Every move <span>accounted for.</span></h1>
           <p className="hero-lead">Rookstone Arena is a premium online chess arena built around an authoritative server, real-time play, genuine engine analysis and an auditable competition ledger.</p>
           <div className="hero-actions">
-            <Link className="btn btn-primary" to="/play"><Icon name="play" size={17} /> Play free chess</Link>
-            <Link className="btn" to="/analysis"><Icon name="analysis" size={17} /> Open analysis board</Link>
-            <Link className="btn btn-ghost" to="/competitions">How competitions work</Link>
+            <Link className="btn btn-primary" to="/play?mode=stakes"><Icon name="trophy" size={17} /> Play for Stakes</Link>
+            <Link className="btn" to="/play?mode=free"><Icon name="play" size={17} /> Play Free</Link>
+            <Link className="btn btn-ghost" to="/analysis"><Icon name="analysis" size={17} /> Analysis board</Link>
           </div>
           <div className="hero-proof">
             <span><Icon name="check" size={15} /> No simulated opponents</span>

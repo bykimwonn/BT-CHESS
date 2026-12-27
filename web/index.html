@@ -8,22 +8,11 @@
     <link rel="icon" type="image/svg+xml" href="/app-icon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="preload" as="image" href="/pieces/wP.svg" type="image/svg+xml" />
-    <link rel="preload" as="image" href="/pieces/wN.svg" type="image/svg+xml" />
-    <link rel="preload" as="image" href="/pieces/wB.svg" type="image/svg+xml" />
-    <link rel="preload" as="image" href="/pieces/wR.svg" type="image/svg+xml" />
-    <link rel="preload" as="image" href="/pieces/wQ.svg" type="image/svg+xml" />
-    <link rel="preload" as="image" href="/pieces/wK.svg" type="image/svg+xml" />
-    <link rel="preload" as="image" href="/pieces/bP.svg" type="image/svg+xml" />
-    <link rel="preload" as="image" href="/pieces/bN.svg" type="image/svg+xml" />
-    <link rel="preload" as="image" href="/pieces/bB.svg" type="image/svg+xml" />
-    <link rel="preload" as="image" href="/pieces/bR.svg" type="image/svg+xml" />
-    <link rel="preload" as="image" href="/pieces/bQ.svg" type="image/svg+xml" />
-    <link rel="preload" as="image" href="/pieces/bK.svg" type="image/svg+xml" />
     <title>Rookstone Arena — Play with precision</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="boot-splash" role="status" aria-label="Loading Rookstone Arena"><div class="boot-mark">♜</div><strong>ROOKSTONE</strong><span>ARENA</span><i></i></div></div>
+    <style>.boot-splash{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.45rem;background:#0b1220;color:#f4f1e9;font:700 1rem system-ui;letter-spacing:.16em}.boot-mark{display:grid;place-items:center;width:64px;height:64px;margin-bottom:.7rem;border:1px solid #c59643;border-radius:18px;color:#c59643;font-size:2.7rem}.boot-splash span{color:#c59643;font-size:.72rem;letter-spacing:.34em}.boot-splash i{width:92px;height:3px;margin-top:1rem;border-radius:2px;background:linear-gradient(90deg,transparent,#c59643,transparent);animation:boot-shimmer 1s ease-in-out infinite alternate}@keyframes boot-shimmer{to{opacity:.25;transform:scaleX(.7)}}@media(prefers-reduced-motion:reduce){.boot-splash i{animation:none}}</style>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -189,7 +189,7 @@ async function run() {
     await pageA.getByRole('button', { name: new RegExp(`Switch to ${initialTheme} theme`, 'i') }).click();
 
     await pageA.getByRole('heading', { name: 'Play Free', exact: true }).waitFor();
-    await pageA.getByRole('heading', { name: 'Play for Money', exact: true }).waitFor();
+    await pageA.getByRole('heading', { name: 'Play for Stakes', exact: true }).waitFor();
     check('homepage shows explicit free and money mode choices', await pageA.getByTestId('mode-choice-cards').isVisible());
     await pageA.getByTestId('play-free-button').click();
     await pageA.waitForURL('**/play**', { timeout: 10_000 });
@@ -210,7 +210,7 @@ async function run() {
     const zoneB = await pageB.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
     check('browser sessions use different international timezones', zoneA !== zoneB, { zoneA, zoneB });
     check('Play screen repeats the explicit mode choice', await pageA.getByTestId('mode-choice-cards').isVisible());
-    check('money-match entry is disabled by server eligibility', await pageA.getByTestId('play-money-button').isDisabled());
+    check('stake preview is available but entry still requires server quote acceptance', await pageA.getByTestId('play-money-button').isEnabled() && await pageA.getByText(/server will block any entry/i).isVisible());
     const providerStatus = await pageA.evaluate(async () => (await fetch('/api/status')).json());
     check('free chess is independent of configured payment providers',
       providerStatus.providerHealth.every((provider) => provider.configured === false));
@@ -229,7 +229,7 @@ async function run() {
     const inviteUrl = await inviteDialog.locator('input').inputValue();
     check('shareable private invitation generated', inviteUrl.includes('/challenge/'));
     await pageB.goto(inviteUrl, { waitUntil: 'domcontentloaded' });
-    await pageB.getByText(/Private invitation/i).first().waitFor();
+    await pageB.getByText(/Match contract|Private invitation/i).first().waitFor();
     try {
       await pageB.getByText(userA, { exact: false }).first().waitFor({ timeout: 10_000 });
     } catch (error) {

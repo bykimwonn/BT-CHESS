@@ -45,7 +45,7 @@ export function ModeChoiceCards({ compact = false }: { compact?: boolean }) {
           <span className="feature-icon"><Icon name="trophy" size={22} /></span>
           <span className={`pill ${moneyAllowed ? 'pill-success' : 'pill-danger'}`}>{moneyAllowed ? 'Eligible' : 'Unavailable'}</span>
         </div>
-        <h2>Play for Money</h2>
+        <h2>Play for Stakes</h2>
         <p className="soft">Optional, voluntary USD-cent matches. Both players must accept identical hashed terms.</p>
         <ul className="small soft">
           <li><Icon name="check" size={14} /> Stakes from USD $0.50 per player, only where lawful.</li>
@@ -64,9 +64,10 @@ export function ModeChoiceCards({ compact = false }: { compact?: boolean }) {
             </details>
           )}
         </div>
-        <button className="btn btn-block" disabled={!moneyAllowed} onClick={() => navigate('/competitions#fee-calculator')} data-testid="play-money-button">
-          <Icon name={moneyAllowed ? 'trophy' : 'lock'} size={17} /> {moneyAllowed ? 'Choose a stake' : 'Money matches disabled'}
+        <button className="btn btn-primary btn-block" onClick={() => navigate('/play?mode=stakes')} data-testid="play-money-button">
+          <Icon name="trophy" size={17} /> Preview stakes
         </button>
+        {!moneyAllowed && <p className="tiny muted">Preview is available; the server will block any entry unless current eligibility and platform authorization checks pass.</p>}
         {status.data?.mode === 'test' && (
           <div className="tiny muted" style={{ marginTop: '.5rem' }}>
             Internal test mode uses clearly labelled non-withdrawable credits. It is not real money.

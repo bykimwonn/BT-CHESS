@@ -18,9 +18,9 @@ services:
       - key: SESSION_SECRET
         sync: false
       - key: PUBLIC_ORIGIN
-        sync: false
+        value: https://btchess.vercel.app
       - key: CORS_ORIGINS
-        sync: false
+        value: https://btchess.vercel.app
       - key: EMAIL_PROVIDER
         value: gmail
       - key: SMTP_USER
@@ -36,15 +36,7 @@ services:
       - key: OPERATING_MODE
         value: free
       - key: MOBILE_MONEY_MANUAL_ENABLED
-        value: "true"
-      - key: MOBILE_MONEY_OPERATOR_NUMBER
-        value: +263776544035
-      - key: MOBILE_MONEY_OPERATOR_NAME
-        value: Bongani Tshuma
-      - key: MOBILE_MONEY_SUPPORT_PHONE
-        value: +263783291237
-      - key: MOBILE_MONEY_SUPPORT_EMAIL
-        value: bykimtann@gmail.com
+        value: "false"
       - key: MOBILE_MONEY_DEPOSIT_NOTICE
         value: Verified within 10–30 minutes during active hours
       - key: MOBILE_MONEY_WITHDRAWAL_NOTICE

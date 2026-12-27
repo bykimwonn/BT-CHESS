@@ -38,7 +38,7 @@ export function ChallengePage() {
   const accept = async () => {
     if (!challenge.data) return;
     if (!user) { navigate(`/auth?next=${encodeURIComponent(`/challenge/${idOrToken}`)}`); return; }
-    if (challenge.data.stakeCents > 0 && (!accepted || !quote.data?.termsHash)) {
+    if (challenge.data.stakeCents > 0 && (!quote.data?.allowed || !accepted || !quote.data?.termsHash)) {
       toast.error('Accept the exact terms', 'Review and accept the hashed competition terms before entering.');
       return;
     }
@@ -55,7 +55,7 @@ export function ChallengePage() {
 
   return (
     <div className="container-narrow">
-      <PageHeader eyebrow="Challenge" title={isToken ? 'Private invitation' : 'Challenge details'} description="The server verifies this invitation, your session, rating range, competition terms and available funds before a game can start." />
+      <PageHeader eyebrow="Challenge" title={isToken ? 'Match contract' : 'Challenge details'} description="The server verifies this invitation, your session, rating range, competition terms and available funds before a game can start." />
       {challenge.isLoading && <div className="card"><span className="loading" /> Verifying invitation…</div>}
       {challenge.error && <ErrorState message={errorMessage(challenge.error)} retry={() => void challenge.refetch()} />}
       {challenge.data && <div className="stack">
@@ -82,8 +82,8 @@ export function ChallengePage() {
         <div className="card">
           {!user && <div className="alert alert-warning"><strong>Sign in required.</strong> You need an authenticated account to accept a challenge. <Link to={`/auth?next=${encodeURIComponent(`/challenge/${idOrToken}`)}`}>Sign in or create an account</Link>.</div>}
           {user && challenge.data.creator.id === user.id && <div className="alert">This is your own challenge. Share the invitation or wait for another real player to accept it.</div>}
-          <button className="btn btn-primary btn-block" onClick={() => void accept()} disabled={busy || (!!user && challenge.data.creator.id === user.id)}>
-            {busy ? <span className="loading" /> : <Icon name="play" size={17} />} {user ? 'Accept challenge and play' : 'Sign in to accept'}
+          <button className="btn btn-primary btn-block" onClick={() => void accept()} disabled={busy || (!!user && challenge.data.creator.id === user.id) || (challenge.data.stakeCents > 0 && (!quote.data?.allowed || !accepted))}>
+            {busy ? <span className="loading" /> : <Icon name="play" size={17} />} {user ? challenge.data.stakeCents > 0 ? 'Accept Stake & Play' : 'Accept challenge and play' : 'Sign in to accept'}
           </button>
           <p className="tiny muted" style={{ marginBottom: 0, marginTop: '.6rem' }}>A game is created only after the authoritative server has validated every condition.</p>
         </div>

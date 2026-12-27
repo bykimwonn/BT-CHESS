@@ -446,6 +446,11 @@ export function createApiRouter(ctx: AppContext): Router {
     const result = await db.query('SELECT id, fen, theme, rating, source FROM puzzles ORDER BY rating ASC LIMIT 20');
     res.json({ items: result.rows });
   }));
+  router.get('/puzzles/next', wrap(async (_req, res) => {
+    const result = await db.query('SELECT id, fen, theme, rating, source FROM puzzles ORDER BY rating ASC, id ASC LIMIT 1');
+    if (!result.rows[0]) throw notFound('No puzzles are available');
+    res.json({ puzzle: result.rows[0] });
+  }));
   router.post('/puzzles/:id/attempt', protectedRoute, wrap(async (req, res) => {
     const input = z.object({ moves: z.array(z.string().regex(/^[a-h][1-8][a-h][1-8][qrbn]?$/)).max(8) }).parse(req.body);
     const result = await db.query<{ fen: string; solution: string[]; rating: number }>(
@@ -480,6 +485,10 @@ export function createApiRouter(ctx: AppContext): Router {
   // -------------------------------------------------------------- account
   router.get('/me', protectedRoute, wrap(async (req, res) => {
     res.json(await ctx.games.profileStats(user(req).id));
+  }));
+  router.get('/me/contact', protectedRoute, wrap(async (req, res) => {
+    const result = await db.query<{ email: string }>('SELECT email FROM users WHERE id = $1', [user(req).id]);
+    res.json({ email: result.rows[0]?.email ?? '' });
   }));
   router.get('/me/mobile-money', protectedRoute, wrap(async (req, res) => {
     res.json(await ctx.manualMoney.profile(user(req).id));

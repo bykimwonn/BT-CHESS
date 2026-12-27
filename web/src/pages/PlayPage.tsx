@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ALLOWED_STAKES_CENTS, TIME_PRESETS, formatMoney,
@@ -13,6 +13,7 @@ import { Icon } from '../components/Icon';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
 import { QuoteDisclosure, type CompetitionQuote } from '../components/Competition';
 import { ModeChoiceCards } from '../components/ModeChoiceCards';
+import { DeviceStatusBar } from '../components/DeviceStatusBar';
 
 type Category = TimeControl['category'];
 
@@ -68,7 +69,7 @@ function StakePicker({ stake, setStake, competitionsEnabled }: { stake: number; 
         <button type="button" className="stake-option" aria-pressed={stake === 0} onClick={() => setStake(0)}>Free</button>
         {ALLOWED_STAKES_CENTS.map((amount) => (
           <button type="button" key={amount} className="stake-option" aria-pressed={stake === amount}
-            disabled={!competitionsEnabled} onClick={() => setStake(amount)}>{formatMoney(amount)}</button>
+            onClick={() => setStake(amount)}>${(amount / 100).toFixed(0)}</button>
         ))}
       </div>
       {!competitionsEnabled && <span className="field-hint">Paid competitions are disabled until legal, provider and 18+ checks are verified. Free chess remains available.</span>}
@@ -80,11 +81,14 @@ export function PlayPage() {
   const { user } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const selectedMode = searchParams.get('mode') ?? 'free';
   const queryClient = useQueryClient();
   const [filters, setFilters] = useState({ search: '', timeCategory: '', stake: '', sort: 'newest' });
   const [creating, setCreating] = useState(false);
   const [accepting, setAccepting] = useState<ChallengeView | null>(null);
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+  const [linkCopied, setLinkCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [queued, setQueued] = useState<{ ticketId: string; timeControl: TimeControl } | null>(null);
   const [waitingChallengeId, setWaitingChallengeId] = useState<string | null>(null);
@@ -238,6 +242,11 @@ export function PlayPage() {
       <PageHeader eyebrow="Live lobby" title="Play chess" description="Challenge a real signed-in player, join rating-aware matchmaking, or share a private invitation. No bots or simulated opponents are inserted into the lobby."
         actions={<button className="btn btn-primary" onClick={() => user ? setCreating(true) : navigate('/auth?next=/play')}><Icon name="play" size={17} /> Create challenge</button>} />
 
+      <div className="row-wrap" style={{ justifyContent: 'flex-end', marginBottom: '.5rem' }}><DeviceStatusBar /></div>
+      <div className="segmented play-mode-switch" role="group" aria-label="Play mode">
+        {([['free','Free'],['practice','Practice Stakes (Demo)'],['stakes','Real Money']] as const).map(([key,label])=><button key={key} type="button" aria-pressed={selectedMode===key} onClick={()=>navigate(`/play?mode=${key}`)}>{label}</button>)}
+      </div>
+      {selectedMode==='practice' && status.data?.mode!=='test' && <div className="alert alert-warning small">Practice Stakes (Demo) is only available when the server is explicitly configured in test mode. No client-side switch can enable demo credits.</div>}
       <ModeChoiceCards compact />
 
       <div className="split">
@@ -344,7 +353,7 @@ export function PlayPage() {
       <Modal open={!!inviteUrl} onClose={() => setInviteUrl(null)} title="Private invitation ready" width={520} footer={<button className="btn btn-primary" onClick={() => setInviteUrl(null)}>Done</button>}>
         <p className="soft">Share this link with one other signed-in player. The server verifies the token before allowing acceptance.</p>
         <input className="input mono small" readOnly value={inviteUrl ?? ''} aria-label="Private invitation URL" />
-        <button className="btn btn-sm" style={{ marginTop: '.5rem' }} onClick={() => void navigator.clipboard.writeText(inviteUrl ?? '').then(() => toast.success('Invitation copied'))}>Copy link</button>
+        <div className="row-wrap" style={{ marginTop: '.5rem' }}><button className="btn btn-sm" onClick={() => void navigator.clipboard.writeText(inviteUrl ?? '').then(() => { setLinkCopied(true); toast.success('Invitation copied'); window.setTimeout(()=>setLinkCopied(false),1800); })}>{linkCopied?'Copied ✓':'Copy link'}</button><a className="btn btn-sm" target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(`Join my Rookstone Arena chess match: ${inviteUrl ?? ''}`)}`}>Share on WhatsApp</a></div>
       </Modal>
     </div>
   );

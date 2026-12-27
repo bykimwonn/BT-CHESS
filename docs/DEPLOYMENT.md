@@ -122,7 +122,13 @@ If the dashboard still holds Render's default `npm install`, the deploy now stil
 
 Required secrets you must set in the Render dashboard: `DATABASE_URL` (from the managed database, or the blueprint's `fromDatabase` reference) and `SESSION_SECRET` (at least 32 random characters, `openssl rand -hex 32`). For verification/reset email set `SMTP_USER`, `SMTP_PASS` (a Google App Password) and `EMAIL_FROM` — `render.yaml` already sets `EMAIL_PROVIDER=gmail`. `SMTP_URL` remains available if your provider hands you one DSN. Verify with `npm run email:test -- you@gmail.com` against the deployed environment, or from **Admin → Providers → Email delivery**. See [EMAIL.md](EMAIL.md).
 
-`PUBLIC_ORIGIN` and `CORS_ORIGINS` are recommended but optional on Render: when unset, the server derives the exact origin from Render's own `RENDER_EXTERNAL_URL`/`RENDER_EXTERNAL_HOSTNAME` variables and logs `publicOriginSource: "platform"`. Set them explicitly if you use a custom domain.
+For the Vercel frontend / Render backend split, set both `PUBLIC_ORIGIN` and `CORS_ORIGINS` to `https://btchess.vercel.app` (as in `render.yaml`). The Render service must use the exact same `DATABASE_URL` and `SESSION_SECRET` as the existing Vercel backend during cutover. This keeps the same PostgreSQL records and session signing; no database migration or data copy is involved. Do not run both backends as independent writers against different databases.
+
+The Render hostname has not yet been confirmed, so keep Vercel's current serverless API routes until the Render service URL is known and the backend smoke tests pass. Then point the `/api/*` rewrite at that exact Render origin and remove Vercel functions in the same deploy. Do not use a guessed placeholder hostname as a live rewrite.
+
+For a free Render instance that may sleep, configure UptimeRobot to GET `https://<render-service-host>/api/health` every 5 minutes after the service URL is confirmed. This is a best-effort wake-up/health ping, not an uptime guarantee.
+
+When unset, the server can derive the origin from Render's `RENDER_EXTERNAL_URL`/`RENDER_EXTERNAL_HOSTNAME` variables and logs `publicOriginSource: "platform"`; for this split deployment, use the explicit Vercel origin above.
 
 If an existing Render service still runs `node server.js`, either clear the dashboard override so `render.yaml` applies, or leave it — the compatibility shim handles it. A historical `Error: Cannot find module '/opt/render/project/src/server.js'` means the deploy predates the shim; redeploy `main` and confirm the build log shows the current commit.
 

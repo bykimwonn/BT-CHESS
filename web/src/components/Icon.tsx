@@ -35,6 +35,16 @@ const paths: Record<string, string> = {
   eye: 'M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6zm10 2.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
   eyeOff: 'M4 4l16 16M10.6 10.7a2.5 2.5 0 0 0 3.4 3.4M6.3 6.6C3.9 8.2 2 12 2 12s3.6 6 10 6c1.6 0 3-.3 4.2-.9M17.9 15.4C20.2 13.9 22 12 22 12s-3.6-6-10-6c-.7 0-1.4.1-2 .2',
   eyeOpen: 'M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6zm10 2.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+  link: 'M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1m-1 6a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1',
+  share: 'M15 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm9 7a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8.6 13.5l6.8 4m0-11-6.8 4',
+  home: 'M4 11l8-7 8 7v9H4z M9 20v-6h6v6',
+  learn: 'M12 5 3 9l9 4 9-4-9-4zM6 11v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5',
+  dot: 'M12 12h.01',
+  signal: 'M4 20v-4m5 4v-8m5 8V8m5 12V4',
+  battery: 'M3 8h14v8H3zM20 11v2',
+  wifi: 'M5 12a10 10 0 0 1 14 0M8 15.5a5.5 5.5 0 0 1 8 0M12 19h.01',
+  support: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 5v4m0 3h.01M4 20l3.2-3.2',
+  mail: 'M3 6h18v12H3zM3 7l9 6 9-6',
 };
 
 export function Icon({ name, size = 20, ...props }: { name: keyof typeof paths | string; size?: number } & SVGProps<SVGSVGElement>) {

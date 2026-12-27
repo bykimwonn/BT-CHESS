@@ -9,16 +9,26 @@ import { usePreferences } from './ThemeProvider';
 import { Icon } from '../components/Icon';
 import { InstallAppButton } from '../components/InstallAppButton';
 import { AppErrorBoundary } from '../components/AppErrorBoundary';
+import { DeviceStatusBar } from '../components/DeviceStatusBar';
+import { prefetchRoute } from '../lib/prefetch';
+import { useQueryClient } from '@tanstack/react-query';
 
+// Four destinations stay on the bar; the rest live behind "More" so the header
+// never wraps on a laptop and the mobile drawer stays a single scroll.
 const NAV = [
   { to: '/play', label: 'Play', icon: 'board' },
-  { to: '/competitions', label: 'Competitions', icon: 'trophy' },
-  { to: '/tournaments', label: 'Tournaments', icon: 'leaderboard' },
+  { to: '/competitions', label: 'Compete', icon: 'trophy' },
   { to: '/puzzles', label: 'Puzzles', icon: 'puzzle' },
   { to: '/learn', label: 'Learn', icon: 'book' },
-  { to: '/train', label: 'Practice', icon: 'play' },
-  { to: '/analysis', label: 'Analysis', icon: 'analysis' },
+];
+const NAV_MORE = [
+  { to: '/tournaments', label: 'Tournaments', icon: 'leaderboard' },
+  { to: '/train', label: 'Practice the engine', icon: 'play' },
+  { to: '/analysis', label: 'Analysis board', icon: 'analysis' },
+  { to: '/boards', label: 'Board studio', icon: 'board' },
   { to: '/leaderboard', label: 'Leaderboard', icon: 'leaderboard' },
+  { to: '/about', label: 'About', icon: 'info' },
+  { to: '/support', label: 'Support', icon: 'support' },
 ];
 
 const BANNER_DISMISSED_KEY = 'rs_status_banner_dismissed';
@@ -91,14 +101,43 @@ function Notifications({ open, setOpen }: { open: boolean; setOpen: (open: boole
   );
 }
 
+/**
+ * Thumb-reachable primary navigation on phones. Home is the dashboard when
+ * signed in and the landing page when not; both live at "/".
+ */
+function MobileTabBar({ signedIn, username }: { signedIn: boolean; username?: string }) {
+  const tabs = [
+    { to: '/', label: 'Home', icon: 'home', end: true },
+    { to: '/play', label: 'Play', icon: 'board', end: false },
+    { to: '/competitions', label: 'Compete', icon: 'trophy', end: false },
+    { to: '/puzzles', label: 'Puzzles', icon: 'puzzle', end: false },
+    signedIn
+      ? { to: `/profile/${encodeURIComponent(username ?? '')}`, label: 'Me', icon: 'user', end: false }
+      : { to: '/auth', label: 'Sign in', icon: 'user', end: false },
+  ];
+  return (
+    <nav className="dock-nav" aria-label="Primary">
+      {tabs.map((tab) => (
+        <NavLink key={tab.label} to={tab.to} end={tab.end}
+          className={({ isActive }) => `dock-item${isActive ? ' active' : ''}`}>
+          <Icon name={tab.icon} size={20} />
+          <span>{tab.label}</span>
+        </NavLink>
+      ))}
+    </nav>
+  );
+}
+
 export function Layout() {
   const { user, logout, refresh, mfaEnabled } = useAuth();
   const { theme, toggleTheme } = usePreferences();
   const toast = useToast();
+  const queryClient = useQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenu, setUserMenu] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [temporaryPassword, setTemporaryPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -114,7 +153,7 @@ export function Layout() {
   const adminSetupAllowed = user?.role === 'admin' && !mfaEnabled && location.pathname === '/settings';
   const adminRouteBlocked = user?.role === 'admin' && !location.pathname.startsWith('/admin') && !adminSetupAllowed;
   useEffect(() => {
-    setMobileOpen(false); setUserMenu(false); window.scrollTo({ top: 0, behavior: 'auto' });
+    setMobileOpen(false); setUserMenu(false); setMoreOpen(false); window.scrollTo({ top: 0, behavior: 'auto' });
     if (adminRouteBlocked) navigate('/admin', { replace: true });
   }, [location.pathname, location.hash, adminRouteBlocked, navigate]);
 
@@ -125,15 +164,35 @@ export function Layout() {
       <header className="site-header">
         <div className="container header-inner">
           <Link to="/" className="brand" aria-label="Rookstone Arena home">
-            <span className="brand-mark" aria-hidden="true">♜</span>
+            <img className="brand-mark" src="/app-icon.svg" width={38} height={38} alt="" aria-hidden="true" />
             <span className="brand-text"><strong>Rookstone</strong><span>Arena</span></span>
           </Link>
           <nav className="main-nav" aria-label="Main navigation">
-            {user?.role === 'admin' ? <NavLink to="/admin" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>Admin dashboard</NavLink> : NAV.map((item) => <NavLink key={item.to} to={item.to} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
-              {item.label}
-            </NavLink>)}
+            {user?.role === 'admin' ? <NavLink to="/admin" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>Admin dashboard</NavLink> : <>
+              {NAV.map((item) => <NavLink key={item.to} to={item.to}
+                onMouseEnter={() => prefetchRoute(item.to, queryClient)}
+                onFocus={() => prefetchRoute(item.to, queryClient)}
+                className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+                {item.label}
+              </NavLink>)}
+              <div className="notification-menu">
+                <button className="nav-link nav-more" aria-expanded={moreOpen} onClick={() => setMoreOpen((value) => !value)}>
+                  More <span className="caret" aria-hidden="true">▾</span>
+                </button>
+                {moreOpen && (
+                  <div className="notification-popover nav-more-menu" role="menu">
+                    {NAV_MORE.map((item) => (
+                      <Link key={item.to} className="nav-link" to={item.to} role="menuitem" onClick={() => setMoreOpen(false)}>
+                        <Icon name={item.icon} size={16} /> {item.label}
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>}
           </nav>
           <div className="header-actions">
+            <span className="header-status"><DeviceStatusBar showReminders={false} /></span>
             <span className="header-install"><InstallAppButton /></span>
             <button className="btn btn-icon btn-ghost" onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
               <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={19} />
@@ -155,6 +214,7 @@ export function Layout() {
                       <Link className="nav-link" to="/history"><Icon name="clock" size={16} /> Game history</Link>
                       <Link className="nav-link" to="/wallet"><Icon name="wallet" size={16} /> Wallet</Link>
                       <Link className="nav-link" to="/settings"><Icon name="settings" size={16} /> Settings</Link>
+                      <Link className="nav-link" to="/support"><Icon name="support" size={16} /> Support</Link>
                       {user.role === 'agent' && <Link className="nav-link" to="/agent"><Icon name="wallet" size={16} /> Agent</Link>}
                     </>}
                     <button className="nav-link" style={{ width: '100%', border: 0, background: 'transparent', textAlign: 'left' }}
@@ -175,11 +235,9 @@ export function Layout() {
         </div>
         {mobileOpen && (
           <div className="container mobile-nav" aria-label="Mobile navigation">
-            {user?.role === 'admin' ? <Link className="nav-link" to="/admin"><Icon name="shield" size={16} />Admin dashboard</Link> : <>{NAV.map((item) => <NavLink key={item.to} to={item.to} className="nav-link"><Icon name={item.icon} size={16} />{item.label}</NavLink>)}
+            {user?.role === 'admin' ? <Link className="nav-link" to="/admin"><Icon name="shield" size={16} />Admin dashboard</Link> : <>{[...NAV, ...NAV_MORE].map((item) => <NavLink key={item.to} to={item.to} className="nav-link"><Icon name={item.icon} size={16} />{item.label}</NavLink>)}
             <Link className="nav-link" to="/wallet"><Icon name="wallet" size={16} />Wallet</Link>
-            <Link className="nav-link" to="/train"><Icon name="play" size={16} />Practice the engine</Link>
-            <Link className="nav-link" to="/boards"><Icon name="board" size={16} />Board studio</Link>
-            <Link className="nav-link" to="/help"><Icon name="help" size={16} />Help</Link>
+            <Link className="nav-link" to="/help"><Icon name="help" size={16} />Help centre</Link>
             {user?.role === 'agent' && <Link className="nav-link" to="/agent"><Icon name="wallet" size={16} />Agent</Link>}</>}
             {/* Signed-out and install actions live here on phones so the header
                 stays a single 56px row instead of wrapping into two. */}
@@ -198,14 +256,16 @@ export function Layout() {
           {adminRouteBlocked ? <div className="container"><div className="card" role="status"><span className="loading" /> Opening Admin dashboard…</div></div> : <Outlet />}
         </AppErrorBoundary>
       </main>
+      <MobileTabBar signedIn={Boolean(user)} username={user?.username} />
       <footer className="site-footer">
         <div className="container footer-grid">
           <div>
-            <Link to="/" className="brand"><span className="brand-mark">♜</span><span className="brand-text"><strong>Rookstone</strong><span>Arena</span></span></Link>
+            <Link to="/" className="brand"><img className="brand-mark" src="/app-icon.svg" width={34} height={34} alt="" aria-hidden="true" /><span className="brand-text"><strong>Rookstone</strong><span>Arena</span></span></Link>
             <p className="small muted" style={{ marginTop: '.75rem' }}>Original competitive chess with an authoritative server. No fake opponents, balances or engine evaluations.</p>
           </div>
           <div className="footer-links"><strong>Play</strong><Link to="/play">Lobby</Link><Link to="/competitions">Competitions</Link><Link to="/puzzles">Puzzles</Link><Link to="/train">Practice the engine</Link><Link to="/boards">Board studio</Link><Link to="/leaderboard">Leaderboard</Link></div>
           <div className="footer-links"><strong>Account</strong><Link to="/wallet">Wallet</Link><Link to="/history">History</Link><Link to="/settings">Settings</Link><Link to="/help">Help</Link></div>
+          <div className="footer-links"><strong>Company</strong><Link to="/about">About</Link><Link to="/support">Support</Link><Link to="/help">Help centre</Link><Link to="/about">How it works</Link></div>
           <div className="footer-links"><strong>Legal</strong><Link to="/legal#terms">Terms</Link><Link to="/legal#privacy">Privacy</Link><Link to="/legal#responsible">Responsible play</Link><Link to="/legal#compliance">Compliance</Link><Link to="/legal#licences">Licences</Link></div>
         </div>
         <div className="container small muted" style={{ marginTop: '1.5rem', borderTop: '1px solid var(--border)', paddingTop: '1rem' }}>

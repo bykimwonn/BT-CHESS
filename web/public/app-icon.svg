@@ -1,1 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#0b1220"/><path d="M112 365h288v42H112zm35-26 22-178h42v-42h90v42h42l22 178H147zm53-130h34v34h-34zm78 0h34v34h-34zm-39 91h42v39h-42z" fill="#d5ad65"/><path d="M182 183h148" stroke="#f1e2bd" stroke-width="14" stroke-linecap="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Rookstone Arena">
+  <title>Rookstone Arena</title>
+  <defs>
+    <linearGradient id="rs-gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E4C78E"/>
+      <stop offset="0.48" stop-color="#C59643"/>
+      <stop offset="1" stop-color="#8E6726"/>
+    </linearGradient>
+    <linearGradient id="rs-bevel" x1="0" y1="0" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#0B1220"/>
+  <rect x="9" y="9" width="494" height="494" rx="104" fill="none" stroke="#1B2740" stroke-width="2"/>
+  <!-- board corner: the reference to a chessboard square meeting its edge -->
+  <path d="M112 400V112h288" fill="none" stroke="#23304A" stroke-width="12"/>
+  <!-- rook battlement, drawn as one geometric silhouette -->
+  <path d="M168 176h36v-40h44v40h16v-40h44v40h36v64l-26 26v104h26v52H168v-52h26V250l-26-26z" fill="url(#rs-gold)"/>
+  <!-- upward diamond: precision, and the pawn that becomes the rook -->
+  <path d="M256 238l50 50-50 50-50-50z" fill="#0B1220"/>
+  <path d="M256 248l40 40-40 40-40-40z" fill="none" stroke="#F1E3C4" stroke-opacity="0.5" stroke-width="5"/>
+  <!-- base plinth -->
+  <rect x="200" y="424" width="112" height="12" rx="6" fill="#C59643"/>
+  <rect width="512" height="512" rx="112" fill="url(#rs-bevel)"/>
+</svg>

@@ -22,6 +22,8 @@ import { HelpPage } from '../pages/HelpPage';
 import { AdminPage } from '../pages/AdminPage';
 import { AgentPage } from '../pages/AgentPage';
 import { LegalPage } from '../pages/LegalPage';
+import { AboutPage } from '../pages/AboutPage';
+import { SupportPage } from '../pages/SupportPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 
 export function App() {
@@ -36,6 +38,10 @@ export function App() {
         <Route path="competitions" element={<CompetitionsPage />} />
         <Route path="tournaments" element={<TournamentsPage />} />
         <Route path="challenge/:idOrToken" element={<ChallengePage />} />
+        {/* Short, shareable form of the same invitation. */}
+        <Route path="c/:code" element={<ChallengePage />} />
+        <Route path="about" element={<AboutPage />} />
+        <Route path="support" element={<SupportPage />} />
         <Route path="game/:id" element={<GamePage />} />
         <Route path="puzzles" element={<PuzzlesPage />} />
         <Route path="learn" element={<LearnPage />} />

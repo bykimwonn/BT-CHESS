@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ALLOWED_STAKES_CENTS, TIME_PRESETS, formatMoney,
+  ALLOWED_STAKES_CENTS, TIME_PRESETS, formatMoney, formatStakeCents,
   type ChallengeView, type PlatformStatus, type TimeControl,
 } from '@shared/contracts';
 import { api, errorMessage } from '../lib/api';
@@ -13,6 +13,7 @@ import { Icon } from '../components/Icon';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
 import { QuoteDisclosure, type CompetitionQuote } from '../components/Competition';
 import { ModeChoiceCards } from '../components/ModeChoiceCards';
+import { PlayAFriend } from '../components/PlayAFriend';
 
 type Category = TimeControl['category'];
 
@@ -71,7 +72,7 @@ function StakePicker({ stake, setStake, competitionsEnabled }: { stake: number; 
         <button type="button" className="stake-option" aria-pressed={stake === 0} onClick={() => setStake(0)}>Free</button>
         {ALLOWED_STAKES_CENTS.map((amount) => (
           <button type="button" key={amount} className="stake-option" aria-pressed={stake === amount}
-            disabled={!competitionsEnabled} onClick={() => setStake(amount)}>{formatMoney(amount)}</button>
+            disabled={!competitionsEnabled} onClick={() => setStake(amount)}>{formatStakeCents(amount)}</button>
         ))}
       </div>
       {!competitionsEnabled && <span className="field-hint">Paid competitions are disabled until legal, provider and 18+ checks are verified. Free chess remains available.</span>}
@@ -241,6 +242,10 @@ export function PlayPage() {
       <PageHeader eyebrow="Live lobby" title="Play chess" description="Challenge a real signed-in player, join rating-aware matchmaking, or share a private invitation. No bots or simulated opponents are inserted into the lobby."
         actions={<button className="btn btn-primary" onClick={() => user ? setCreating(true) : navigate('/auth?next=/play')}><Icon name="play" size={17} /> Create challenge</button>} />
 
+      {/* Invite-first: the fastest path to a game is a link to one person, so it
+          sits above the mode cards and the lobby instead of inside a modal. */}
+      <PlayAFriend />
+
       <ModeChoiceCards compact />
 
       <div className="split">
@@ -257,7 +262,7 @@ export function PlayPage() {
               </select>
               <label className="sr-only" htmlFor="challenge-stake">Stake</label>
               <select id="challenge-stake" className="select" value={filters.stake} onChange={(e) => setFilters((f) => ({ ...f, stake: e.target.value }))}>
-                <option value="">Any stake</option><option value="0">Free</option>{ALLOWED_STAKES_CENTS.map((s) => <option key={s} value={s}>{formatMoney(s)}</option>)}
+                <option value="">Any stake</option><option value="0">Free</option>{ALLOWED_STAKES_CENTS.map((s) => <option key={s} value={s}>{formatStakeCents(s)}</option>)}
               </select>
               <label className="sr-only" htmlFor="challenge-sort">Sort</label>
               <select id="challenge-sort" className="select" value={filters.sort} onChange={(e) => setFilters((f) => ({ ...f, sort: e.target.value }))}>

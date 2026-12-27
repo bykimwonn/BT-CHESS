@@ -38,12 +38,15 @@ export function useGame(gameId: string) {
   }, [gameId]);
 
   useEffect(() => {
-    if (!user || snapshot?.status !== 'active') return;
+    // Register presence on mount, before the first snapshot arrives: matchmaking
+    // drops both players into /game/:id and the opponent's board reads presence
+    // immediately, so waiting for status === 'active' showed a false "offline".
+    if (!user) return;
     const heartbeat = () => { void api(`/games/${gameId}/presence`, { method: 'POST', body: {} }).catch(() => undefined); };
     heartbeat();
     const timer = window.setInterval(heartbeat, 5_000);
     return () => window.clearInterval(timer);
-  }, [gameId, user?.id, snapshot?.status]);
+  }, [gameId, user?.id]);
 
   useEffect(() => {
     let stopped = false;

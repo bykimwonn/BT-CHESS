@@ -328,6 +328,20 @@ export function createApiRouter(ctx: AppContext): Router {
     const raw = typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {});
     res.status(200).json(await ctx.kyc.handleWebhook(raw, req.headers as Record<string, string | string[] | undefined>));
   }));
+  // --------------------------------------------------------------- support
+  // Public by design (a locked-out player cannot sign in to ask for help), with
+  // its own tight rate limit and a reference the player can quote back.
+  const supportLimiter = rateLimit({
+    windowMs: 15 * 60_000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false,
+    message: { error: { code: 'rate_limited', message: 'Too many support requests. Try again in a few minutes.' } },
+  });
+  router.post('/support/tickets', supportLimiter, wrap(async (req, res) => {
+    const session = await findSession(db, req.headers).catch(() => null);
+    res.status(201).json(await ctx.support.create(session?.id ?? null, req.body ?? {}));
+  }));
+  router.get('/admin/support', adminRoute, wrap(async (req, res) => {
+    res.json({ items: await ctx.support.list(intParam(req.query.limit, 50, 200)) });
+  }));
   router.get('/eligibility', wrap(async (req, res) => {
     const session = await findSession(db, req.headers).catch(() => null);
     res.json(await ctx.eligibility.stateFor(session?.id ?? null));

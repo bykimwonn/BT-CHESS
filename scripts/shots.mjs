@@ -116,6 +116,19 @@ const run = async () => {
     await signedIn.waitForTimeout(400);
     await signedIn.screenshot({ path: path.join(outDir, '08-mobile-play.png') });
     console.log('shot 08-mobile-play');
+    // Verification rows are controls now: capture the mobile layout and the
+    // instructions that open when a check cannot be completed automatically.
+    await signedIn.goto(`${base}/settings#verification`, { waitUntil: 'domcontentloaded' });
+    await signedIn.waitForSelector('.verify-row');
+    await signedIn.waitForTimeout(500);
+    await signedIn.screenshot({ path: path.join(outDir, '09-mobile-verification.png') });
+    console.log('shot 09-mobile-verification');
+    await signedIn.locator('.verify-row[data-check="age"]').click();
+    await signedIn.waitForSelector('.verify-guide');
+    await signedIn.locator('.verify-guide').scrollIntoViewIfNeeded();
+    await signedIn.waitForTimeout(400);
+    await signedIn.screenshot({ path: path.join(outDir, '10-mobile-verification-guide.png') });
+    console.log('shot 10-mobile-verification-guide');
   } finally {
     await browser?.close().catch(() => undefined);
     server.kill('SIGTERM');

@@ -130,10 +130,10 @@ export function EnginePanel({ fen, moves, onArrowsChange, onResult, compact = fa
       <div className="card-header">
         <div>
           <h2 className="card-title" id="engine-title"><Icon name="spark" size={18} /> Genuine Stockfish analysis</h2>
-          <p className="card-subtitle">{engineName || 'Waiting for UCI handshake…'} · GPL-3.0 WASM</p>
+          <p className="card-subtitle">{engineName || engine.detail} · GPL-3.0 WASM</p>
         </div>
         <span className={`pill ${engine.status === 'error' ? 'pill-danger' : engine.status === 'ready' ? 'pill-success' : 'pill-accent'}`}>
-          {engine.status === 'ready' ? 'Ready' : engine.status === 'error' ? 'Unavailable' : engine.status}
+          {engine.status === 'ready' ? 'Ready' : engine.status === 'error' ? 'Unavailable' : engine.status === 'analysing' ? 'Analysing' : 'Loading engine'}
         </span>
       </div>
 
@@ -168,6 +168,7 @@ export function EnginePanel({ fen, moves, onArrowsChange, onResult, compact = fa
               </label>
             </div>
             <div className="row-wrap">
+              {engine.status === 'loading' && <span className="small muted"><span className="loading" /> Loading the engine — this can take a few seconds on mobile.</span>}
               <button className="btn btn-primary btn-sm" onClick={() => void request()} disabled={engine.status === 'error' || busy || engine.status === 'loading'}>
                 {busy ? <span className="loading" /> : <Icon name="play" size={16} />} {busy ? 'Analysing…' : 'Analyse position'}
               </button>
@@ -188,7 +189,20 @@ export function EnginePanel({ fen, moves, onArrowsChange, onResult, compact = fa
           </>
         )}
 
-        {engine.error && <div className="alert alert-danger"><strong>Browser engine error.</strong> {engine.error} Use the server fallback or check that the GPL WASM assets are deployed.</div>}
+        {engine.error && (
+          <div className="alert alert-danger">
+            <strong>The browser engine did not start.</strong> {engine.error}
+            <div className="row" style={{ marginTop: '.5rem', flexWrap: 'wrap' }}>
+              <button className="btn btn-sm btn-primary" onClick={engine.retry}><Icon name="refresh" size={15} /> Retry engine</button>
+              <button className="btn btn-sm" onClick={() => void serverAnalyse()} disabled={busy}>Use server analysis</button>
+            </div>
+            <div className="tiny muted" style={{ marginTop: '.35rem' }}>
+              The engine is a 1.8 MB WebAssembly download. On a slow or metered connection it can time out;
+              retrying after the download finishes usually succeeds. Server analysis uses the same Stockfish
+              build on the server.
+            </div>
+          </div>
+        )}
         <p className="tiny muted" style={{ margin: 0 }}>
           Engine: <a href={engine.source.upstream} target="_blank" rel="noreferrer">official Stockfish</a> via{' '}
           <a href={engine.source.port} target="_blank" rel="noreferrer">nmrugg/stockfish.js</a>, {engine.source.licence}. No evaluation is fabricated.

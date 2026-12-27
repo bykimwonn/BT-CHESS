@@ -25,27 +25,42 @@ export function MobileMoneyPanel(){
   const submitWithdrawal=async()=>{setBusy(true);try{await api('/wallet/withdrawals/manual',{method:'POST',body:{legalName:form.legalName,mobileMoneyNumber:form.phone,provider:form.withdrawProvider,amountCents:Math.round(Number(form.withdrawAmount)*100)}});toast.success('Withdrawal request submitted','The amount is reserved in your wallet while an administrator processes the payout.');setForm(v=>({...v,withdrawAmount:''}));invalidate();}catch(e){toast.error('Withdrawal request failed',errorMessage(e));}finally{setBusy(false);}};
   const ready=Boolean(config.data?.enabled);
   const moneyEligible=config.data?.mode==='test'||Boolean(config.data?.mode==='real'&&config.data?.realMoneyAllowed&&eligibility.data?.moneyMatches.allowed);
+  // Never advertise an operator number that the backend has not supplied: with the
+  // rail disabled or unconfigured, a hardcoded number would invite real transfers.
+  const operatorNumber=config.data?.operatorNumber?.trim()||'';
+  const showOperatorNumber=ready&&Boolean(operatorNumber);
+  const contactReady=Boolean(form.legalName.trim()&&form.phone.trim());
   return <section className="card mobile-money-panel">
     <div className="card-header"><div><h2 className="card-title">Manual Mobile-Money</h2><p className="card-subtitle">EcoCash / InnBucks · requests are reviewed by an administrator.</p></div><span className={`pill ${ready?'pill-success':'pill-accent'}`}>{ready?'Available':'Unavailable'}</span></div>
     {ready&&config.data?.mode==='free'&&<div className="alert alert-warning small">The manual rail is configured, but deposit and payout requests remain compliance-blocked while the platform is in Free mode. No real-money request will be accepted. <Link to="/settings#verification">Review ID and age verification</Link>.</div>}
     {config.data?.mode==='real'&&eligibility.data&&!eligibility.data.moneyMatches.allowed&&<div className="alert alert-warning small">Your account needs verification before money requests. <Link to="/settings#verification">View verification status</Link>.</div>}
+    {/* Legal name and mobile number are required by both directions, so they are
+        shown above both columns instead of under Withdraw, where they silently
+        blocked the deposit button. */}
+    <fieldset className="mobile-money-contact">
+      <legend className="field-label">Legal name and payout number (required for deposit and withdrawal)</legend>
+      <div className="grid-2">
+        <label className="field"><span className="field-label">Legal name</span><input className="input" value={form.legalName} onChange={e=>setForm(v=>({...v,legalName:e.target.value}))} maxLength={120}/></label>
+        <label className="field"><span className="field-label">Mobile number (+2637XXXXXXXX)</span><input className="input" value={form.phone} onChange={e=>setForm(v=>({...v,phone:e.target.value}))} placeholder="+263771234567" maxLength={13}/></label>
+      </div>
+    </fieldset>
     <div className="grid-2">
       <div className="stack">
         <h3>Deposit</h3>
-        <p className="small soft">Send money to the operator number and submit the receipt reference. Do not enter a PIN. Wallet funds are credited after manual verification {config.data?.depositNotice??'Verified within 10–30 minutes during active hours'}</p>
-        <div className="alert"><div className="spread"><strong>Operator number</strong><strong className="mono">{config.data?.operatorNumber||'+263776544035'}</strong></div><button className="btn btn-sm" onClick={()=>void copy(config.data?.operatorNumber||'+263776544035')}>Copy number</button></div>
+        <p className="small soft">Send money to the operator number and submit the receipt reference. Do not enter a PIN. Wallet funds are credited after manual verification. {config.data?.depositNotice??'Verified within 10–30 minutes during active hours'}.</p>
+        {showOperatorNumber
+          ? <div className="alert"><div className="spread"><strong>Operator number</strong><strong className="mono">{operatorNumber}</strong></div><button className="btn btn-sm" onClick={()=>void copy(operatorNumber)}>Copy number</button></div>
+          : <div className="alert small">No operator number is published while the manual rail is unavailable. Nothing should be sent until an operator number appears here.</div>}
         <label className="field"><span className="field-label">Provider</span><select className="select" value={form.depositProvider} onChange={e=>setForm(v=>({...v,depositProvider:e.target.value as Provider}))}><option value="ecocash">EcoCash</option><option value="innbucks">InnBucks</option></select></label>
         <label className="field"><span className="field-label">Amount (USD)</span><input className="input" type="number" min="1" max="100000" step="0.01" placeholder="10.00" value={form.depositAmount} onChange={e=>setForm(v=>({...v,depositAmount:e.target.value}))}/></label>
         <label className="field"><span className="field-label">Transaction reference / approval code</span><input className="input" placeholder="PP261218.1530.A12345" value={form.receiptCode} onChange={e=>setForm(v=>({...v,receiptCode:e.target.value}))} maxLength={80} autoComplete="off"/></label>
-        <button className="btn btn-primary" disabled={!ready||!moneyEligible||busy||!form.receiptCode||!form.depositAmount||!form.legalName||!form.phone} onClick={()=>void submitDeposit()}>{busy?'Submitting…':'Submit deposit for approval'}</button><p className="tiny muted">{!ready?'Manual mobile money is disabled by the operator.':!moneyEligible?<>Money requests are blocked until compliance and verification checks pass. <Link to="/settings#verification">Review verification</Link>.</>:!form.legalName||!form.phone?'Complete your legal name and mobile number to continue.':!form.depositAmount?'Enter an amount of at least $1.00 USD.':!form.receiptCode?'Enter the receipt transaction reference.':''}</p>
+        <button className="btn btn-primary" disabled={!ready||!moneyEligible||busy||!form.receiptCode||!form.depositAmount||!contactReady} onClick={()=>void submitDeposit()}>{busy?'Submitting…':'Submit deposit for approval'}</button><p className="tiny muted">{!ready?'Manual mobile money is disabled by the operator.':!moneyEligible?<>Money requests are blocked until compliance and verification checks pass. <Link to="/settings#verification">Review verification</Link>.</>:!contactReady?'Complete your legal name and mobile number above to continue.':!form.depositAmount?'Enter an amount of at least $1.00 USD.':!form.receiptCode?'Enter the receipt transaction reference.':''}</p>
       </div>
       <div className="stack">
         <h3>Withdraw</h3><p className="small soft">Payouts go to your saved number. {config.data?.withdrawalNotice??'Processed daily at 12:00 PM and 6:00 PM'}. Funds are reserved until paid or rejected. Test credits cannot be withdrawn.</p>
-        <label className="field"><span className="field-label">Legal name</span><input className="input" value={form.legalName} onChange={e=>setForm(v=>({...v,legalName:e.target.value}))} maxLength={120}/></label>
-        <label className="field"><span className="field-label">Mobile number (+2637XXXXXXXX)</span><input className="input" value={form.phone} onChange={e=>setForm(v=>({...v,phone:e.target.value}))} placeholder="+263771234567" maxLength={13}/></label>
         <label className="field"><span className="field-label">Provider</span><select className="select" value={form.withdrawProvider} onChange={e=>setForm(v=>({...v,withdrawProvider:e.target.value as Provider}))}><option value="ecocash">EcoCash</option><option value="innbucks">InnBucks</option></select></label>
         <label className="field"><span className="field-label">Amount (USD)</span><input className="input" type="number" min="1" max="100000" step="0.01" placeholder="10.00" value={form.withdrawAmount} onChange={e=>setForm(v=>({...v,withdrawAmount:e.target.value}))}/></label>
-        <button className="btn" disabled={!ready||!moneyEligible||busy||!form.withdrawAmount||!form.legalName||!form.phone} onClick={()=>void submitWithdrawal()}>{busy?'Submitting…':'Request withdrawal'}</button><p className="tiny muted">{!ready?'Manual mobile money is disabled by the operator.':!moneyEligible?<>Money requests are blocked until compliance and verification checks pass. <Link to="/settings#verification">Review verification</Link>.</>:!form.legalName||!form.phone?'Complete your legal name and mobile number to continue.':!form.withdrawAmount?'Enter an amount of at least $1.00 USD.':''}</p>
+        <button className="btn" disabled={!ready||!moneyEligible||busy||!form.withdrawAmount||!contactReady} onClick={()=>void submitWithdrawal()}>{busy?'Submitting…':'Request withdrawal'}</button><p className="tiny muted">{!ready?'Manual mobile money is disabled by the operator.':!moneyEligible?<>Money requests are blocked until compliance and verification checks pass. <Link to="/settings#verification">Review verification</Link>.</>:!contactReady?'Complete your legal name and mobile number above to continue.':!form.withdrawAmount?'Enter an amount of at least $1.00 USD.':''}</p>
         {config.data?.mode==='test'&&<p className="tiny muted">Demo mode allows deposit requests for verification, but test credits have no cash value and cannot be paid out.</p>}
       </div>
     </div>

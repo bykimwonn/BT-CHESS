@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { PublicUser } from '@shared/contracts';
 import { api, ApiError } from '../lib/api';
 
-interface SessionResponse { user: PublicUser; csrfToken: string; mfaEnabled: boolean }
+interface SessionResponse { user: PublicUser | null; csrfToken: string; mfaEnabled: boolean }
 interface RegistrationResult {
   user: PublicUser;
   emailDelivery: { delivered: boolean; reason?: string; messageId?: string };
@@ -62,8 +62,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const logout = useCallback(async () => {
-    try { await api('/auth/logout', { method: 'POST', body: {} }); }
-    finally { setUser(null); setMfaEnabled(false); setCsrfToken(''); }
+    // Clear the local session first so the header and guarded routes update in
+    // the same tick as the click, instead of waiting for the network round trip
+    // (a slow logout used to leave the signed-in UI on screen for seconds).
+    setUser(null); setMfaEnabled(false); setCsrfToken('');
+    await api('/auth/logout', { method: 'POST', body: {} });
   }, []);
 
   const value = useMemo<AuthValue>(() => ({

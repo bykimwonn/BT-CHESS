@@ -26,7 +26,7 @@ export function InstallAppButton() {
     setHelp(true);
   };
   return <>
-    <button className="btn btn-sm install-app-button" type="button" onClick={()=>void install()} aria-label="Install Rookstone Arena app">Install app</button>
+    <button className="btn btn-sm install-app-button" type="button" onClick={()=>void install()} aria-label="Install Rookstone Arena app" title="Install Rookstone Arena app"><span aria-hidden="true">⤓</span><span className="btn-label">Install app</span></button>
     {help&&<div className="modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setHelp(false);}}><section className="modal card" role="dialog" aria-modal="true" aria-labelledby="install-help-title"><h2 id="install-help-title">Install Rookstone Arena</h2>{ios?<p className="small soft">In Safari, tap the Share button, then choose <strong>Add to Home Screen</strong> and confirm. The app opens from your home screen in its own window.</p>:<p className="small soft">Use your browser menu and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>. The option appears when your browser supports installing this site.</p>}<button className="btn btn-primary" onClick={()=>setHelp(false)}>Got it</button></section></div>}
   </>;
 }

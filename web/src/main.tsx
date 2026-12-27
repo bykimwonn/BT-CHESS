@@ -5,11 +5,20 @@ import { ToastProvider } from './app/ToastProvider';
 import { ThemeProvider } from './app/ThemeProvider';
 import { AuthProvider } from './app/AuthProvider';
 import { App } from './app/App';
+import { ApiError } from './lib/api';
 import './styles/app.css';
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 15_000 },
+    queries: {
+      // Retrying a 4xx only duplicates the request (every failing quote or
+      // config lookup used to appear twice in the network tab). Retry a single
+      // time, and only for failures that a retry can actually fix.
+      retry: (failureCount, error) =>
+        failureCount < 1 && !(error instanceof ApiError && error.status < 500),
+      refetchOnWindowFocus: false,
+      staleTime: 15_000,
+    },
     mutations: { retry: 0 },
   },
 });

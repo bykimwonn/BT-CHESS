@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -308,20 +308,28 @@ try {
   assert.match(renderYaml, /buildCommand: npm ci --include=dev && npm run build/);
   results.push('Node 22.22.3, build command, start command and health path pinned');
 
-  // Root-level Vercel catch-all does not reliably receive nested paths.
-  // Every API namespace with nested endpoints needs its own catch-all function.
+  // Vercel compiles a bracketed API filename into a single-segment route, so
+  // nested paths such as /api/wallet/transactions never reached the app and
+  // production answered with Vercel's own 404. Every /api path must therefore
+  // be rewritten onto one plain function, and the rewrite must be the first
+  // rule so it wins over the SPA fallback.
   const vercel = JSON.parse(readFileSync(path.join(root, 'vercel.json'), 'utf8'));
-  const nestedRoutes = [
-    'api/auth/register.ts', 'api/auth/session.ts', 'api/auth/login.ts',
-    ...['users', 'puzzles', 'me', 'notifications', 'responsible-play', 'wallet', 'cash',
-      'competitions', 'challenges', 'invites', 'tournaments', 'admin', 'payments']
-      .map((namespace) => `api/${namespace}/[...path].ts`),
-  ];
-  for (const route of nestedRoutes) {
-    assert.ok(existsSync(path.join(root, route)), `missing explicit nested Vercel route: ${route}`);
-    assert.equal(vercel.functions[route]?.maxDuration, 60, `${route} should retain the API timeout`);
-  }
-  results.push('explicit nested Vercel functions cover auth and every nested API namespace');
+  assert.ok(existsSync(path.join(root, 'api', 'index.ts')), 'api/index.ts must exist');
+  assert.equal(vercel.functions?.['api/index.ts']?.maxDuration, 60, 'api/index.ts should retain the API timeout');
+
+  const apiFunctions = readdirSync(path.join(root, 'api'), { recursive: true })
+    .map((entry) => String(entry).replaceAll('\\', '/'))
+    .filter((entry) => entry.endsWith('.ts'));
+  assert.deepEqual(apiFunctions.sort(), ['index.ts'],
+    'only api/index.ts may be deployed; a bracketed catch-all only matches one segment');
+
+  const [firstRewrite] = vercel.rewrites ?? [];
+  assert.deepEqual(firstRewrite, { source: '/api/(.*)', destination: '/api' },
+    'the first rewrite must send every /api path to the single Express function');
+  const spaFallback = vercel.rewrites.at(-1);
+  assert.equal(spaFallback?.destination, '/index.html', 'the SPA fallback must stay last');
+  assert.ok(spaFallback.source.includes('(?!api'), 'the SPA fallback must not swallow /api paths');
+  results.push('one Vercel function plus a /api rewrite covers every API depth');
 
   console.log('deploy entrypoint checks passed');
   for (const line of results) console.log(`  - ${line}`);

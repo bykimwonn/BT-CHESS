@@ -3,67 +3,17 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist/web",
   "functions": {
-    "api/[...path].ts": {
-      "maxDuration": 60
-    },
-    "api/auth/[...path].ts": {
-      "maxDuration": 60
-    },
-    "api/auth/register.ts": {
-      "maxDuration": 60
-    },
-    "api/auth/session.ts": {
-      "maxDuration": 60
-    },
-    "api/auth/login.ts": {
-      "maxDuration": 60
-    },
-    "api/games/[...path].ts": {
-      "maxDuration": 60
-    },
-    "api/users/[...path].ts": {
-      "maxDuration": 60
-    },
-    "api/puzzles/[...path].ts": {
-      "maxDuration": 60
-    },
-    "api/me/[...path].ts": {
-      "maxDuration": 60
-    },
-    "api/notifications/[...path].ts": {
-      "maxDuration": 60
-    },
-    "api/responsible-play/[...path].ts": {
-      "maxDuration": 60
-    },
-    "api/wallet/[...path].ts": {
-      "maxDuration": 60
-    },
-    "api/cash/[...path].ts": {
-      "maxDuration": 60
-    },
-    "api/competitions/[...path].ts": {
-      "maxDuration": 60
-    },
-    "api/challenges/[...path].ts": {
-      "maxDuration": 60
-    },
-    "api/invites/[...path].ts": {
-      "maxDuration": 60
-    },
-    "api/tournaments/[...path].ts": {
-      "maxDuration": 60
-    },
-    "api/admin/[...path].ts": {
-      "maxDuration": 60
-    },
-    "api/payments/[...path].ts": {
+    "api/index.ts": {
       "maxDuration": 60
     }
   },
   "rewrites": [
     {
-      "source": "/((?!api/).*)",
+      "source": "/api/(.*)",
+      "destination": "/api"
+    },
+    {
+      "source": "/((?!api).*)",
       "destination": "/index.html"
     }
   ]

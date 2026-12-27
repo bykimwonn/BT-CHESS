@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { NotificationView, PlatformStatus } from '@shared/contracts';
 import { api } from '../lib/api';
 import { useAuth } from './AuthProvider';
+import { useToast } from './ToastProvider';
 import { usePreferences } from './ThemeProvider';
 import { Icon } from '../components/Icon';
 import { InstallAppButton } from '../components/InstallAppButton';
@@ -78,6 +79,7 @@ function Notifications({ open, setOpen }: { open: boolean; setOpen: (open: boole
 export function Layout() {
   const { user, logout, refresh, mfaEnabled } = useAuth();
   const { theme, toggleTheme } = usePreferences();
+  const toast = useToast();
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -87,6 +89,13 @@ export function Layout() {
   const [newPassword, setNewPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [passwordBusy, setPasswordBusy] = useState(false);
+  const signOut = () => {
+    // logout() clears the local session synchronously; navigation must not wait
+    // for the request, or a slow logout leaves the signed-in page on screen.
+    const pending = logout();
+    navigate('/', { replace: true });
+    void pending.catch(() => toast.error('Sign out may not have completed', 'Reload the page and try again.'));
+  };
   const adminSetupAllowed = user?.role === 'admin' && !mfaEnabled && location.pathname === '/settings';
   const adminRouteBlocked = user?.role === 'admin' && !location.pathname.startsWith('/admin') && !adminSetupAllowed;
   useEffect(() => {
@@ -134,7 +143,7 @@ export function Layout() {
                       {user.role === 'agent' && <Link className="nav-link" to="/agent"><Icon name="wallet" size={16} /> Agent</Link>}
                     </>}
                     <button className="nav-link" style={{ width: '100%', border: 0, background: 'transparent', textAlign: 'left' }}
-                      onClick={() => void logout().then(() => navigate('/'))}>Log out</button>
+                      onClick={() => { setUserMenu(false); signOut(); }}>Log out</button>
                   </div>
                 )}
               </div>

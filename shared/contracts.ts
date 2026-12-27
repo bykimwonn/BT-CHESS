@@ -269,6 +269,14 @@ export interface EligibilityView {
   policy: JurisdictionPolicy;
   freePlay: { allowed: boolean; reason: string };
   moneyMatches: { allowed: boolean; blockers: string[]; permittedTypes: OperatingMode[]; allowedProviders: string[] };
+  /** Per-step state so the UI can show a checklist instead of a wall of blockers. */
+  verification: {
+    emailVerified: boolean;
+    ageVerified: boolean;
+    identityVerified: boolean;
+    jurisdictionVerified: boolean;
+    locationVerified: boolean;
+  };
   platform: { mode: OperatingMode; realMoneyEnabled: boolean; competitionsEnabled: boolean };
 }
 

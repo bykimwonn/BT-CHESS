@@ -74,7 +74,7 @@ Repeat per-provider production settings only for approved providers. Sandbox pro
 
 ## Age verification integration
 
-`POST /api/auth/age-verification` accepts `{ userId, providerReference, verified, signature }`. The signature must be an HMAC-SHA256 over the exact raw JSON payload using `AGE_VERIFICATION_WEBHOOK_SECRET`. The provider must perform real identity/age verification; the application does not treat a self-declared birth date as verification. `users.age_verified` can only be set through this signed integration (or an audited database migration).
+`POST /api/auth/age-verification` accepts `{ userId, providerReference, verified, signature }`. The signature must be an HMAC-SHA256 over the exact raw JSON payload using `AGE_VERIFICATION_WEBHOOK_SECRET`. The provider must perform real identity/age verification; the application does not treat a self-declared birth date as verification. `users.age_verified` can only be set through this signed integration or through the audited operator record (`POST /admin/users/:id/verification`, confirmation + reason + evidence reference + MFA, written to `admin_actions` and `audit_events`). No user-facing endpoint can set it, and a self-declared birth date is never accepted. Operator records are the fallback when no identity vendor is connected; they describe a check the operator personally performed and are the operator's accountability record, not a substitute for a provider integration once one is connected.
 
 ## Tax and withholding
 

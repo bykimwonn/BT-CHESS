@@ -1,7 +1,7 @@
 import type { Database, Queryable, Row } from '../db/client.js';
 import type { ComplianceState } from '../config/compliance.js';
 import type { AppLogger } from '../services/logger.js';
-import { adminAction, audit } from '../services/audit.js';
+import { adminAction, audit, notify } from '../services/audit.js';
 import { badRequest, forbidden, notFound, unavailable } from '../services/errors.js';
 import { uuid } from '../services/ids.js';
 import {
@@ -157,6 +157,13 @@ export class EligibilityService {
         permittedTypes: policy.permittedCompetitionTypes,
         allowedProviders: policy.allowedProviders,
       },
+      verification: {
+        emailVerified: Boolean(row?.email_verified),
+        ageVerified: Boolean(row?.age_verified),
+        identityVerified: Boolean(row?.identity_verified),
+        jurisdictionVerified: Boolean(verifiedJurisdiction && row?.eligibility_verified_at),
+        locationVerified: Boolean(row?.location_verified_at),
+      },
       platform: {
         mode: platformMode,
         realMoneyEnabled: this.compliance.realMoneyEnabled,
@@ -212,6 +219,94 @@ export class EligibilityService {
     if (limit !== null && amountCents > limit) {
       throw forbidden(`${state.policy.label} ${kind} limit is ${limit} USD cents.`);
     }
+  }
+
+
+  /**
+   * Operator-recorded verification.
+   *
+   * The platform deliberately refuses to infer age or identity from a
+   * self-declared date or a clicked email link. When no identity vendor is
+   * connected, the accountable operator records the attestation here after an
+   * out-of-band check (in person, or a provider ticket reference). Every call
+   * needs a confirmation, a documented reason, an evidence reference, an
+   * administrator session with MFA in production, and is written to the
+   * immutable admin-action and audit logs.
+   */
+  async recordOperatorVerification(
+    actorId: string,
+    userId: string,
+    input: {
+      ageVerified: boolean;
+      identityVerified: boolean;
+      jurisdiction?: string | null;
+      locationVerified?: boolean;
+      providerReference: string;
+      reason: string;
+      confirmed: boolean;
+    },
+  ): Promise<{ ageVerified: boolean; identityVerified: boolean; jurisdiction: string | null }> {
+    if (!input.confirmed) throw badRequest('Recording a verification requires explicit confirmation');
+    const reason = input.reason.trim();
+    if (reason.length < 8) throw badRequest('A documented reason of at least 8 characters is required');
+    const reference = input.providerReference.trim();
+    if (reference.length < 3) throw badRequest('Record how the check was performed (an evidence reference of at least 3 characters)');
+    const jurisdiction = input.jurisdiction ? String(input.jurisdiction).trim().toUpperCase() : null;
+    if (jurisdiction && !/^[A-Z]{2}$/.test(jurisdiction)) throw badRequest('Use a two-letter jurisdiction code');
+    if (!input.ageVerified && !input.identityVerified && !jurisdiction) {
+      throw badRequest('Select at least one check to record');
+    }
+    const locationVerified = jurisdiction ? input.locationVerified !== false : false;
+    const selfAttestation = actorId === userId;
+    const outcome = [
+      input.ageVerified ? '18+ age' : null,
+      input.identityVerified ? 'identity' : null,
+      jurisdiction ? `jurisdiction ${jurisdiction}` : null,
+    ].filter(Boolean).join(', ');
+
+    await this.db.transaction(async (tx: Queryable) => {
+      const result = await tx.query<Row>(
+        `UPDATE users SET
+           age_verified = CASE WHEN $2::boolean THEN TRUE ELSE age_verified END,
+           age_verified_at = CASE WHEN $2::boolean THEN now() ELSE age_verified_at END,
+           identity_verified = CASE WHEN $3::boolean THEN TRUE ELSE identity_verified END,
+           eligibility_jurisdiction = COALESCE($4::char(2), eligibility_jurisdiction),
+           eligibility_verified_at = CASE WHEN $4::char(2) IS NOT NULL THEN now() ELSE eligibility_verified_at END,
+           eligibility_provider_ref = CASE WHEN $4::char(2) IS NOT NULL THEN $5 ELSE eligibility_provider_ref END,
+           location_verified_at = CASE WHEN $4::char(2) IS NOT NULL AND $6::boolean THEN now() ELSE location_verified_at END,
+           updated_at = now()
+         WHERE id = $1
+         RETURNING age_verified, identity_verified, eligibility_jurisdiction`,
+        [userId, input.ageVerified, input.identityVerified, jurisdiction, reference, locationVerified],
+      );
+      if (!result.rows.length) throw notFound('User not found');
+      await adminAction(tx, {
+        actorId, action: 'user.verification', targetType: 'user', targetId: userId,
+        reason, outcome,
+        metadata: {
+          ageVerified: input.ageVerified, identityVerified: input.identityVerified,
+          jurisdiction, locationVerified, providerReference: reference, selfAttestation,
+          attestation: 'operator',
+        },
+      });
+      await audit(tx, 'eligibility.operator_verified', 'user', userId, {
+        ageVerified: input.ageVerified, identityVerified: input.identityVerified,
+        jurisdiction, locationVerified, providerReference: reference, selfAttestation,
+      }, { type: 'admin', id: actorId });
+      await notify(tx, userId, {
+        type: 'verification',
+        title: 'Verification updated',
+        body: `The operator recorded ${outcome || 'a verification update'} on your account.`,
+        link: '/settings#verification',
+      });
+    });
+    this.log.info({ actorId, userId, outcome, selfAttestation }, 'operator verification recorded');
+    const refreshed = await this.userRow(userId);
+    return {
+      ageVerified: Boolean(refreshed?.age_verified),
+      identityVerified: Boolean(refreshed?.identity_verified),
+      jurisdiction: refreshed?.eligibility_jurisdiction ? String(refreshed.eligibility_jurisdiction) : null,
+    };
   }
 
   async listPolicies(): Promise<JurisdictionPolicy[]> {

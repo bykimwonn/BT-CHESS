@@ -21,14 +21,12 @@ services:
         value: https://btchess.vercel.app
       - key: CORS_ORIGINS
         value: https://btchess.vercel.app
+      # Email stays on Vercel. Render cannot deliver SMTP mail reliably (verification
+      # and password-reset mail must not fail), so this service is explicitly told it
+      # has no mail transport, and the Vercel rewrites keep /api/auth and
+      # /api/admin/email on the serverless function. Do not add SMTP credentials here.
       - key: EMAIL_PROVIDER
-        value: gmail
-      - key: SMTP_USER
-        sync: false
-      - key: SMTP_PASS
-        sync: false
-      - key: SMTP_URL
-        sync: false
+        value: none
       - key: EMAIL_FROM
         sync: false
       - key: EMAIL_REPLY_TO

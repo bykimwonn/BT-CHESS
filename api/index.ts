@@ -2,7 +2,9 @@ import handleVercelRequest from '../server/services/vercel-handler.js';
 
 /**
  * The only Vercel Function in the deployment. `vercel.json` rewrites every
- * `/api/*` request onto this file.
+ * `/api/*` request onto this file today. After the Render cut-over it is kept
+ * deliberately and answers only `/api/auth/*` and `/api/admin/email/*`: it is
+ * the mail edge, because Render cannot deliver verification or reset email.
  *
  * Why one plain function and not `api/[...path].ts`: outside a Next.js project
  * Vercel compiles a bracketed dynamic API filename into a single-segment route

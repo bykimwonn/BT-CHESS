@@ -34,5 +34,7 @@ if (problems.length) {
   process.exit(1);
 }
 fs.writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
-console.log(`vercel.json now proxies /api to the ${mode === 'render' ? 'Render service' : 'Vercel function'}.`);
+console.log(mode === 'render'
+  ? 'vercel.json now proxies /api to Render, except /api/auth and /api/admin/email, which stay on the Vercel function (mail cannot leave Render).'
+  : 'vercel.json now proxies all of /api to the Vercel function.');
 console.log(JSON.stringify(next.rewrites, null, 2));

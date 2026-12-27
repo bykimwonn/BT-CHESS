@@ -125,9 +125,15 @@ async function main(): Promise<void> {
 
     const emailStatus = ctx.mailer.status();
     if (!emailStatus.configured) {
+      // The split deployment sends all mail from the Vercel function, which owns
+      // /api/auth and /api/admin/email. On Render an unconfigured mailer is
+      // deliberate, not a misconfiguration, so say where email actually lives.
+      const hostedElsewhere = Boolean(process.env.RENDER_EXTERNAL_URL || process.env.RENDER);
       log.warn(
-        { provider: emailStatus.provider, problems: emailStatus.problems },
-        'email delivery is not configured; email verification and password reset will not be delivered',
+        { provider: emailStatus.provider, problems: emailStatus.problems, mailHandledBy: hostedElsewhere ? 'vercel' : 'this-host' },
+        hostedElsewhere
+          ? 'email delivery is intentionally disabled on this host; verification and password-reset mail is sent by the Vercel deployment'
+          : 'email delivery is not configured; email verification and password reset will not be delivered',
       );
     }
 

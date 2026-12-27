@@ -310,20 +310,36 @@ try {
 
   // Two legal shapes: the serverless function (today) or a proxy to the Render
   // service (after the split). Both must send every /api depth to Express and
-  // keep the SPA fallback last, so a cut-over cannot half-apply.
-  const { validateConfig } = await import('../scripts/lib/render-cutover.mjs');
+  // keep the SPA fallback last, so a cut-over cannot half-apply. Email never
+  // leaves Vercel: Render cannot send SMTP mail, so the function survives the
+  // cut-over specifically to keep /api/auth and /api/admin/email working.
+  const { MAIL_EDGE_ROUTES, apiCatchAll, mailEdgeRules, toRenderConfig, validateConfig } = await import('../scripts/lib/render-cutover.mjs');
   const vercel = JSON.parse(readFileSync(path.join(root, 'vercel.json'), 'utf8'));
   const shape = validateConfig(vercel);
   assert.deepEqual(shape.problems, [], `vercel.json shape is invalid: ${shape.problems.join('; ')}`);
-  if (shape.mode === 'function') {
-    assert.ok(existsSync(path.join(root, 'api', 'index.ts')), 'api/index.ts must exist in function mode');
-    const apiFunctions = readdirSync(path.join(root, 'api'), { recursive: true })
-      .map((entry) => String(entry).replaceAll('\\', '/'))
-      .filter((entry) => entry.endsWith('.ts'));
-    assert.deepEqual(apiFunctions.sort(), ['index.ts'],
-      'only api/index.ts may be deployed; a bracketed catch-all only matches one segment');
+  assert.ok(existsSync(path.join(root, 'api', 'index.ts')), 'api/index.ts must exist in both shapes');
+  const apiFunctions = readdirSync(path.join(root, 'api'), { recursive: true })
+    .map((entry) => String(entry).replaceAll('\\', '/'))
+    .filter((entry) => entry.endsWith('.ts'));
+  assert.deepEqual(apiFunctions.sort(), ['index.ts'],
+    'only api/index.ts may be deployed; a bracketed catch-all only matches one segment');
+  if (shape.mode === 'render') {
+    const mail = mailEdgeRules(vercel);
+    assert.equal(mail.length, MAIL_EDGE_ROUTES.length, 'every mail route must stay on Vercel');
+    for (const rule of mail) assert.equal(rule.destination, '/api', `${rule.source} must not be proxied to Render`);
+    assert.match(String(apiCatchAll(vercel)?.destination), /^https:\/\//, 'the rest of /api should go to Render');
+    results.push('Render cut-over keeps /api/auth and /api/admin/email on Vercel (mail cannot leave Render), SPA fallback last');
+  } else {
+    results.push('Vercel /api is served by one serverless function, SPA fallback last');
   }
-  results.push(`Vercel /api is served by ${shape.mode === 'render' ? 'the Render proxy' : 'one serverless function'}, SPA fallback last`);
+
+  // Prove the cut-over itself — even while the repo is still in function mode —
+  // so a mail route can never be pointed at Render unnoticed.
+  const rehearsal = toRenderConfig(vercel, 'https://rookstone-api.onrender.com');
+  assert.deepEqual(validateConfig(rehearsal).problems, []);
+  assert.deepEqual(mailEdgeRules(rehearsal).map((rule) => rule.destination), MAIL_EDGE_ROUTES.map(() => '/api'));
+  assert.ok(String(apiCatchAll(rehearsal)?.destination).endsWith('/api/$1'));
+  results.push('cut-over rehearsal: /api/auth and /api/admin/email stay on Vercel, the rest forwards to Render');
 
   console.log('deploy entrypoint checks passed');
   for (const line of results) console.log(`  - ${line}`);

@@ -172,8 +172,10 @@ Because migrations are additive and checksummed, roll back application code to a
 
 ## Split topology: SPA on Vercel, Express on Render
 
-The frontend stays on Vercel; the API can move to Render without touching the
-database, the schema, the session secret or any client code.
+The frontend stays on Vercel; the game API can move to Render without touching
+the database, the schema, the session secret or any client code. One deliberate
+exception: **email keeps being sent by Vercel** (see "Email stays on Vercel"
+below), because Render cannot deliver SMTP mail reliably.
 
 1. **Create the Render service** from `render.yaml` (Blueprint). It builds with
    `npm ci --include=dev && npm run build`, starts with `npm start`, and Render
@@ -192,18 +194,50 @@ database, the schema, the session secret or any client code.
    split is being tested. The operator number, support phone, support email and
    default admin credentials are `sync: false`: they are entered in the Render
    dashboard and are never committed.
-6. **Flush the Vercel function's in-flight traffic, then cut the proxy over:**
+6. **Cut the proxy over, keeping email on Vercel:**
    ```bash
    node scripts/switch-to-render.mjs --url https://<service>.onrender.com
    ```
-   The script removes the `functions` block, rewrites `/api/(.*)` to
-   `<render-origin>/api/$1`, keeps the SPA fallback last, and refuses to write a
-   config that would break either invariant. `--rollback` restores the
-   serverless-function shape; both shapes are covered by the deploy test.
+   The script keeps the `functions` block (the Vercel function is the **mail
+   edge**, see below), sends `/api/auth/(.*)` and `/api/admin/email(.*)` to it,
+   rewrites every other `/api/(.*)` to `<render-origin>/api/$1`, and keeps the SPA
+   fallback last. It refuses to write a config where a mail route points at
+   Render. `--rollback` restores the single-function shape; both shapes are
+   covered by the deploy test.
 7. **Free-plan keep-alive:** the Render free instance sleeps after idle. Add an
    UptimeRobot HTTP(s) monitor on `https://<service>.onrender.com/api/health`,
    interval **5 minutes**, and expect a cold start of roughly 30–50 seconds after
    long idle periods. Health checks do not need authentication.
+
+### Email stays on Vercel (do not move it to Render)
+
+Verification, password-reset and new-sign-in email is sent by the **Vercel
+function**, exactly as it works today. Render cannot deliver SMTP mail reliably,
+and a verification email that never arrives makes registration look broken. So
+after the cut-over the routing is:
+
+| Path | Served by | Why |
+| --- | --- | --- |
+| `/api/auth/(.*)` | Vercel function | Register, verification, password reset and sign-in notices send mail |
+| `/api/admin/email(.*)` | Vercel function | Mail diagnostics and the test send must reflect the host that actually sends |
+| every other `/api/*` | Render | Database, games, sockets, wallet, engine |
+| everything else | `/index.html` | SPA fallback, always last |
+
+Consequences to respect:
+
+- **Keep `api/index.ts` deployed on Vercel** and keep its SMTP values
+  (`EMAIL_PROVIDER=gmail`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`,
+  `EMAIL_REPLY_TO`) in the Vercel project. Do not delete the function after the
+  cut-over: it is the only mail sender left.
+- **Render gets no SMTP credentials.** `render.yaml` sets `EMAIL_PROVIDER=none`
+  so it never attempts a send and never reports a half-configured mailer. Its
+  `preflight` email check will warn — that is expected on Render; run the email
+  check against the Vercel deployment instead.
+- Both hosts share `DATABASE_URL` and `SESSION_SECRET`, so a session created on
+  the Vercel function (login) is valid on Render and vice versa. The `rs_csrf`
+  cookie and `X-CSRF-Token` header are first-party either way because the browser
+  only ever talks to `https://btchess.vercel.app`.
+- `--rollback` removes the Render rules; mail is untouched in both directions.
 
 ### Sockets and polling
 
@@ -222,6 +256,6 @@ in the client requires a websocket to place a move or see an opponent.
 | Render | `SESSION_SECRET` | Must match Vercel, or every session is invalidated |
 | Render | `DEFAULT_ADMIN_PASSWORD` | Never committed |
 | Render | `MOBILE_MONEY_OPERATOR_NUMBER`, `MOBILE_MONEY_SUPPORT_PHONE`, `MOBILE_MONEY_SUPPORT_EMAIL` | Personal contact details; also required before manual rails can be enabled |
-| Render | `SMTP_USER`, `SMTP_PASS`, `SMTP_URL`, `EMAIL_FROM`, `EMAIL_REPLY_TO` | Mail credentials |
+| Vercel | `EMAIL_PROVIDER=gmail`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`, `EMAIL_REPLY_TO` | Mail is sent by the Vercel function only; these already exist today and must stay |
 | Vercel | `VITE_API_URL` (optional) | Only when bypassing the proxy |
 | Vercel | `VITE_SOCKET_URL` (optional) | Only when a socket origin exists |

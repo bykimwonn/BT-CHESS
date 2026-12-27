@@ -31,6 +31,8 @@ function eligibility(overrides: Partial<EligibilityView['verification']>, realMo
       identityVerified: false,
       jurisdictionVerified: false,
       locationVerified: false,
+      providerConfigured: false,
+      pending: false,
       ...overrides,
     },
     platform: { mode: realMoneyEnabled ? 'real' : 'free', realMoneyEnabled, competitionsEnabled: false },
@@ -83,6 +85,25 @@ describe('verification checklist', () => {
     // The platform-mode line must never imply that finishing checks charges money.
     expect(screen.getByText(/running in free mode/i)).toBeTruthy();
     expect(screen.getByText(/Outstanding checks \(3\)/i)).toBeTruthy();
+  });
+
+  it('offers the automatic provider check when one is connected', async () => {
+    renderVerification(eligibility({ providerConfigured: true }, false, ['Provider-verified 18+ age check is required.']));
+    expect(await screen.findByRole('button', { name: /Verify age and identity now/i })).toBeTruthy();
+    expect(screen.getByText(/checked automatically by our verification provider/i)).toBeTruthy();
+    expect(screen.queryByText(/Automatic verification is not connected/i)).toBeNull();
+  });
+
+  it('says the provider is unavailable instead of implying the user can self-verify', async () => {
+    renderVerification(eligibility({ providerConfigured: false }, false, ['Provider-verified 18+ age check is required.']));
+    expect(await screen.findByText(/Automatic verification is not connected/i)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Verify age and identity now/i })).toBeNull();
+  });
+
+  it('shows a disabled in-progress button while a provider session is open', async () => {
+    renderVerification(eligibility({ providerConfigured: true, pending: true }, false, ['Provider-verified 18+ age check is required.']));
+    const button = await screen.findByRole('button', { name: /Verification in progress/i });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('congratulates complete account checks without promising real money', async () => {

@@ -35,6 +35,8 @@ export function SettingsPage() {
   });
   const [mobileMoney, setMobileMoney] = useState({ legalName: '', mobileMoneyNumber: '', provider: 'ecocash' as 'ecocash' | 'innbucks' });
   const [busy, setBusy] = useState(false);
+  const [kycStarting, setKycStarting] = useState(false);
+  const [kycReturned, setKycReturned] = useState(() => new URLSearchParams(location.search).get('kyc') === 'return');
 
   const status = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
   const sessions = useQuery({ queryKey: ['sessions'], queryFn: () => api<{ items: Array<Record<string, unknown>> }>('/auth/sessions'), enabled: tab === 'security' });
@@ -50,6 +52,35 @@ export function SettingsPage() {
   useEffect(() => {
     if (location.hash === '#verification') setTab('verification');
   }, [location.hash]);
+
+  // Returning from the hosted provider: poll until the signed webhook lands.
+  useEffect(() => {
+    if (!kycReturned || tab !== 'verification') return;
+    let attempts = 0;
+    const timer = window.setInterval(() => {
+      attempts += 1;
+      void eligibility.refetch();
+      const check = eligibility.data?.verification;
+      if ((check?.ageVerified || check?.identityVerified) || attempts >= 20) {
+        window.clearInterval(timer);
+        setKycReturned(false);
+        if (check?.ageVerified || check?.identityVerified) toast.success('Verification complete', 'Your provider check was confirmed.');
+      }
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [kycReturned, tab, eligibility, toast]);
+
+  const startKycVerification = async () => {
+    setKycStarting(true);
+    try {
+      const result = await api<{ url: string }>('/auth/kyc/session', { method: 'POST', body: {} });
+      if (!result.url) throw new Error('The verification provider did not return a session link.');
+      window.location.assign(result.url);
+    } catch (error) {
+      setKycStarting(false);
+      toast.error('Could not start verification', errorMessage(error));
+    }
+  };
 
   useEffect(() => {
     if (!mobileMoneyQuery.data) return;
@@ -263,7 +294,21 @@ export function SettingsPage() {
               { key:'location', label:'Location', done:Boolean(steps?.locationVerified), detail:'Location check tied to the verified jurisdiction.', action:null },
             ];
             const remaining = rows.filter((row)=>!row.done).length;
+            const providerConfigured = Boolean(steps?.providerConfigured);
+            const pending = Boolean(steps?.pending);
             return <div className="stack">
+              {kycReturned&&<div className="alert alert-warning"><span className="loading"/> Waiting for the provider to confirm your check. This page updates on its own; you can close it and come back.</div>}
+              {providerConfigured&&remaining>0&&<div className="alert alert-success">
+                <strong>Verify in a couple of minutes:</strong>{' '}
+                Age and identity are checked automatically by our verification provider — no operator, no documents sent by email.
+                <div className="row" style={{ marginTop: '.5rem' }}>
+                  <button className="btn btn-primary" disabled={kycStarting||pending} onClick={()=>void startKycVerification()}>{pending?'Verification in progress…':'Verify age and identity now'}</button>
+                </div>
+              </div>}
+              {!providerConfigured&&remaining>0&&<div className="alert alert-warning">
+                <strong>Automatic verification is not connected on this deployment.</strong>{' '}
+                Ask the operator to record your check, or to connect a verification provider.
+              </div>}
               <div className={`alert ${remaining===0?'alert-success':'alert-warning'}`}>
                 <strong>{remaining===0?'All account checks recorded':'Next step'}:</strong>{' '}
                 {remaining===0
@@ -290,10 +335,11 @@ export function SettingsPage() {
             </div>;
           })()}
         </section>
-        <aside className="card"><h2 className="card-title">Need a check recorded?</h2>
-          <p className="small soft">Ask the operator to record your age, identity, jurisdiction and location checks. Once the operator records them, this page updates automatically and payment methods unlock as far as the platform mode allows.</p>
-          <a className="btn btn-primary" href="mailto:bykimtann@gmail.com?subject=Verification%20request">Request a verification review</a>
-          <p className="tiny muted">A request does not itself verify anything; only a recorded check does.</p>
+        <aside className="card"><h2 className="card-title">How this works</h2>
+          <p className="small soft">With a verification provider connected, you complete the age and identity check yourself — the result arrives as a signed webhook and the flags below update without an operator. Age is calculated by the server from the provider-verified date of birth.</p>
+          <p className="small soft">If the provider is unavailable or cannot decide, ask the operator to review it.</p>
+          <a className="btn" href="mailto:bykimtann@gmail.com?subject=Verification%20request">Request a manual review</a>
+          <p className="tiny muted">A review request does not itself verify anything; only a provider decision or a recorded check does.</p>
         </aside>
       </div>}
 

@@ -90,6 +90,7 @@ export function AdminPage() {
   const restrictions = useQuery({ queryKey: ['admin', 'restrictions', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/responsible-play'), enabled: mfaReady && tab === 'responsible' });
   const compliance = useQuery({ queryKey: ['admin', 'compliance', mfaReady], queryFn: () => adminApi<Record<string, any>>('/admin/compliance'), enabled: mfaReady && tab === 'compliance' });
   const config = useQuery({ queryKey: ['admin', 'config', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/config'), enabled: mfaReady && tab === 'compliance' });
+  const kyc = useQuery({ queryKey: ['admin', 'kyc', mfaReady], queryFn: () => adminApi<Record<string, any>>('/admin/kyc'), enabled: mfaReady && tab === 'compliance' });
   const jurisdictions = useQuery({ queryKey: ['admin', 'jurisdictions', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/jurisdictions'), enabled: mfaReady && tab === 'compliance' });
   const exchangeRates = useQuery({ queryKey: ['admin', 'rates', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/currencies/rates'), enabled: mfaReady && tab === 'compliance' });
   const [verifyDraft, setVerifyDraft] = useState<{ id: string; username: string; age: boolean; identity: boolean; jurisdiction: string; location: boolean; reference: string; reason: string; confirm: boolean } | null>(null);
@@ -407,6 +408,32 @@ export function AdminPage() {
       </div></aside></div>}
 
       {mfaReady && tab === 'compliance' && <div className="split"><div className="stack">
+        <section className="card"><h2 className="card-title">Automated age &amp; identity verification</h2>
+          {kyc.error && <ErrorState message={errorMessage(kyc.error)} retry={() => void kyc.refetch()} />}
+          {kyc.data && <div className="stack" style={{ gap: '.5rem' }}>
+            <div className="row" style={{ flexWrap: 'wrap', gap: '.4rem' }}>
+              <span className={`pill ${kyc.data.configured ? 'pill-success' : 'pill-danger'}`}>{kyc.data.configured ? `${String(kyc.data.provider)} connected` : 'not connected'}</span>
+              {kyc.data.sessionUrlHost && <span className="pill">{String(kyc.data.sessionUrlHost)}</span>}
+              <span className="pill">18+ at {String(kyc.data.ageThreshold)}</span>
+              <span className="pill">{kyc.data.trustIdForAge ? 'ID document accepted for age' : 'age needs a date of birth or age signal'}</span>
+            </div>
+            {!kyc.data.configured && <div className="alert alert-warning">
+              <strong>Users cannot self-verify yet.</strong> Set {Array.isArray(kyc.data.missing) && kyc.data.missing.length ? kyc.data.missing.join(', ') : 'the provider environment variables'} and redeploy. Until then only the audited record on the Users tab can verify an account.
+            </div>}
+            <p className="small soft" style={{ margin: 0 }}>Webhook URL for the provider dashboard: <span className="mono tiny">{String(kyc.data.webhookUrl)}</span></p>
+            <div className="row" style={{ gap: '.4rem' }}>
+              {Object.entries(kyc.data.counts ?? {}).map(([key, value]) => <span className="pill" key={key}>{key}: {String(value)}</span>)}
+            </div>
+            {Array.isArray(kyc.data.sessions) && kyc.data.sessions.length > 0 && <div className="table-wrap"><table className="table"><thead><tr><th>User</th><th>Status</th><th>Reference</th><th>Notes</th><th>Created</th></tr></thead>
+              <tbody>{kyc.data.sessions.slice(0, 10).map((row: Record<string, any>) => <tr key={String(row.id)}>
+                <td>{String(row.username ?? '—')}</td>
+                <td><span className={`pill ${row.status === 'approved' ? 'pill-success' : row.status === 'declined' || row.status === 'failed' ? 'pill-danger' : ''}`}>{String(row.status)}</span></td>
+                <td className="mono tiny">{String(row.reference ?? '—')}</td>
+                <td className="tiny">{Array.isArray(row.notes) && row.notes.length ? row.notes.join(', ') : String(row.failureReason ?? '—')}</td>
+                <td className="tiny muted">{new Date(String(row.createdAt)).toLocaleString()}</td>
+              </tr>)}</tbody></table></div>}
+          </div>}
+        </section>
         <section className="card"><h2 className="card-title">Compliance status</h2><pre className="mono small" style={{ overflowX: 'auto' }}>{JSON.stringify(compliance.data ?? {}, null, 2)}</pre></section>
         <section className="card"><h2 className="card-title">Jurisdiction policies</h2>
           <p className="small soft">Server-enforced. A client country setting cannot override these rules.</p>

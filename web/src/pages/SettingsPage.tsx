@@ -41,7 +41,6 @@ export function SettingsPage() {
   });
   const [mobileMoney, setMobileMoney] = useState({ legalName: '', mobileMoneyNumber: '', provider: 'ecocash' as 'ecocash' | 'innbucks' });
   const [busy, setBusy] = useState(false);
-  const [kycStarting, setKycStarting] = useState(false);
   const [kycReturned, setKycReturned] = useState(() => new URLSearchParams(location.search).get('kyc') === 'return');
 
   const status = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
@@ -61,7 +60,8 @@ export function SettingsPage() {
     }
   }, [location.hash, location.search]);
 
-  // Returning from the hosted provider: poll until the signed webhook lands.
+  // Kept for a return from a provider session started before this panel was
+  // simplified: if a check was already in flight, the flags still land here.
   useEffect(() => {
     if (!kycReturned || tab !== 'verification') return;
     let attempts = 0;
@@ -77,18 +77,6 @@ export function SettingsPage() {
     }, 3000);
     return () => window.clearInterval(timer);
   }, [kycReturned, tab, eligibility, toast]);
-
-  const startKycVerification = async () => {
-    setKycStarting(true);
-    try {
-      const result = await api<{ url: string }>('/auth/kyc/session', { method: 'POST', body: {} });
-      if (!result.url) throw new Error('The verification provider did not return a session link.');
-      window.location.assign(result.url);
-    } catch (error) {
-      setKycStarting(false);
-      toast.error('Could not start verification', errorMessage(error));
-    }
-  };
 
   /**
    * Free age declaration. No vendor and no operator are involved: the server
@@ -301,8 +289,8 @@ export function SettingsPage() {
       {tab === 'verification' && <div className="split" id="verification">
         <section className="card">
           <div className="card-header"><div>
-            <h2 className="card-title">Identity &amp; age verification</h2>
-            <p className="card-subtitle">Tap any check below to do it. When the identity provider is connected, age and ID are confirmed automatically; otherwise an operator records an audited check. You never upload documents here, and a self-declared date is never accepted as proof of age.</p>
+            <h2 className="card-title">Account checks</h2>
+            <p className="card-subtitle">Two things, both quick: confirm your email address, and tell us your date of birth. The date is recorded as a <strong>declaration</strong> — it is never treated as proof of identity or age, and no documents are collected here.</p>
           </div></div>
           {eligibility.isLoading&&<div className="small muted"><span className="loading"/> Checking verification status…</div>}
           {eligibility.error&&<div className="alert alert-warning">Could not load your current eligibility status. <button className="btn btn-sm" onClick={()=>void eligibility.refetch()}>Retry</button></div>}
@@ -314,20 +302,17 @@ export function SettingsPage() {
               emailVerifiedFallback={Boolean(user?.emailVerified)}
               ageVerifiedFallback={Boolean(user?.ageVerified)}
               busy={busy}
-              kycStarting={kycStarting}
-              kycReturned={kycReturned}
               onSendEmail={() => void sendVerificationEmail()}
-              onStartKyc={() => void startKycVerification()}
               onAttestAge={attestAge}
               onRefresh={() => void eligibility.refetch()}
             />
           )}
         </section>
         <aside className="card"><h2 className="card-title">How this works</h2>
-          <p className="small soft">With a verification provider connected, you complete the age and identity check yourself — the result arrives as a signed webhook and the flags below update without an operator. Age is calculated by the server from the provider-verified date of birth.</p>
-          <p className="small soft">If the provider is unavailable or cannot decide, send a verification request from the support form — it arrives with your account and page details attached.</p>
-          <Link className="btn" to="/support?topic=verification">Request a manual review</Link>
-          <p className="tiny muted">A review request does not itself verify anything; only a provider decision or a recorded check does.</p>
+          <p className="small soft">Your email address is confirmed with a one-time link. Your date of birth is checked against the platform threshold and stored as a declaration, which is what unlocks nothing on its own — free chess does not depend on it either way.</p>
+          <p className="small soft">Document, jurisdiction and location checks are switched off on this deployment. They become mandatory only before paid competitions open, and money matches stay blocked server-side until then.</p>
+          <Link className="btn" to="/support?topic=verification">Ask about verification</Link>
+          <p className="tiny muted">A support message does not verify anything by itself; only a recorded check does.</p>
         </aside>
       </div>}
 

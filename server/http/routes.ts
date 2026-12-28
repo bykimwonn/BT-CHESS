@@ -329,7 +329,10 @@ export function createApiRouter(ctx: AppContext): Router {
     const result = await db.query(
       `SELECT id, ip_hash, user_agent, created_at, last_seen_at, expires_at, revoked_at
        FROM auth_sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 30`, [user(req).id]);
-    res.json({ items: result.rows });
+    // `current` lets the client label the session it is speaking from instead of
+    // guessing from a user-agent string that two devices can share.
+    const currentSessionId = user(req).sessionId;
+    res.json({ items: result.rows.map((row) => ({ ...row, current: String(row.id) === String(currentSessionId) })) });
   }));
   router.delete('/auth/sessions/:id', protectedRoute, wrap(async (req, res) => {
     const result = await db.query(

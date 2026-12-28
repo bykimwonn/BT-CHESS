@@ -22,11 +22,11 @@ export function LegalPage() {
   return (
     <div className="container-narrow">
       <PageHeader eyebrow="Legal" title="Policies &amp; compliance" description="Product policies for UniChess. These documents describe the software’s behaviour; they are not legal advice and do not grant a gaming licence." />
+      {/* One line of server status. The operator-onboarding checklist belongs in
+          the deployment docs, not on a public policy page. */}
       <div className={`alert ${mode.realMoney ? 'alert-danger' : ''}`} data-testid="legal-mode">
-        <strong>Current mode: {mode.label}.</strong> {mode.message}{' '}
-        Age and identity provider: {status.data ? (status.data.kycEnabled ? `configured (${status.data.kycProvider})` : 'not configured — no verification flow is offered') : 'reading server status…'}.
+        <strong>Current mode: {mode.label}.</strong> {mode.message}
       </div>
-      <div className="alert alert-warning"><strong>Before public deployment:</strong> replace the operator identity, jurisdiction, support contact, privacy contact and regulator references in the deployment documentation. No legal entity or support address is invented in this template.</div>
       <nav className="card" aria-label="Legal sections" style={{ margin: '1rem 0' }}>
         <div className="row-wrap">{SECTIONS.map((section) => <a className="pill" key={section.id} href={`#${section.id}`}>{section.label}</a>)}</div>
       </nav>

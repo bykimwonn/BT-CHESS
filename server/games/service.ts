@@ -27,6 +27,8 @@ export interface CreateGameInput {
   termsHash?: string | null;
   tournamentId?: string | null;
   initialFen?: string;
+  /** Casual games settle normally but never move a rating. Defaults to rated. */
+  rated?: boolean;
 }
 
 export interface GameEvents {
@@ -43,6 +45,7 @@ interface GameRow extends Row {
   black_id: string;
   mode: string;
   status: string;
+  rated?: boolean;
   result: string | null;
   termination: string | null;
   time_control: TimeControl;
@@ -110,12 +113,13 @@ export class GameService {
     const base = Math.trunc(input.timeControl.baseMs);
     await tx.query(
       `INSERT INTO games
-        (id, challenge_id, tournament_id, white_id, black_id, mode, status, time_control, initial_fen,
+        (id, challenge_id, tournament_id, white_id, black_id, mode, status, rated, time_control, initial_fen,
          current_fen, pgn, version, white_clock_ms, black_clock_ms, turn_started_at,
          started_at, terms, terms_hash)
-       VALUES ($1,$2,$3,$4,$5,$6,'active',$7::jsonb,$8,$8,'',1,$9,$9,now(),now(),$10::jsonb,$11)`,
+       VALUES ($1,$2,$3,$4,$5,$6,'active',$7,$8::jsonb,$9,$9,'',1,$10,$10,now(),now(),$11::jsonb,$12)`,
       [gameId, input.challengeId ?? null, input.tournamentId ?? null, input.whiteId, input.blackId, input.mode,
-        JSON.stringify(input.timeControl), fen, base, JSON.stringify(input.terms ?? null), input.termsHash ?? null],
+        input.rated !== false, JSON.stringify(input.timeControl), fen, base,
+        JSON.stringify(input.terms ?? null), input.termsHash ?? null],
     );
     if (input.challengeId) {
       await tx.query(
@@ -135,6 +139,7 @@ export class GameService {
     );
     await audit(tx, 'game.created', 'game', gameId, {
       whiteId: input.whiteId, blackId: input.blackId, mode: input.mode,
+      rated: input.rated !== false,
       timeControl: input.timeControl, stakeCents: input.terms?.stakeCents ?? 0,
     });
     const snapshot = await this.snapshotFromTx(tx, gameId, input.whiteId);
@@ -206,6 +211,7 @@ export class GameService {
       version: Number(game.version),
       status: game.status as GameSnapshot['status'],
       mode: game.mode as GameSnapshot['mode'],
+      rated: game.rated !== false,
       fen: game.current_fen,
       initialFen: game.initial_fen,
       pgn: game.pgn,
@@ -272,7 +278,7 @@ export class GameService {
       const pgn = pgnWithHeaders(chess, {
         White: (await this.username(tx, game.white_id)), Black: (await this.username(tx, game.black_id)),
         Date: new Date(game.started_at).toISOString().slice(0, 10).replace(/-/g, '.'),
-        Event: 'UniChess rated game', Site: 'UniChess',
+        Event: game.rated === false ? 'UniChess casual game' : 'UniChess rated game', Site: 'UniChess',
       });
       await tx.query(
         `INSERT INTO moves (game_id, ply, san, uci, fen_after, color, by_user_id, clock_ms, client_nonce)
@@ -440,7 +446,9 @@ export class GameService {
        WHERE id = $1`,
       [gameId, status, result, termination],
     );
-    if (status === 'finished' && result !== 'void') await this.updateRatings(tx, game, result);
+    // A casual game is settled, recorded and audited exactly like a rated one;
+    // only the rating transfer is skipped.
+    if (status === 'finished' && result !== 'void' && game.rated !== false) await this.updateRatings(tx, game, result);
     if (game.tournament_id && status === 'finished') {
       const whitePoints = result === 'white' ? 2 : result === 'draw' ? 1 : 0;
       const blackPoints = result === 'black' ? 2 : result === 'draw' ? 1 : 0;
@@ -487,11 +495,11 @@ export class GameService {
     const periods = await tx.query<Row>(
       `SELECT user_id, COUNT(*)::int AS n FROM (
          SELECT white_id AS user_id FROM games
-          WHERE status = 'finished' AND id <> $2 AND white_id = ANY($1)
+          WHERE status = 'finished' AND id <> $2 AND white_id = ANY($1) AND rated
             AND ended_at >= date_trunc('month', now())
          UNION ALL
          SELECT black_id FROM games
-          WHERE status = 'finished' AND id <> $2 AND black_id = ANY($1)
+          WHERE status = 'finished' AND id <> $2 AND black_id = ANY($1) AND rated
             AND ended_at >= date_trunc('month', now())
        ) period_games GROUP BY user_id`,
       [[String(game.white_id), String(game.black_id)], game.id],

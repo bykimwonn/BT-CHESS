@@ -96,7 +96,9 @@ async function register(page, base, username, email, options = {}) {
   if (options.shareTimezone) await page.getByRole('checkbox', { name: /Share my local timezone/i }).check();
   await page.getByRole('checkbox', { name: 'Accept terms' }).check();
   await page.locator('button[type="submit"]').click();
-  await page.waitForURL('**/play', { timeout: 20_000 });
+  // Signing in or registering lands on the dashboard; the lobby is a page you
+  // navigate to.
+  await page.getByTestId('dashboard-greeting').waitFor({ timeout: 20_000 });
 }
 
 async function ensureKeyboardMode(page) {
@@ -208,7 +210,9 @@ async function run() {
     const userB = `BrowserB${Date.now().toString().slice(-6)}`;
     await register(pageA, base, userA, `${userA.toLowerCase()}@example.com`, { country: 'ZW', shareCountry: true, shareTimezone: true });
     await register(pageB, base, userB, `${userB.toLowerCase()}@example.com`, { country: 'JP', shareCountry: true, shareTimezone: true });
-    check('two accounts registered through the real UI', pageA.url().includes('/play') && pageB.url().includes('/play'));
+    check('two accounts registered through the real UI and landed on the dashboard',
+      new URL(pageA.url()).pathname === '/' && new URL(pageB.url()).pathname === '/',
+      { a: pageA.url(), b: pageB.url() });
     const [sessionA, sessionB] = await Promise.all([
       pageA.evaluate(async () => (await fetch('/api/auth/session')).text()),
       pageB.evaluate(async () => (await fetch('/api/auth/session')).text()),
@@ -217,7 +221,32 @@ async function run() {
     const zoneA = await pageA.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
     const zoneB = await pageB.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
     check('browser sessions use different international timezones', zoneA !== zoneB, { zoneA, zoneB });
-    check('Play screen repeats the explicit mode choice', await pageA.getByTestId('mode-choice-cards').isVisible());
+    // The dashboard is the same three jobs, above the fold, for a signed-in player.
+    const dashboardCopy = await pageA.locator('body').innerText();
+    check('dashboard greets the player above one create card and one live lobby',
+      await pageA.getByTestId('dashboard-greeting').isVisible()
+      && (await pageA.getByTestId('create-game').count()) === 1
+      && (await pageA.getByTestId('open-challenges').count()) === 1);
+    check('dashboard carries no duplicate stake card or dead bet-link button',
+      !/\$9\.50/.test(dashboardCopy) && !/Staked matches/.test(dashboardCopy)
+      && !/Create bet link/.test(dashboardCopy) && !/Pick a stake/.test(dashboardCopy),
+      { head: dashboardCopy.slice(0, 600) });
+
+    // The lobby is three jobs now: create, accept, quick match. The old
+    // marketing cards with frozen $5/$10/$9.50 arithmetic are gone.
+    for (const page of [pageA, pageB]) {
+      await page.goto(`${base}/play`, { waitUntil: 'domcontentloaded' });
+      await page.getByTestId('quick-match').waitFor({ timeout: 15_000 });
+    }
+    check('/play shows one create surface, one live feed and one quick-match panel',
+      await pageA.getByTestId('create-game').isVisible()
+      && await pageA.getByTestId('open-challenges').isVisible()
+      && await pageA.getByTestId('quick-match').isVisible());
+    const playCopy = await pageA.locator('body').innerText();
+    check('/play shows no duplicate stake marketing card',
+      !/\$9\.50/.test(playCopy) && !/Play for Stakes/.test(playCopy) && !/Open the pot calculator/.test(playCopy)
+      && !/Paid competitions are disabled/.test(playCopy),
+      { head: playCopy.slice(0, 600) });
     const providerStatus = await pageA.evaluate(async () => (await fetch('/api/status')).json());
     check('real-money play stays refused by the server, not by the button', providerStatus.realMoneyEnabled === false);
     check('free chess is independent of configured payment providers',
@@ -227,14 +256,12 @@ async function run() {
     check('both browsers are ready to use authenticated HTTP game and matchmaking APIs', true);
 
     // Private invitation must work in a different authenticated browser session.
-    await pageA.getByRole('button', { name: /Create challenge/i }).first().click();
-    const privateDialog = pageA.getByRole('dialog', { name: 'Create a challenge' });
-    await privateDialog.waitFor();
-    await privateDialog.getByRole('button', { name: 'private', exact: true }).click();
-    await privateDialog.locator('button.btn-primary').click();
-    const inviteDialog = pageA.getByRole('dialog', { name: 'Private invitation ready' });
-    await inviteDialog.waitFor();
-    const inviteUrl = await inviteDialog.locator('input').inputValue();
+    const createCard = pageA.getByTestId('create-game');
+    await createCard.getByRole('button', { name: /Invite link/i }).click();
+    await createCard.getByRole('button', { name: 'Create invite link' }).click();
+    const postedCard = pageA.getByTestId('create-game-posted');
+    await postedCard.waitFor({ timeout: 15_000 });
+    const inviteUrl = await postedCard.locator('input[aria-label="Invitation link"]').inputValue();
     // Invites are shared as the short /c/<token> form; the long /challenge/<id>
     // route is kept only for internal links.
     check('shareable private invitation generated', /\/c\/[A-Za-z0-9_-]{20,}$/.test(inviteUrl), { inviteUrl });
@@ -246,30 +273,33 @@ async function run() {
       throw new Error(`Invite page did not show creator ${userA}: ${(await pageB.locator('body').innerText()).slice(0, 1200)}`);
     }
     check('private invitation works across devices/sessions', true);
-    await inviteDialog.getByRole('button', { name: 'Done' }).click();
+    await pageA.getByRole('button', { name: 'Create another' }).click();
+    await pageA.getByTestId('create-game').waitFor();
 
-    await pageA.getByRole('button', { name: /Create challenge/i }).first().click();
-    const dialog = pageA.getByRole('dialog', { name: 'Create a challenge' });
-    await dialog.waitFor();
-    await dialog.getByRole('button', { name: 'open', exact: true }).click();
-    await dialog.locator('button.btn-primary').click();
-    await pageA.locator('.challenge-card').filter({ hasText: 'open' }).first().waitFor({ timeout: 10_000 });
-    check('open challenge created through the UI', await pageA.locator('.challenge-card').count() > 0);
+    // The same card posts to the public lobby once the visibility is switched back.
+    await pageA.getByTestId('create-game').getByRole('button', { name: /Public lobby/i }).click();
+    await pageA.getByTestId('create-game').getByRole('button', { name: 'Post challenge' }).click();
+    await pageA.getByTestId('create-game-posted').waitFor({ timeout: 15_000 });
+    check('open challenge created through the UI', (await pageA.getByTestId('create-game-posted').innerText()).includes('Challenge posted'));
 
     await pageB.goto(`${base}/play`, { waitUntil: 'domcontentloaded' });
-    await pageB.getByRole('button', { name: /Refresh/i }).click();
-    const card = pageB.locator('.challenge-card').filter({ hasText: 'open' }).filter({ hasText: userA }).first();
+    const card = pageB.getByTestId('challenge-row').filter({ hasText: userA }).first();
     try {
-      await card.waitFor({ timeout: 10_000 });
+      // The feed polls itself; there is no manual refresh button to click.
+      await card.waitFor({ timeout: 20_000 });
     } catch (error) {
       const api = await pageB.evaluate(async () => (await fetch('/api/challenges')).text());
       throw new Error(`Challenge not visible on page B. API: ${api.slice(0, 1000)}; body: ${(await pageB.locator('body').innerText()).slice(0, 1200)}`);
     }
+    check('open challenge reached the second browser through the live feed', true);
+    // A free challenge is accepted in one tap, with no terms modal.
     await card.getByRole('button', { name: 'Accept' }).click();
-    const acceptDialog = pageB.getByRole('dialog', { name: 'Accept challenge' });
-    await acceptDialog.waitFor();
-    await acceptDialog.getByRole('button', { name: /Accept and play/i }).click();
-    await pageB.waitForURL('**/game/**', { timeout: 20_000 });
+    try {
+      await pageB.waitForURL('**/game/**', { timeout: 20_000 });
+    } catch (error) {
+      const api = await pageB.evaluate(async () => (await fetch('/api/challenges')).text());
+      throw new Error(`Accept did not open a game. API: ${api.slice(0, 800)}; body: ${(await pageB.locator('body').innerText()).slice(0, 800)}`);
+    }
     await pageA.waitForURL('**/game/**', { timeout: 20_000 });
     const gameId = pageB.url().split('/game/')[1].split(/[?#]/)[0];
     check('challenge acceptance opened a live game for both users', pageA.url().includes(`/game/${gameId}`) && pageB.url().includes(`/game/${gameId}`));
@@ -332,6 +362,8 @@ async function run() {
     check('real-money competitions are visibly disabled', true);
 
     await whitePage.goto(`${base}/analysis`, { waitUntil: 'domcontentloaded' });
+    // The analysis tools live in tabs; the engine panel is the Engine tab.
+    await whitePage.getByRole('tab', { name: 'Engine' }).click();
     await whitePage.getByRole('button', { name: /Analyse position/i }).click();
     let browserWorkerResult = true;
     const bestMoveVisible = () => {

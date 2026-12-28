@@ -68,3 +68,25 @@ export function validateAgeAttestation(input: AgeAttestationInput): AgeAttestati
 
   return { ok: true, birthDate, age };
 }
+
+export interface AttestationContext {
+  status: string;
+  ageVerified: boolean;
+}
+
+/**
+ * What stops a declaration from being recorded.
+ *
+ * Note what is *not* here: email verification. It was a prerequisite once, and
+ * it made the free path useless for exactly the people who need it — an account
+ * whose verification mail never arrived could not declare its age and could not
+ * do anything else either, so the only way forward was an operator. Free play
+ * has nothing at stake, so the declaration only needs an active account and an
+ * age that is not already verified from real evidence.
+ */
+export function attestationBlockers(context: AttestationContext): string[] {
+  const blockers: string[] = [];
+  if (context.status !== 'active') blockers.push('An active account is required');
+  if (context.ageVerified) blockers.push('Your age is already verified from a provider record; no declaration is needed.');
+  return blockers;
+}

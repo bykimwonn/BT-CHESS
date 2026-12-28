@@ -71,7 +71,7 @@ export function VerificationPanel({
       detail: providerConfigured
         ? 'Checked automatically by the identity provider from your verified document. A self-declared date is never accepted as proof of identity.'
         : ageAttested
-          ? 'You declared a date of birth and the server found you over the threshold. That is an attestation, not an identity check — it does not unlock money features.'
+          ? `You declared ${steps?.ageAttestedAt ? new Date(steps.ageAttestedAt).toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'a date of birth'} and the server found you over the threshold. That is an attestation, not an identity check — it does not unlock money features.`
           : 'No identity provider is funded on this deployment. Declare your date of birth instead — free, instant, and clearly marked as unverified. Free chess does not depend on it either way.',
       action: 'provider',
       cta: ageVerified ? 'Verified'
@@ -209,6 +209,12 @@ export function VerificationPanel({
                     onChange={(event) => setAttestDate(event.target.value)}
                   />
                 </label>
+                {!emailVerified && (
+                  <p className="tiny muted" style={{ marginTop: 0 }}>
+                    Your email address is not confirmed yet. That does not block this declaration — confirm it later
+                    from this page so password recovery keeps working.
+                  </p>
+                )}
                 {attestError && <div className="alert alert-warning">{attestError}</div>}
                 <button
                   className="btn btn-primary btn-sm"

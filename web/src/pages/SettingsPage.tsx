@@ -262,7 +262,7 @@ export function SettingsPage() {
             <label className="field"><span className="field-label">Year of birth (optional)</span>
               <input className="input" inputMode="numeric" maxLength={4} value={profile.birthYear} placeholder="1998"
                 onChange={(e) => setProfile((p) => ({ ...p, birthYear: e.target.value.replace(/\D/g, '').slice(0, 4) }))} />
-              <span className="field-hint">Enter a four-digit year from 1900 through {new Date().getUTCFullYear()}, or leave blank. Used only for FIDE's junior coefficient; never shown publicly.</span></label>
+              <span className="field-hint">Enter a four-digit year from 1900 through {new Date().getUTCFullYear()}, or leave blank. Used only for FIDE's junior coefficient; never shown publicly. This is <strong>not</strong> a verification step — your 18+ declaration belongs under the Verification tab.</span></label>
             <button className="btn btn-primary" onClick={() => void saveProfile()} disabled={busy}>Save profile</button>
             <hr />
             <h3>Mobile-money details</h3>

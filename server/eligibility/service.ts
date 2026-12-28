@@ -5,7 +5,7 @@ import { adminAction, audit, notify } from '../services/audit.js';
 import { badRequest, forbidden, notFound, unavailable } from '../services/errors.js';
 import { uuid } from '../services/ids.js';
 import { kycSettings } from '../kyc/config.js';
-import { validateAgeAttestation } from './attestation.js';
+import { attestationBlockers, validateAgeAttestation } from './attestation.js';
 import {
   GLOBAL_POLICY, UNDISCLOSED_COUNTRY, countryName,
 } from '../../shared/countries.js';
@@ -363,13 +363,11 @@ export class EligibilityService {
     const settings = kycSettings();
     const row = await this.userRow(userId);
     if (!row) throw notFound('Account not found');
-    if (String(row.status) !== 'active') throw badRequest('An active account is required');
-    if (!row.email_verified) {
-      throw badRequest('Verify your email address first — that is what makes the declaration attributable to you.');
-    }
-    if (row.age_verified) {
-      throw badRequest('Your age is already verified from a provider record; no declaration is needed.');
-    }
+    const blockers = attestationBlockers({
+      status: String(row.status),
+      ageVerified: Boolean(row.age_verified),
+    });
+    if (blockers.length) throw badRequest(blockers[0]!);
 
     const verdict = validateAgeAttestation({
       birthDate: input.birthDate,
@@ -389,6 +387,7 @@ export class EligibilityService {
         threshold: settings.ageThreshold,
         source: 'self_declaration',
         verification: false,
+        emailVerified: Boolean(row.email_verified),
       }, { type: 'user', id: userId });
     });
     this.log.info(

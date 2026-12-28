@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateAgeAttestation } from '../../server/eligibility/attestation.js';
+import { attestationBlockers, validateAgeAttestation } from '../../server/eligibility/attestation.js';
 
 const now = new Date('2026-12-27T00:00:00Z');
 
@@ -46,4 +46,15 @@ test('garbage, future and implausible dates are rejected', () => {
     assert.equal(verdict.ok, false, `${birthDate} must be refused`);
     if (!verdict.ok) assert.equal(verdict.reason, reason, `${birthDate} reason`);
   }
+});
+
+test('an unverified email never blocks the free declaration', () => {
+  // A real account whose confirmation mail never arrived could not declare, and
+  // had no other way forward: the free path must not depend on mail delivery.
+  assert.deepEqual(attestationBlockers({ status: 'active', ageVerified: false }), []);
+});
+
+test('the declaration is refused only for an inactive account or an already-verified age', () => {
+  assert.match(attestationBlockers({ status: 'suspended', ageVerified: false }).join(' '), /active account/i);
+  assert.match(attestationBlockers({ status: 'active', ageVerified: true }).join(' '), /already verified/i);
 });

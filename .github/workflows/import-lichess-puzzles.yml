@@ -63,14 +63,32 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /tmp/lichess_db_puzzle.csv.zst
-          key: lichess-puzzle-dump-v1
+          key: lichess-puzzle-dump-v2
 
       - name: Download the Lichess open puzzle database (CC0)
         if: steps.dump.outputs.cache-hit != 'true'
         run: |
-          curl -fsSL --retry 3 --retry-delay 5 \
-            -o /tmp/lichess_db_puzzle.csv.zst \
-            https://database.lichess.org/lichess_db_puzzle.csv.zst
+          set +e
+          url=https://database.lichess.org/lichess_db_puzzle.csv.zst
+          # A browser-ish UA and an explicit Accept keep CDN edges from answering
+          # with a challenge page that still carries a 2xx status.
+          curl -sSL --retry 3 --retry-delay 5 --max-time 1800 \
+            -A 'Mozilla/5.0 (compatible; rookstone-arena-import/1.0)' \
+            -H 'Accept: application/octet-stream,*/*' \
+            -D /tmp/dump.headers \
+            -o /tmp/lichess_db_puzzle.csv.zst "$url"
+          status=$?
+          size=$(stat -c%s /tmp/lichess_db_puzzle.csv.zst 2>/dev/null || echo 0)
+          magic=$(head -c 4 /tmp/lichess_db_puzzle.csv.zst | od -An -tx1 | tr -d ' \n')
+          echo "curl=$status size=$size magic=$magic"
+          head -5 /tmp/dump.headers || true
+          # zstd frames begin 28 b5 2f fd; anything else is not the archive.
+          if [ "$status" -ne 0 ] || [ "$size" -lt 50000000 ] || [ "$magic" != "28b52ffd" ]; then
+            echo "::error::Lichess dump was not fetched as zstd (curl=$status size=$size magic=$magic url=$url)"
+            head -5 /tmp/dump.headers | sed 's/^/::error:: header: /'
+            head -c 300 /tmp/lichess_db_puzzle.csv.zst | tr -d '\0' | head -5 | sed 's/^/::error:: body: /'
+            exit 1
+          fi
           ls -lh /tmp/lichess_db_puzzle.csv.zst
 
       - name: Import curated puzzles

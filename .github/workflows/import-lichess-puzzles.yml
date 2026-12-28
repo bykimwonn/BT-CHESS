@@ -6,6 +6,12 @@ name: Import Lichess puzzles
 # URL supplied as a repository secret.
 
 on:
+  # A push that touches this marker file runs the same import. It exists so the
+  # import can be started from a terminal or by the assistant when the mobile
+  # Actions page is awkward; the manual button below stays the normal route.
+  push:
+    paths:
+      - 'run-import.trigger'
   workflow_dispatch:
     inputs:
       target:
@@ -73,7 +79,7 @@ jobs:
         run: |
           npx tsx scripts/import-lichess-puzzles.ts \
             --file /tmp/lichess_db_puzzle.csv.zst \
-            --target "${{ inputs.target }}" \
+            --target "${{ inputs.target || '4000' }}" \
             ${{ inputs.dry_run && '--dry-run' || '' }}
 
       - name: Summary
@@ -82,7 +88,7 @@ jobs:
           {
             echo "### Lichess puzzle import"
             echo ""
-            echo "- Target: **${{ inputs.target }}**"
+            echo "- Target: **${{ inputs.target || '4000' }}**"
             echo "- Mode: **${{ inputs.dry_run && 'dry run (no writes)' || 'write' }}**"
             echo "- Dump: ${{ steps.dump.outputs.cache-hit == 'true' && 'restored from cache' || 'downloaded' }}"
             echo ""

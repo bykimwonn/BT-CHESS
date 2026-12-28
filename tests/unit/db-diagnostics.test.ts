@@ -166,18 +166,27 @@ test('a correct connection string produces no fatal problems', () => {
 test('pool timeouts are bounded so a dead database cannot hang a deploy', () => {
   const options = poolOptions('postgresql://postgres:pw@db.example.supabase.co:5432/postgres?sslmode=require');
   assert.equal(options.connectionTimeoutMillis, 10_000, 'node-postgres defaults to waiting forever');
-  assert.equal(options.statement_timeout, 30_000);
   assert.equal(options.query_timeout, 30_000);
+  // `statement_timeout` is a server startup parameter; a pooler may reject it and
+  // fail the connection, which is a worse outage than the hang it prevents.
+  assert.equal((options as Record<string, unknown>).statement_timeout, undefined);
   assert.equal(options.application_name, 'rookstone-arena');
   assert.deepEqual(options.ssl, { rejectUnauthorized: true });
 });
 
-test('TLS is on for a remote host even when sslmode is missing, and off only when asked', () => {
+test('TLS follows the URL exactly, and a missing sslmode is warned about rather than guessed', () => {
+  // Forcing TLS on a remote host without sslmode broke the Vercel deployment:
+  // the connection failed before any query was sent. The URL decides.
   const remoteNoMode = poolOptions('postgresql://postgres:pw@aws-0-eu-central-1.pooler.supabase.com:5432/postgres');
-  assert.deepEqual(remoteNoMode.ssl, { rejectUnauthorized: true }, 'a remote host must not connect in plaintext');
+  assert.equal(remoteNoMode.ssl, undefined);
+  assert.match(
+    describeDatabaseTarget('postgresql://postgres.pw@aws-0-eu-central-1.pooler.supabase.com:5432/postgres').warnings.join(' '),
+    /without sslmode=require/,
+    'the operator still gets told TLS is off',
+  );
 
-  const local = poolOptions('postgresql://postgres:pw@localhost:5432/postgres');
-  assert.equal(local.ssl, undefined);
+  const required = poolOptions('postgresql://postgres:pw@db.example.supabase.co:5432/postgres?sslmode=require');
+  assert.deepEqual(required.ssl, { rejectUnauthorized: true });
 
   const disabled = poolOptions('postgresql://postgres:pw@db.example.supabase.co:5432/postgres?sslmode=disable');
   assert.equal(disabled.ssl, undefined);

@@ -81,9 +81,6 @@ class PGliteDatabase implements Database {
 
 let instance: Database | null = null;
 
-const isLocalHost = (hostname: string): boolean =>
-  hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname.endsWith('.local');
-
 /**
  * Pool settings, exported so the timeouts can be asserted in a unit test.
  *
@@ -103,14 +100,13 @@ export function poolOptions(url: string): pg.PoolConfig {
     // Unparseable URLs are rejected before the pool is built; keep defaults.
   }
 
-  const tlsOff = sslmode === 'disable';
-  const explicitTls = sslmode !== null && sslmode !== 'disable';
-  // Supabase (and any remote host) always needs TLS; the previous behaviour only
-  // enabled it when the URL said sslmode=require, so a URL missing that parameter
-  // silently connected in plaintext and was refused.
-  const remote = hostname !== '' && !isLocalHost(hostname);
-  const ssl = tlsOff ? undefined
-    : explicitTls || remote ? { rejectUnauthorized: /^(require|verify-ca|verify-full)$/.test(sslmode ?? 'require') } : undefined;
+  // TLS is enabled exactly when the URL asks for it. Forcing it for remote hosts
+  // without an explicit sslmode broke production once: the connection failed
+  // before a single query was sent, and the diagnostics only warned. The warning
+  // stays (`describeDatabaseTarget`), the behaviour does not guess.
+  const ssl = sslmode !== null && sslmode !== 'disable'
+    ? { rejectUnauthorized: /^(require|verify-ca|verify-full)$/.test(sslmode) }
+    : undefined;
 
   return {
     connectionString: url,
@@ -118,9 +114,11 @@ export function poolOptions(url: string): pg.PoolConfig {
     // keep each warm Vercel function's pool deliberately small.
     max: Number(process.env.DB_POOL_SIZE ?? (process.env.VERCEL ? 2 : 12)),
     connectionTimeoutMillis: Number(process.env.DB_CONNECT_TIMEOUT_MS ?? 10_000),
-    // A statement that never returns must not pin a request (or a deploy) forever.
-    statement_timeout: Number(process.env.DB_STATEMENT_TIMEOUT_MS ?? 30_000),
-    query_timeout: Number(process.env.DB_STATEMENT_TIMEOUT_MS ?? 30_000),
+    // Client-side only: node-postgres cancels a query that outlives this and
+    // rejects the promise. Deliberately NOT `statement_timeout`, which pg sends
+    // as a *startup parameter* — a pooler that rejects unknown parameters fails
+    // the connection outright, which is worse than the hang it would prevent.
+    query_timeout: Number(process.env.DB_QUERY_TIMEOUT_MS ?? 30_000),
     idleTimeoutMillis: 30_000,
     application_name: 'rookstone-arena',
     ssl,

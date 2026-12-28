@@ -81,19 +81,56 @@ class PGliteDatabase implements Database {
 
 let instance: Database | null = null;
 
+/**
+ * Pool settings, exported so the timeouts can be asserted in a unit test.
+ *
+ * Every one of these exists because a real deploy hung: `connectionTimeoutMillis`
+ * defaults to 0 (wait forever) in node-postgres, so a pooler that accepts TCP and
+ * never answers turns a bad DATABASE_URL into a 15-minute platform timeout with
+ * no error at all. Bounding the attempt turns that into a one-line diagnosis.
+ */
+export function poolOptions(url: string): pg.PoolConfig {
+  let hostname = '';
+  let sslmode: string | null = null;
+  try {
+    const parsed = new URL(url);
+    hostname = parsed.hostname;
+    sslmode = parsed.searchParams.get('sslmode');
+  } catch {
+    // Unparseable URLs are rejected before the pool is built; keep defaults.
+  }
+
+  // TLS is enabled exactly when the URL asks for it. Forcing it for remote hosts
+  // without an explicit sslmode broke production once: the connection failed
+  // before a single query was sent, and the diagnostics only warned. The warning
+  // stays (`describeDatabaseTarget`), the behaviour does not guess.
+  const ssl = sslmode !== null && sslmode !== 'disable'
+    ? { rejectUnauthorized: /^(require|verify-ca|verify-full)$/.test(sslmode) }
+    : undefined;
+
+  return {
+    connectionString: url,
+    // Serverless instances are short-lived and multiply across concurrent requests;
+    // keep each warm Vercel function's pool deliberately small.
+    max: Number(process.env.DB_POOL_SIZE ?? (process.env.VERCEL ? 2 : 12)),
+    connectionTimeoutMillis: Number(process.env.DB_CONNECT_TIMEOUT_MS ?? 10_000),
+    // Client-side only: node-postgres cancels a query that outlives this and
+    // rejects the promise. Deliberately NOT `statement_timeout`, which pg sends
+    // as a *startup parameter* — a pooler that rejects unknown parameters fails
+    // the connection outright, which is worse than the hang it would prevent.
+    query_timeout: Number(process.env.DB_QUERY_TIMEOUT_MS ?? 30_000),
+    idleTimeoutMillis: 30_000,
+    application_name: 'rookstone-arena',
+    ssl,
+  };
+}
+
 export async function openDatabase(options: { databaseUrl?: string; driver?: 'postgres' | 'pglite'; pgliteDir?: string } = {}): Promise<Database> {
   const driver = options.driver ?? (options.databaseUrl ? 'postgres' : env.dbDriver);
   if (driver === 'postgres') {
     const url = options.databaseUrl ?? env.databaseUrl;
     if (!url) throw new Error('DATABASE_URL is required for the postgres driver');
-    const pool = new pg.Pool({
-      connectionString: url,
-      // Serverless instances are short-lived and multiply across concurrent requests;
-      // keep each warm Vercel function's pool deliberately small.
-      max: Number(process.env.DB_POOL_SIZE ?? (process.env.VERCEL ? 2 : 12)),
-      ssl: /sslmode=require/.test(url) ? { rejectUnauthorized: true } : undefined,
-    });
-    return new PgDatabase(pool);
+    return new PgDatabase(new pg.Pool(poolOptions(url)));
   }
   return PGliteDatabase.open(options.pgliteDir ?? env.pgliteDir);
 }

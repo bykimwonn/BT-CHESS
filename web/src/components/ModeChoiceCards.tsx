@@ -6,6 +6,12 @@ import { api } from '../lib/api';
 import { useAuth } from '../app/AuthProvider';
 import { Icon } from './Icon';
 
+/**
+ * Two doors, side by side, staked first: one tap to a stake ladder, one tap to a
+ * free board. The staked door never dead-ends — when real money is closed the
+ * same door opens the demo-stakes lobby and the real-money gate is explained
+ * instead of the button being disabled.
+ */
 export function ModeChoiceCards({ compact = false }: { compact?: boolean }) {
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -13,6 +19,7 @@ export function ModeChoiceCards({ compact = false }: { compact?: boolean }) {
   const eligibility = useQuery({ queryKey: ['eligibility'], queryFn: () => api<EligibilityView>('/eligibility'), staleTime: 60_000 });
 
   const moneyAllowed = !!status.data?.realMoneyEnabled && !!eligibility.data?.moneyMatches.allowed;
+  const demoStakes = status.data?.mode === 'test';
   const jurisdiction = eligibility.data?.verifiedEligibilityJurisdiction
     ? countryName(eligibility.data.verifiedEligibilityJurisdiction)
     : eligibility.data?.countryOfResidence && eligibility.data.countryOfResidence !== 'ZZ'
@@ -23,6 +30,58 @@ export function ModeChoiceCards({ compact = false }: { compact?: boolean }) {
 
   return (
     <section className={`mode-choice-grid ${compact ? 'mode-choice-compact' : ''}`} aria-label="Choose how to play" data-testid="mode-choice-cards">
+      <article className="card mode-card mode-money mode-card-primary">
+        <div className="mode-card-head">
+          <span className="feature-icon feature-icon-gold"><Icon name="trophy" size={22} /></span>
+          <span className={`pill ${moneyAllowed ? 'pill-success' : demoStakes ? 'pill' : 'pill-warning'}`}>
+            {moneyAllowed ? 'Real money live' : demoStakes ? 'Demo stakes' : 'Preview only'}
+          </span>
+        </div>
+        <h2>Play for Stakes</h2>
+        <p className="soft">
+          Head-to-head matches with both stakes held in escrow by the server. You see the pot, the 5% fee
+          and the exact winner payout before anyone accepts.
+        </p>
+        <div className="mode-pot-preview" aria-label="Example pot for a $5 match">
+          <span><em>Your stake</em><strong>$5.00</strong></span>
+          <span><em>Opponent</em><strong>$5.00</strong></span>
+          <span><em>Pot</em><strong>$10.00</strong></span>
+          <span><em>Fee 5%</em><strong>$0.50</strong></span>
+          <span className="mode-pot-winner"><em>Winner gets</em><strong>$9.50</strong></span>
+        </div>
+        <ul className="small soft">
+          <li><Icon name="check" size={14} /> Stakes from USD $0.50 per player, whole-dollar buttons.</li>
+          <li><Icon name="check" size={14} /> Hashed terms: time control, stake, colour and fee.</li>
+          <li><Icon name="check" size={14} /> Exactly-once audited settlement; a cancelled match refunds both sides.</li>
+        </ul>
+        {!moneyAllowed && (
+          <div className="alert alert-warning" style={{ padding: '.65rem .8rem' }}>
+            <strong>Real money is closed here.</strong>
+            <div className="tiny muted">
+              {user ? jurisdiction : 'Sign in to check your verified jurisdiction.'} You can still run the full
+              pot arithmetic and play demo stakes now — the API refuses cash play until licensing, age and
+              payment approvals are verified.
+            </div>
+            {blockers.length > 0 || platformBlockers.length > 0 ? (
+              <details style={{ marginTop: '.4rem' }}>
+                <summary className="tiny">Why real money is unavailable</summary>
+                <ul className="tiny" style={{ margin: '.35rem 0 0', paddingLeft: '1.1rem' }}>
+                  {[...new Set([...platformBlockers, ...blockers])].slice(0, 5).map((blocker) => <li key={blocker}>{blocker}</li>)}
+                </ul>
+              </details>
+            ) : null}
+          </div>
+        )}
+        <button className="btn btn-primary btn-block btn-stakes" onClick={() => navigate('/play?mode=stakes')}
+          data-testid="play-stakes-button">
+          <Icon name="trophy" size={17} /> Play for stakes
+        </button>
+        <button className="btn btn-ghost btn-block" style={{ marginTop: '.4rem' }}
+          onClick={() => navigate('/competitions#fee-calculator')}>
+          <Icon name="wallet" size={16} /> Open the pot calculator
+        </button>
+      </article>
+
       <article className="card mode-card mode-free">
         <div className="mode-card-head">
           <span className="feature-icon"><Icon name="board" size={22} /></span>
@@ -35,44 +94,12 @@ export function ModeChoiceCards({ compact = false }: { compact?: boolean }) {
           <li><Icon name="check" size={14} /> Casual, rated, tournaments and all time controls.</li>
           <li><Icon name="check" size={14} /> Play immediately — payment services are never required.</li>
         </ul>
-        <button className="btn btn-primary btn-block" onClick={() => navigate('/play?mode=free')} data-testid="play-free-button">
-          <Icon name="play" size={17} /> Play free chess
+        <button className="btn btn-outline btn-block" onClick={() => navigate('/play?mode=free')} data-testid="play-free-button">
+          <Icon name="play" size={17} /> Play free
         </button>
-      </article>
-
-      <article className="card mode-card mode-money">
-        <div className="mode-card-head">
-          <span className="feature-icon"><Icon name="trophy" size={22} /></span>
-          <span className={`pill ${moneyAllowed ? 'pill-success' : 'pill-danger'}`}>{moneyAllowed ? 'Eligible' : 'Unavailable'}</span>
-        </div>
-        <h2>Play for Stakes</h2>
-        <p className="soft">Optional, voluntary USD-cent matches. Both players must accept identical hashed terms.</p>
-        <ul className="small soft">
-          <li><Icon name="check" size={14} /> Stakes from USD $0.50 per player, only where lawful.</li>
-          <li><Icon name="check" size={14} /> Pot, fee and exact winner payout before confirmation.</li>
-          <li><Icon name="check" size={14} /> Atomic reservation and exactly-once audited settlement.</li>
-        </ul>
-        <div className="alert alert-warning" style={{ padding: '.65rem .8rem' }}>
-          <strong>Eligibility:</strong> {user ? jurisdiction : 'Sign in to check your verified jurisdiction.'}
-          <div className="tiny muted">A selected country or IP address never overrides a server policy.</div>
-          {!moneyAllowed && (blockers.length > 0 || platformBlockers.length > 0) && (
-            <details style={{ marginTop: '.4rem' }}>
-              <summary className="tiny">Why unavailable</summary>
-              <ul className="tiny" style={{ margin: '.35rem 0 0', paddingLeft: '1.1rem' }}>
-                {[...new Set([...platformBlockers, ...blockers])].slice(0, 5).map((blocker) => <li key={blocker}>{blocker}</li>)}
-              </ul>
-            </details>
-          )}
-        </div>
-        <button className="btn btn-primary btn-block" onClick={() => navigate('/play?mode=stakes')} data-testid="play-money-button">
-          <Icon name="trophy" size={17} /> Preview stakes
-        </button>
-        {!moneyAllowed && <p className="tiny muted">Preview is available; the server will block any entry unless current eligibility and platform authorization checks pass.</p>}
-        {status.data?.mode === 'test' && (
-          <div className="tiny muted" style={{ marginTop: '.5rem' }}>
-            Internal test mode uses clearly labelled non-withdrawable credits. It is not real money.
-          </div>
-        )}
+        <p className="tiny muted" style={{ marginBottom: 0 }}>
+          Free chess is not a trial: it never asks for a wallet, and a free result is rated the same way.
+        </p>
       </article>
     </section>
   );

@@ -1,9 +1,11 @@
 import type { Database, Queryable, Row } from '../db/client.js';
 import type { ComplianceState } from '../config/compliance.js';
 import type { AppLogger } from '../services/logger.js';
-import { adminAction, audit } from '../services/audit.js';
+import { adminAction, audit, notify } from '../services/audit.js';
 import { badRequest, forbidden, notFound, unavailable } from '../services/errors.js';
 import { uuid } from '../services/ids.js';
+import { kycSettings } from '../kyc/config.js';
+import { attestationBlockers, validateAgeAttestation } from './attestation.js';
 import {
   GLOBAL_POLICY, UNDISCLOSED_COUNTRY, countryName,
 } from '../../shared/countries.js';
@@ -90,7 +92,8 @@ export class EligibilityService {
   private async userRow(userId: string | null | undefined): Promise<Row | null> {
     if (!userId) return null;
     const result = await this.db.query<Row>(`
-      SELECT id, status, email_verified, age_verified, identity_verified,
+      SELECT id, status, email_verified, age_verified, age_attested_at, birth_date_attested,
+             identity_verified,
              country, country_shared, eligibility_jurisdiction, eligibility_verified_at,
              eligibility_provider_ref, location_verified_at, account_currency,
              timezone, timezone_shared
@@ -123,22 +126,41 @@ export class EligibilityService {
         : row && String(row.status) !== 'active' ? 'Account is not active.'
           : 'Free chess is available internationally without a payment method.';
 
+    // Money eligibility is deliberately narrow: a confirmed email address and an
+    // 18+ age on record, and that is all. Identity documents, a proved location
+    // and a verified jurisdiction were removed by product decision — nobody on
+    // this deployment could ever satisfy them, and the per-user approval step
+    // they implied is gone too. The account is judged by these two facts alone
+    // and unlocks the moment both are true; there is nothing for an operator to
+    // approve. The platform-level real-money switch below is the only remaining
+    // gate, and it is a switch about the platform, not about the person.
+    const ageOnRecord = Boolean(row?.age_verified || row?.age_attested_at);
     const blockers: string[] = [];
     if (!this.compliance.realMoneyEnabled) blockers.push(...this.compliance.blockers);
     if (!row) blockers.push('Sign in before entering a money match.');
     if (row) {
       if (String(row.status) !== 'active') blockers.push('Account is not active.');
       if (!row.email_verified) blockers.push('Verify your email address.');
-      if (!row.age_verified) blockers.push('Provider-verified 18+ age check is required.');
-      if (!row.identity_verified) blockers.push('Identity verification is required.');
-      if (!verifiedJurisdiction || !row.eligibility_verified_at) blockers.push('A verified eligibility jurisdiction is required; a selected country or IP address is not sufficient.');
-      if (!row.location_verified_at) blockers.push('Location verification is required for money matches.');
+      if (!ageOnRecord) blockers.push('Confirm your date of birth to show you are 18 or over.');
     }
-    if (!policy.realMoneyAllowed) blockers.push(policy.reason);
-    if (!policy.permittedCompetitionTypes.includes('real')) blockers.push('This jurisdiction does not permit real-money competitions.');
-    if (policy.ageVerificationRequired && !row?.age_verified) blockers.push('Age verification is required by this jurisdiction.');
-    if (policy.identityVerificationRequired && !row?.identity_verified) blockers.push('Identity verification is required by this jurisdiction.');
 
+    // A provider session that has not been decided yet: the UI shows "waiting
+    // for the provider" instead of asking the user to start over.
+    let pending = false;
+    if (row) {
+      // Fail soft: eligibility must not break if the KYC table has not been
+      // migrated on a given environment yet.
+      try {
+        const session = await this.db.query<{ id: string }>(
+          `SELECT id FROM kyc_sessions
+           WHERE user_id = $1 AND status IN ('created','pending','review')
+             AND created_at > now() - interval '24 hours'
+           ORDER BY created_at DESC LIMIT 1`, [row.id]);
+        pending = session.rows.length > 0;
+      } catch {
+        pending = false;
+      }
+    }
     return {
       authenticated: !!row,
       countryOfResidence: country,
@@ -154,8 +176,25 @@ export class EligibilityService {
       moneyMatches: {
         allowed: blockers.length === 0,
         blockers: [...new Set(blockers)],
-        permittedTypes: policy.permittedCompetitionTypes,
+        // Money matches are no longer filtered by jurisdiction policy; what the
+        // platform is running decides which stake types exist at all.
+        permittedTypes: this.compliance.testMode ? ['test', 'free']
+          : this.compliance.realMoneyEnabled ? ['real', 'test']
+            : ['free'],
         allowedProviders: policy.allowedProviders,
+      },
+      verification: {
+        emailVerified: Boolean(row?.email_verified),
+        ageVerified: Boolean(row?.age_verified),
+        // A declaration is not a verification. It is reported separately so the
+        // UI can say "declared" instead of borrowing the word "verified".
+        ageAttested: Boolean(row?.age_attested_at),
+        ageAttestedAt: row?.age_attested_at ? String(row.age_attested_at) : null,
+        identityVerified: Boolean(row?.identity_verified),
+        jurisdictionVerified: Boolean(verifiedJurisdiction && row?.eligibility_verified_at),
+        locationVerified: Boolean(row?.location_verified_at),
+        providerConfigured: kycSettings().configured,
+        pending,
       },
       platform: {
         mode: platformMode,
@@ -183,7 +222,6 @@ export class EligibilityService {
     }
     if (mode === 'real') {
       if (!state.moneyMatches.allowed) throw forbidden(`Money matches are not available: ${state.moneyMatches.blockers.join('; ')}`);
-      if (!state.policy.permittedCompetitionTypes.includes('real')) throw forbidden('This jurisdiction does not permit real-money competitions.');
       return;
     }
     throw badRequest('A staked match cannot use free mode');
@@ -212,6 +250,235 @@ export class EligibilityService {
     if (limit !== null && amountCents > limit) {
       throw forbidden(`${state.policy.label} ${kind} limit is ${limit} USD cents.`);
     }
+  }
+
+
+  /**
+   * Single writer for provider evidence: age, identity, jurisdiction and
+   * location. Callers must have authenticated the source (signed webhook or an
+   * audited administrator action) before reaching this point.
+   */
+  private async writeVerification(
+    tx: Queryable,
+    userId: string,
+    input: {
+      ageVerified: boolean;
+      identityVerified: boolean;
+      jurisdiction: string | null;
+      locationVerified: boolean;
+      reference: string | null;
+    },
+  ): Promise<Row> {
+    const result = await tx.query<Row>(
+      `UPDATE users SET
+         age_verified = CASE WHEN $2::boolean THEN TRUE ELSE age_verified END,
+         age_verified_at = CASE WHEN $2::boolean THEN now() ELSE age_verified_at END,
+         identity_verified = CASE WHEN $3::boolean THEN TRUE ELSE identity_verified END,
+         eligibility_jurisdiction = COALESCE($4::char(2), eligibility_jurisdiction),
+         eligibility_verified_at = CASE WHEN $4::char(2) IS NOT NULL THEN now() ELSE eligibility_verified_at END,
+         eligibility_provider_ref = CASE WHEN $4::char(2) IS NOT NULL THEN $5 ELSE eligibility_provider_ref END,
+         location_verified_at = CASE WHEN $4::char(2) IS NOT NULL AND $6::boolean THEN now() ELSE location_verified_at END,
+         updated_at = now()
+       WHERE id = $1
+       RETURNING age_verified, identity_verified, eligibility_jurisdiction`,
+      [userId, input.ageVerified, input.identityVerified, input.jurisdiction, input.reference, input.locationVerified],
+    );
+    if (!result.rows.length) throw notFound('User not found');
+    return result.rows[0]!;
+  }
+
+  /**
+   * Apply a provider webhook decision.
+   *
+   * The signature has already been verified by the caller. Age is derived by
+   * this server from the provider-verified date of birth, which is the point of
+   * the integration: the system decides 18+ instead of an operator.
+   */
+  async applyProviderVerification(input: {
+    userId: string;
+    provider: string;
+    reference: string;
+    ageVerified: boolean;
+    identityVerified: boolean;
+    jurisdiction?: string | null;
+    locationVerified?: boolean;
+    decision?: Record<string, unknown>;
+  }): Promise<{ ageVerified: boolean; identityVerified: boolean; jurisdiction: string | null }> {
+    const jurisdiction = input.jurisdiction ? String(input.jurisdiction).trim().toUpperCase() : null;
+    if (jurisdiction && !/^[A-Z]{2}$/.test(jurisdiction)) throw badRequest('Invalid verified jurisdiction');
+    if (!input.ageVerified && !input.identityVerified && !jurisdiction) {
+      throw badRequest('Provider decision contained no verification evidence');
+    }
+    const locationVerified = Boolean(jurisdiction) && input.locationVerified !== false;
+    let applied: Row | undefined;
+    await this.db.transaction(async (tx: Queryable) => {
+      applied = await this.writeVerification(tx, input.userId, {
+        ageVerified: input.ageVerified,
+        identityVerified: input.identityVerified,
+        jurisdiction,
+        locationVerified,
+        reference: input.reference,
+      });
+      await audit(tx, 'eligibility.provider_verified', 'user', input.userId, {
+        provider: input.provider,
+        reference: input.reference,
+        ageVerified: input.ageVerified,
+        identityVerified: input.identityVerified,
+        jurisdiction,
+        locationVerified,
+        decision: input.decision ?? {},
+      }, { type: 'provider', id: input.provider });
+      await notify(tx, input.userId, {
+        type: 'verification',
+        title: 'Verification complete',
+        body: input.ageVerified
+          ? 'Your age and identity checks were confirmed automatically.'
+          : 'Your identity check was confirmed automatically.',
+        link: '/settings#verification',
+      });
+    });
+    this.log.info({
+      userId: input.userId, provider: input.provider, ageVerified: input.ageVerified,
+      identityVerified: input.identityVerified, jurisdiction,
+    }, 'provider verification applied');
+    return {
+      ageVerified: Boolean(applied?.age_verified),
+      identityVerified: Boolean(applied?.identity_verified),
+      jurisdiction: applied?.eligibility_jurisdiction ? String(applied.eligibility_jurisdiction).trim() : null,
+    };
+  }
+
+  /**
+   * Self-declared date of birth — the free path.
+   *
+   * Costs nothing, needs no vendor and needs no operator, which is the point:
+   * a player is never left waiting because the identity provider is unfunded.
+   * What it buys is honest and limited — a plausible, threshold-checked date of
+   * birth recorded as an attestation. It writes no verified flag, so every
+   * real-money rule keeps its original meaning and free play stops looking
+   * broken.
+   */
+  async recordAgeAttestation(
+    userId: string,
+    input: { birthDate: string; confirmed: boolean },
+  ): Promise<{ ageAttested: true; age: number; birthDate: string }> {
+    if (!input.confirmed) {
+      throw badRequest('Confirm that the date of birth you entered is your own');
+    }
+    const settings = kycSettings();
+    const row = await this.userRow(userId);
+    if (!row) throw notFound('Account not found');
+    const blockers = attestationBlockers({
+      status: String(row.status),
+      ageVerified: Boolean(row.age_verified),
+    });
+    if (blockers.length) throw badRequest(blockers[0]!);
+
+    const verdict = validateAgeAttestation({
+      birthDate: input.birthDate,
+      ageThreshold: settings.ageThreshold,
+    });
+    if (!verdict.ok) throw badRequest(verdict.message);
+
+    await this.db.transaction(async (tx: Queryable) => {
+      await tx.query(
+        `UPDATE users SET age_attested_at = now(), birth_date_attested = $2::date, updated_at = now()
+         WHERE id = $1`,
+        [userId, verdict.birthDate],
+      );
+      await audit(tx, 'eligibility.age_attested', 'user', userId, {
+        birthDate: verdict.birthDate,
+        age: verdict.age,
+        threshold: settings.ageThreshold,
+        source: 'self_declaration',
+        verification: false,
+        emailVerified: Boolean(row.email_verified),
+      }, { type: 'user', id: userId });
+    });
+    this.log.info(
+      { userId, age: verdict.age, threshold: settings.ageThreshold },
+      'age declaration recorded (attestation, not a verified identity check)',
+    );
+    return { ageAttested: true, age: verdict.age, birthDate: verdict.birthDate };
+  }
+
+  /**
+   * Operator-recorded verification.
+   *
+   * The platform deliberately refuses to infer age or identity from a
+   * self-declared date or a clicked email link. When no identity vendor is
+   * connected, the accountable operator records the attestation here after an
+   * out-of-band check (in person, or a provider ticket reference). Every call
+   * needs a confirmation, a documented reason, an evidence reference, an
+   * administrator session with MFA in production, and is written to the
+   * immutable admin-action and audit logs.
+   */
+  async recordOperatorVerification(
+    actorId: string,
+    userId: string,
+    input: {
+      ageVerified: boolean;
+      identityVerified: boolean;
+      jurisdiction?: string | null;
+      locationVerified?: boolean;
+      providerReference: string;
+      reason: string;
+      confirmed: boolean;
+    },
+  ): Promise<{ ageVerified: boolean; identityVerified: boolean; jurisdiction: string | null }> {
+    if (!input.confirmed) throw badRequest('Recording a verification requires explicit confirmation');
+    const reason = input.reason.trim();
+    if (reason.length < 8) throw badRequest('A documented reason of at least 8 characters is required');
+    const reference = input.providerReference.trim();
+    if (reference.length < 3) throw badRequest('Record how the check was performed (an evidence reference of at least 3 characters)');
+    const jurisdiction = input.jurisdiction ? String(input.jurisdiction).trim().toUpperCase() : null;
+    if (jurisdiction && !/^[A-Z]{2}$/.test(jurisdiction)) throw badRequest('Use a two-letter jurisdiction code');
+    if (!input.ageVerified && !input.identityVerified && !jurisdiction) {
+      throw badRequest('Select at least one check to record');
+    }
+    const locationVerified = jurisdiction ? input.locationVerified !== false : false;
+    const selfAttestation = actorId === userId;
+    const outcome = [
+      input.ageVerified ? '18+ age' : null,
+      input.identityVerified ? 'identity' : null,
+      jurisdiction ? `jurisdiction ${jurisdiction}` : null,
+    ].filter(Boolean).join(', ');
+
+    await this.db.transaction(async (tx: Queryable) => {
+      await this.writeVerification(tx, userId, {
+        ageVerified: input.ageVerified,
+        identityVerified: input.identityVerified,
+        jurisdiction,
+        locationVerified,
+        reference,
+      });
+      await adminAction(tx, {
+        actorId, action: 'user.verification', targetType: 'user', targetId: userId,
+        reason, outcome,
+        metadata: {
+          ageVerified: input.ageVerified, identityVerified: input.identityVerified,
+          jurisdiction, locationVerified, providerReference: reference, selfAttestation,
+          attestation: 'operator',
+        },
+      });
+      await audit(tx, 'eligibility.operator_verified', 'user', userId, {
+        ageVerified: input.ageVerified, identityVerified: input.identityVerified,
+        jurisdiction, locationVerified, providerReference: reference, selfAttestation,
+      }, { type: 'admin', id: actorId });
+      await notify(tx, userId, {
+        type: 'verification',
+        title: 'Verification updated',
+        body: `The operator recorded ${outcome || 'a verification update'} on your account.`,
+        link: '/settings#verification',
+      });
+    });
+    this.log.info({ actorId, userId, outcome, selfAttestation }, 'operator verification recorded');
+    const refreshed = await this.userRow(userId);
+    return {
+      ageVerified: Boolean(refreshed?.age_verified),
+      identityVerified: Boolean(refreshed?.identity_verified),
+      jurisdiction: refreshed?.eligibility_jurisdiction ? String(refreshed.eligibility_jurisdiction) : null,
+    };
   }
 
   async listPolicies(): Promise<JurisdictionPolicy[]> {

@@ -62,9 +62,52 @@ export function splitStatements(sql: string): string[] {
 
 export interface MigrationResult { applied: string[]; skipped: string[]; driver: string }
 
+/**
+ * Which migrations this build carries, and whether the database is running them.
+ *
+ * The serverless runtime used to skip migrations entirely, so a database stayed
+ * at 009 while the code expected 012 and every write to a new column failed at
+ * request time. Silence was the bug: this makes the mismatch a reported fact.
+ */
+export interface SchemaStatus {
+  state: 'ready' | 'behind' | 'error';
+  /** Newest version recorded in schema_migrations. */
+  current: string | null;
+  /** Newest migration file shipped with this build. */
+  expected: string | null;
+  error?: string;
+}
+
+function migrationFiles(directory?: string): string[] {
+  const dir = directory ?? path.join(env.root, 'server', 'db', 'migrations');
+  return fs.readdirSync(dir).filter((f) => /^\d+_[\w-]+\.sql$/.test(f)).sort();
+}
+
+/** Newest migration bundled with this build, e.g. `012_age_attestation`. */
+export function latestBundledMigration(directory?: string): string | null {
+  const files = migrationFiles(directory);
+  return files.length ? files[files.length - 1]!.replace(/\.sql$/, '') : null;
+}
+
+export async function currentSchemaVersion(db: Database): Promise<string | null> {
+  try {
+    const result = await db.query<{ version: string | null }>('SELECT max(version) AS version FROM schema_migrations');
+    return result.rows[0]?.version ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function describeSchema(db: Database, directory?: string): Promise<SchemaStatus> {
+  const expected = latestBundledMigration(directory);
+  const current = await currentSchemaVersion(db);
+  const state: SchemaStatus['state'] = !current || (expected !== null && current !== expected) ? 'behind' : 'ready';
+  return { state, current, expected };
+}
+
 export async function runMigrations(db: Database, directory?: string): Promise<MigrationResult> {
   const dir = directory ?? path.join(env.root, 'server', 'db', 'migrations');
-  const files = fs.readdirSync(dir).filter((f) => /^\d+_[\w-]+\.sql$/.test(f)).sort();
+  const files = migrationFiles(directory);
   await db.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
     version TEXT PRIMARY KEY,
     checksum TEXT NOT NULL,

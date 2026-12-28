@@ -34,6 +34,12 @@ export interface AnalyseInput {
 type EngineStatus = 'loading' | 'ready' | 'analysing' | 'error';
 
 const ENGINE_URL = '/engine/stockfish-19-lite-single.js';
+/**
+ * The lite engine is a 1.8 MB WASM download that then has to compile. On a slow
+ * phone that can take a while, so the handshake window is generous: giving up
+ * after 12 s was marking working engines as "Unavailable" on mobile data.
+ */
+const HANDSHAKE_TIMEOUT_MS = 45_000;
 export const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 function parseInfo(line: string): BrowserEngineLine | null {
@@ -70,22 +76,46 @@ export function useStockfish() {
     timer: number;
   } | null>(null);
   const [status, setStatus] = useState<EngineStatus>('loading');
+  const [retryCount, setRetryCount] = useState(0);
   const [engineName, setEngineName] = useState<string>('');
   const [result, setResult] = useState<BrowserEngineResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const boot = useCallback(() => {
+  const boot = useCallback((attemptNumber: number) => {
     if (workerRef.current) return;
-    const worker = new Worker(ENGINE_URL);
+    // A retry uses a unique query string: if the first load died on a half-written
+    // HTTP cache entry, the browser fetches fresh bytes instead of replaying it.
+    const url = attemptNumber > 0 ? `${ENGINE_URL}?retry=${attemptNumber}` : ENGINE_URL;
+    const worker = new Worker(url);
     workerRef.current = worker;
     setStatus('loading');
+    setError(null);
     const ready = new Promise<void>((resolve, reject) => {
-      const timeout = window.setTimeout(() => reject(new Error('Stockfish did not complete its UCI handshake')), 12_000);
+      const timeout = window.setTimeout(() => {
+        // Free the half-initialised instance before reporting, otherwise the next
+        // attempt competes with it for memory on a phone.
+        try { worker.terminate(); } catch { /* already gone */ }
+        workerRef.current = null;
+        const message = 'Stockfish did not finish loading in time. This is usually a slow connection — tap Retry, or use server analysis.';
+        setError(message);
+        setStatus('error');
+        reject(new Error(message));
+      }, HANDSHAKE_TIMEOUT_MS);
       worker.onerror = (event) => {
         window.clearTimeout(timeout);
-        setError(event.message || 'Stockfish worker failed to load');
+        const detail = [event?.message, event?.filename ? ` (${String(event.filename).split('/').pop()}:${String(event.lineno ?? '?')})` : '']
+          .filter(Boolean).join('');
+        const message = detail || 'The Stockfish worker could not be loaded. The engine assets may be blocked or missing.';
+        setError(message);
         setStatus('error');
-        reject(new Error(event.message || 'Stockfish worker failed to load'));
+        reject(new Error(message));
+      };
+      worker.onmessageerror = () => {
+        window.clearTimeout(timeout);
+        const message = 'The Stockfish worker sent a message the browser could not decode.';
+        setError(message);
+        setStatus('error');
+        reject(new Error(message));
       };
       worker.onmessage = (event: MessageEvent<string>) => {
         const line = String(event.data);
@@ -135,15 +165,21 @@ export function useStockfish() {
     });
     readyRef.current = ready;
     ready.catch((err: Error) => {
-      setError(err.message);
+      // The specific handlers above already set a precise message; never replace
+      // it with a generic one here.
+      setError((current) => current ?? err.message);
       setStatus('error');
     });
     worker.postMessage('uci');
   }, []);
 
   useEffect(() => {
-    boot();
+    // Boot on the next task, so React's development double-mount (mount → cleanup
+    // → mount) cannot start two engines at once — two 1.8 MB WASM downloads were
+    // both slow and memory-hungry on mobile.
+    const timer = window.setTimeout(() => boot(retryCount), 0);
     return () => {
+      window.clearTimeout(timer);
       const req = requestRef.current;
       if (req) {
         window.clearTimeout(req.timer);
@@ -155,7 +191,14 @@ export function useStockfish() {
       workerRef.current = null;
       readyRef.current = null;
     };
-  }, [boot]);
+  }, [boot, retryCount]);
+
+  /** Re-create the worker from scratch after a failed handshake. */
+  const retry = useCallback(() => {
+    setError(null);
+    setStatus('loading');
+    setRetryCount((count) => count + 1);
+  }, []);
 
   const analyse = useCallback(async (input: AnalyseInput): Promise<BrowserEngineResult> => {
     const worker = workerRef.current;
@@ -207,13 +250,20 @@ export function useStockfish() {
   }, [stop]);
 
   return useMemo(() => ({
-    status, engineName, result, error, analyse, stop, reset,
+    status, engineName, result, error, analyse, stop, reset, retry,
+    /** Ready only when the UCI handshake completed; still loading is not a failure. */
     available: status !== 'error',
+    /** One line a panel can show instead of guessing why the pill is red. */
+    detail: status === 'error'
+      ? (error ?? 'The engine could not start.')
+      : status === 'loading'
+        ? 'Loading engine (1.8 MB WASM)…'
+        : status === 'analysing' ? 'Analysing…' : engineName || 'Stockfish 19 Lite WASM',
     source: {
       name: 'Stockfish 19 Lite WASM',
       licence: 'GPL-3.0-or-later',
       upstream: 'https://github.com/official-stockfish/Stockfish',
       port: 'https://github.com/nmrugg/stockfish.js',
     },
-  }), [status, engineName, result, error, analyse, stop, reset]);
+  }), [status, engineName, result, error, analyse, stop, reset, retry]);
 }

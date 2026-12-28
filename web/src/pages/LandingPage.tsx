@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Chess, type Square } from 'chess.js';
 import { useQuery } from '@tanstack/react-query';
@@ -8,6 +8,7 @@ import { ChessBoard } from '../features/chess/ChessBoard';
 import { Icon } from '../components/Icon';
 import { CompetitionRules } from '../components/Competition';
 import { ModeChoiceCards } from '../components/ModeChoiceCards';
+import { PlayerDashboard } from '../components/PlayerDashboard';
 import { useAuth } from '../app/AuthProvider';
 
 const DEMO_FEN = 'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
@@ -23,11 +24,6 @@ const FEATURES = [
 
 export function LandingPage() {
   const { user } = useAuth();
-  const [lastGameId, setLastGameId] = useState<string | null>(null);
-  useEffect(() => {
-    if (!user) { setLastGameId(null); return; }
-    try { setLastGameId(localStorage.getItem(`rookstone:last-game:${user.id}`)); } catch { setLastGameId(null); }
-  }, [user?.id]);
   const [fen, setFen] = useState(DEMO_FEN);
   const [history, setHistory] = useState<string[]>([]);
   const [message, setMessage] = useState('Try a legal move on this position.');
@@ -45,6 +41,16 @@ export function LandingPage() {
     setMessage(`${move.san} — legal move accepted by chess.js.`);
   };
 
+  // Signed-in players land on their own board, not a sales page. Rendering the
+  // dashboard here (rather than a redirect) keeps "/" instant and bookmarkable.
+  if (user) {
+    return (
+      <div className="container">
+        <PlayerDashboard />
+      </div>
+    );
+  }
+
   return (
     <>
       <section className="container hero">
@@ -53,11 +59,20 @@ export function LandingPage() {
           <h1>Every move <span>accounted for.</span></h1>
           <p className="hero-lead">Rookstone Arena is a premium online chess arena built around an authoritative server, real-time play, genuine engine analysis and an auditable competition ledger.</p>
           <div className="hero-actions">
-            <Link className="btn btn-primary" to="/play?mode=stakes"><Icon name="trophy" size={17} /> Play for Stakes</Link>
-            <Link className="btn" to="/play?mode=free"><Icon name="play" size={17} /> Play Free</Link>
-            <Link className="btn btn-ghost" to="/analysis"><Icon name="analysis" size={17} /> Analysis board</Link>
-            {user && lastGameId && <Link className="btn btn-sm" to={`/game/${encodeURIComponent(lastGameId)}`}><Icon name="board" size={16} /> Resume last game</Link>
+            {/* Staked matches are the differentiator; free chess is the guarantee.
+                Both are one tap from here. */}
+            <Link className="btn btn-primary btn-stakes" to="/play?mode=stakes" data-testid="play-stakes-hero">
+              <Icon name="trophy" size={17} /> Play for stakes
+            </Link>
+            <Link className="btn btn-outline" to="/play" data-testid="play-free-hero-button">
+              <Icon name="play" size={17} /> Play free
+            </Link>
+            <Link className="btn btn-ghost" to="/analysis">Analysis board</Link>
           </div>
+          <p className="tiny muted" style={{ margin: '.5rem 0 0' }}>
+            Staked matches: transparent 5% pot fee, server escrow, hashed terms. Real money unlocks only after
+            server-side licensing, age and payment checks — free chess never needs a wallet.
+          </p>
           <div className="hero-proof">
             <span><Icon name="check" size={15} /> No simulated opponents</span>
             <span><Icon name="check" size={15} /> No fabricated balances</span>

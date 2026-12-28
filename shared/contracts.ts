@@ -78,6 +78,16 @@ export function formatMoney(cents: number, currency: CurrencyCode = LEDGER_BASE_
   return `${String(currency).toUpperCase()} ${formatCents(cents)}`;
 }
 
+/**
+ * Stake chips are the tightest place money appears (a 4-up grid on a 360px
+ * phone), so they use the shortest honest label: `$1`, `$2.50`. Whole dollars
+ * never render a trailing `.00`, and no chip ever needs to wrap.
+ */
+export function formatStakeCents(cents: number): string {
+  const dollars = cents / 100;
+  return Number.isInteger(dollars) ? `$${dollars}` : `$${dollars.toFixed(2)}`;
+}
+
 export function formatClock(ms: number): string {
   const clamped = Math.max(0, Math.floor(ms));
   const tenths = clamped < 20_000 ? Math.floor((clamped % 1000) / 100) : 0;
@@ -189,6 +199,8 @@ export interface ChallengeView {
   inviteUrl: string | null;
   gameId: string | null;
   requiresAcceptance: boolean;
+  /** Colour the creator asked for; 'random' is decided at accept time. */
+  creatorColor?: 'random' | 'white' | 'black';
 }
 
 export interface PlatformStatus {
@@ -269,6 +281,21 @@ export interface EligibilityView {
   policy: JurisdictionPolicy;
   freePlay: { allowed: boolean; reason: string };
   moneyMatches: { allowed: boolean; blockers: string[]; permittedTypes: OperatingMode[]; allowedProviders: string[] };
+  /** Per-step state so the UI can show a checklist instead of a wall of blockers. */
+  verification: {
+    emailVerified: boolean;
+    ageVerified: boolean;
+    /** A declared date of birth that the server checked against the threshold. Not a verified check. */
+    ageAttested: boolean;
+    ageAttestedAt: string | null;
+    identityVerified: boolean;
+    jurisdictionVerified: boolean;
+    locationVerified: boolean;
+    /** True when a hosted verification provider is connected and usable. */
+    providerConfigured: boolean;
+    /** A provider session is open and waiting for the vendor's decision. */
+    pending: boolean;
+  };
   platform: { mode: OperatingMode; realMoneyEnabled: boolean; competitionsEnabled: boolean };
 }
 

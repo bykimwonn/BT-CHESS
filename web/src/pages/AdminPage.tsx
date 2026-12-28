@@ -8,8 +8,8 @@ import { useToast } from '../app/ToastProvider';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
 
-type Tab = 'overview' | 'users' | 'games' | 'disputes' | 'fairplay' | 'ledger' | 'mobile-money' | 'providers' | 'agents' | 'security' | 'responsible' | 'compliance';
-const TABS: Tab[] = ['overview', 'users', 'games', 'disputes', 'fairplay', 'ledger', 'mobile-money', 'providers', 'agents', 'security', 'responsible', 'compliance'];
+type Tab = 'overview' | 'users' | 'games' | 'disputes' | 'fairplay' | 'ledger' | 'mobile-money' | 'providers' | 'agents' | 'support' | 'security' | 'responsible' | 'compliance';
+const TABS: Tab[] = ['overview', 'users', 'games', 'disputes', 'fairplay', 'ledger', 'mobile-money', 'providers', 'agents', 'support', 'security', 'responsible', 'compliance'];
 
 /** Agent codes are letters and digits only, always upper case. */
 function agentCodeDraft(value: string): string { return value.replace(/[^A-Za-z0-9]/g, '').toUpperCase(); }
@@ -23,6 +23,8 @@ export function AdminPage() {
   const mfaRef = useRef(mfaCode);
   mfaRef.current = mfaCode;
   const [reason, setReason] = useState('');
+  // EcoCash/InnBucks confirmation code from the operator's own payout receipt.
+  const [payoutCode, setPayoutCode] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState('');
@@ -84,14 +86,69 @@ export function AdminPage() {
   const cashVouchers = useQuery({ queryKey: ['admin', 'cash-vouchers', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/cash-vouchers?limit=200'), enabled: mfaReady && tab === 'agents' });
   const voucherFilter = agentCodeDraft(tellerCode).slice(-4);
   const visibleVouchers = (cashVouchers.data?.items ?? []).filter((row) => !voucherFilter || String(row.codeLast4) === voucherFilter);
+  const supportTickets = useQuery({ queryKey: ['admin', 'support', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/support'), enabled: mfaReady && tab === 'support' });
   const securityEvents = useQuery({ queryKey: ['admin', 'security-events', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/security-events'), enabled: mfaReady && tab === 'security' });
   const auditLogs = useQuery({ queryKey: ['admin', 'audit-logs', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/audit-logs'), enabled: mfaReady && tab === 'security' });
   const adminActions = useQuery({ queryKey: ['admin', 'actions', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/actions'), enabled: mfaReady && tab === 'security' });
   const restrictions = useQuery({ queryKey: ['admin', 'restrictions', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/responsible-play'), enabled: mfaReady && tab === 'responsible' });
   const compliance = useQuery({ queryKey: ['admin', 'compliance', mfaReady], queryFn: () => adminApi<Record<string, any>>('/admin/compliance'), enabled: mfaReady && tab === 'compliance' });
   const config = useQuery({ queryKey: ['admin', 'config', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/config'), enabled: mfaReady && tab === 'compliance' });
+  const kyc = useQuery({ queryKey: ['admin', 'kyc', mfaReady], queryFn: () => adminApi<Record<string, any>>('/admin/kyc'), enabled: mfaReady && tab === 'compliance' });
+  // Detection, not configuration: is the vendor reachable and holding a valid key?
+  const kycHealth = useQuery({ queryKey: ['admin', 'kyc-health', mfaReady], queryFn: () => adminApi<Record<string, any>>('/admin/kyc/health'), enabled: mfaReady && tab === 'compliance', refetchInterval: 120_000 });
   const jurisdictions = useQuery({ queryKey: ['admin', 'jurisdictions', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/jurisdictions'), enabled: mfaReady && tab === 'compliance' });
   const exchangeRates = useQuery({ queryKey: ['admin', 'rates', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/currencies/rates'), enabled: mfaReady && tab === 'compliance' });
+  const [verifyDraft, setVerifyDraft] = useState<{ id: string; username: string; age: boolean; identity: boolean; jurisdiction: string; location: boolean; reference: string; reason: string; confirm: boolean } | null>(null);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const submitVerification = async () => {
+    if (!verifyDraft) return;
+    if (!verifyDraft.confirm) { toast.error('Confirmation required', 'Confirm that you personally performed or reviewed the check.'); return; }
+    if (verifyDraft.reason.trim().length < 8) { toast.error('Reason required', 'Document how the check was performed (at least 8 characters).'); return; }
+    if (verifyDraft.reference.trim().length < 3) { toast.error('Evidence reference required', 'Record the evidence, e.g. an in-person check date or a provider ticket number.'); return; }
+    if (!verifyDraft.age && !verifyDraft.identity && !verifyDraft.jurisdiction.trim()) { toast.error('Nothing selected', 'Select at least one check to record.'); return; }
+    setVerifyBusy(true);
+    try {
+      const result = await adminApi<Record<string, any>>(`/admin/users/${verifyDraft.id}/verification`, {
+        method: 'POST',
+        body: {
+          ageVerified: verifyDraft.age,
+          identityVerified: verifyDraft.identity,
+          jurisdiction: verifyDraft.jurisdiction.trim() ? verifyDraft.jurisdiction.trim().toUpperCase() : null,
+          locationVerified: verifyDraft.location,
+          providerReference: verifyDraft.reference.trim(),
+          reason: verifyDraft.reason.trim(),
+          confirm: true,
+        },
+      });
+      toast.success('Verification recorded', `Age ${result.verification?.ageVerified ? '18+' : 'unchanged'} · identity ${result.verification?.identityVerified ? 'verified' : 'unchanged'}.`);
+      setVerifyDraft(null);
+      invalidateAll();
+    } catch (error) { toast.error('Verification rejected', errorMessage(error)); }
+    finally { setVerifyBusy(false); }
+  };
+
+  const probeKyc = async () => {
+    setBusy(true);
+    try {
+      const health = await adminApi<Record<string, any>>('/admin/kyc/health?probe=1');
+      toast[health.verdict === 'ready' ? 'success' : 'error'](
+        `Provider ${String(health.verdict)}`,
+        Array.isArray(health.actions) ? String(health.actions[0]) : String(health.probe?.detail ?? ''),
+      );
+      void kycHealth.refetch();
+    } catch (error) { toast.error('Probe failed', errorMessage(error)); }
+    finally { setBusy(false); }
+  };
+  const reconcileKyc = async () => {
+    setBusy(true);
+    try {
+      const result = await adminApi<Record<string, any>>('/admin/kyc/reconcile', { method: 'POST', body: {} });
+      toast.success('Provider polled', `Checked ${String(result.checked ?? 0)} open session(s); ${String(result.applied ?? 0)} applied.`);
+      invalidateAll();
+    } catch (error) { toast.error('Reconciliation failed', errorMessage(error)); }
+    finally { setBusy(false); }
+  };
+
   const [policy, setPolicy] = useState({ code: 'ZW', label: 'Zimbabwe', freePlayAllowed: true, realMoneyAllowed: false, types: 'free', providers: '', reason: '' });
   const [rate, setRate] = useState({ fromCurrency: 'USD', toCurrency: 'EUR', rate: '0.92', effectiveAt: new Date().toISOString(), source: 'ECB reference', evidenceRef: '' });
 
@@ -151,11 +208,37 @@ export function AdminPage() {
       {mfaReady && tab === 'users' && <section className="card">
         <div className="filter-bar"><input className="input" placeholder="Search username or email" aria-label="Search users" value={search} onChange={(e) => setSearch(e.target.value)} /><span className="small muted">{users.data?.items.length ?? 0} accounts</span></div>
         {users.error && <ErrorState message={errorMessage(users.error)} retry={() => void users.refetch()} />}
-        <div className="table-wrap"><table className="table"><thead><tr><th>User</th><th>Role</th><th>Status</th><th>Rating</th><th>Record</th><th>Verified</th><th>Action</th></tr></thead>
+        <div className="table-wrap"><table className="table"><thead><tr><th>User</th><th>Role</th><th>Status</th><th>Rating</th><th>Record</th><th>Verification</th><th>Actions</th></tr></thead>
           <tbody>{users.data?.items.map((row) => <tr key={String(row.id)}><td><strong>{String(row.username)}</strong><div className="tiny muted">{String(row.email)}</div></td>
             <td>{String(row.role)}</td><td><span className={`pill ${row.status === 'active' ? 'pill-success' : 'pill-danger'}`}>{String(row.status)}</span></td><td>{Number(row.rating)}</td>
-            <td>{Number(row.wins)}/{Number(row.losses)}/{Number(row.draws)}</td><td>{row.email_verified ? 'email' : '—'} · {row.age_verified ? '18+' : '—'}</td>
-            <td><button className="btn btn-sm" disabled={busy} onClick={() => void action(`/admin/users/${String(row.id)}/status`, { status: row.status === 'active' ? 'suspended' : 'active' })}>{row.status === 'active' ? 'Suspend' : 'Activate'}</button></td></tr>)}</tbody></table></div>
+            <td>{Number(row.wins)}/{Number(row.losses)}/{Number(row.draws)}</td>
+            <td className="small">
+              <div className="row" style={{ gap: '.3rem', flexWrap: 'wrap' }}>
+                <span className={`pill ${row.email_verified ? 'pill-success' : ''}`}>email</span>
+                <span className={`pill ${row.age_verified ? 'pill-success' : ''}`}>18+</span>
+                <span className={`pill ${row.identity_verified ? 'pill-success' : ''}`}>ID</span>
+                <span className={`pill ${row.eligibility_jurisdiction ? 'pill-success' : ''}`}>{row.eligibility_jurisdiction ? String(row.eligibility_jurisdiction) : 'no jurisdiction'}</span>
+              </div>
+            </td>
+            <td><div className="row" style={{ gap: '.35rem', flexWrap: 'wrap' }}>
+              <button className="btn btn-sm" disabled={busy} onClick={() => void action(`/admin/users/${String(row.id)}/status`, { status: row.status === 'active' ? 'suspended' : 'active' })}>{row.status === 'active' ? 'Suspend' : 'Activate'}</button>
+              <button className="btn btn-sm" onClick={() => setVerifyDraft({ id: String(row.id), username: String(row.username), age: !row.age_verified, identity: !row.identity_verified, jurisdiction: String(row.eligibility_jurisdiction ?? row.country ?? ''), location: true, reference: '', reason: '', confirm: false })}>Record checks</button>
+            </div></td></tr>)}</tbody></table></div>
+        {verifyDraft && <section className="card" style={{ marginTop: '1rem', background: 'var(--surface-2)' }}>
+          <div className="card-header"><div><h2 className="card-title">Record verification · {verifyDraft.username}</h2><p className="card-subtitle">Only record checks you personally performed or a provider reported. Each record is audited with your administrator identity.</p></div><button className="btn btn-sm" onClick={() => setVerifyDraft(null)}>Close</button></div>
+          <div className="stack">
+            <label className="checkbox"><input type="checkbox" checked={verifyDraft.age} onChange={(e) => setVerifyDraft({ ...verifyDraft, age: e.target.checked })} /><span><strong>Age 18+ check performed</strong><br/><span className="tiny muted">Photo-ID or in-person age check. A self-declared date is never sufficient.</span></span></label>
+            <label className="checkbox"><input type="checkbox" checked={verifyDraft.identity} onChange={(e) => setVerifyDraft({ ...verifyDraft, identity: e.target.checked })} /><span><strong>Identity check performed</strong><br/><span className="tiny muted">Name matches the account holder and a government ID.</span></span></label>
+            <div className="form-grid">
+              <label className="field"><span className="field-label">Verified jurisdiction (ISO-2, blank to skip)</span><input className="input" maxLength={2} placeholder="ZW" value={verifyDraft.jurisdiction} onChange={(e) => setVerifyDraft({ ...verifyDraft, jurisdiction: e.target.value.toUpperCase() })} /></label>
+              <label className="field"><span className="field-label">Evidence reference</span><input className="input" placeholder="In-person check 2026-12-27 / ticket 12345" value={verifyDraft.reference} onChange={(e) => setVerifyDraft({ ...verifyDraft, reference: e.target.value })} /></label>
+            </div>
+            <label className="checkbox"><input type="checkbox" checked={verifyDraft.location} onChange={(e) => setVerifyDraft({ ...verifyDraft, location: e.target.checked })} disabled={!verifyDraft.jurisdiction.trim()} /><span>Location checked against that jurisdiction</span></label>
+            <label className="field"><span className="field-label">Reason (audited, at least 8 characters)</span><textarea className="input" rows={2} value={verifyDraft.reason} onChange={(e) => setVerifyDraft({ ...verifyDraft, reason: e.target.value })} /></label>
+            <label className="checkbox"><input type="checkbox" checked={verifyDraft.confirm} onChange={(e) => setVerifyDraft({ ...verifyDraft, confirm: e.target.checked })} /><span>I performed or reviewed these checks and this record is accurate.</span></label>
+            <div className="row"><button className="btn btn-primary" disabled={verifyBusy} onClick={() => void submitVerification()}>Record verification</button><span className="tiny muted">Recording does not enable real money by itself; platform mode and legal approval still apply.</span></div>
+          </div>
+        </section>}
       </section>}
 
       {mfaReady && (tab === 'games' || tab === 'fairplay') && <div className="stack">
@@ -210,8 +293,14 @@ export function AdminPage() {
             {mobileMoneyQueue.data?.deposits.map(row=><tr key={String(row.id)}><td>@{String(row.username)}</td><td>{String(row.legal_name)}</td><td className="mono">{String(row.mobile_money_number)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td><button className="btn btn-sm" onClick={()=>void navigator.clipboard.writeText(String(row.approval_code))}>{String(row.approval_code)} · Copy</button></td><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="row-wrap"><button className="btn btn-sm btn-primary" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/deposits/${String(row.id)}/approve`)}>Approve</button><button className="btn btn-sm" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/deposits/${String(row.id)}/reject`)}>Reject</button></td></tr>)}
             {!mobileMoneyQueue.data?.deposits.length&&<tr><td colSpan={8} className="muted">No pending deposits.</td></tr>}
           </tbody></table></div>
-          <h3>Payouts</h3><div className="table-wrap"><table className="table"><thead><tr><th>Player</th><th>Legal name</th><th>Phone</th><th>Provider</th><th>Amount</th><th>Payout reference</th><th>Requested</th><th>Actions</th></tr></thead><tbody>
-            {mobileMoneyQueue.data?.withdrawals.map(row=><tr key={String(row.id)}><td>@{String(row.username)}</td><td>{String(row.legal_name)}</td><td className="mono">{String(row.mobile_money_number)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td><button className="btn btn-sm" onClick={()=>void navigator.clipboard.writeText(String(row.payout_reference))}>{String(row.payout_reference)} · Copy</button></td><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="row-wrap"><button className="btn btn-sm btn-primary" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/mark-paid`)}>Mark Paid</button><button className="btn btn-sm" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/reject`)}>Reject</button></td></tr>)}
+          <h3>Payouts</h3>
+          <label className="field" style={{ maxWidth: 420 }}>
+            <span className="field-label">Payout confirmation code (from your EcoCash / InnBucks receipt)</span>
+            <input className="input" value={payoutCode} onChange={e=>setPayoutCode(e.target.value)} placeholder="e.g. PP261228.1420.C48219" maxLength={80} />
+            <span className="field-hint">Send the money from your own EcoCash/InnBucks app first, then record the code the provider gave you. The player sees it against their payout and can match it to their SMS.</span>
+          </label>
+          <div className="table-wrap"><table className="table"><thead><tr><th>Player</th><th>Legal name</th><th>Phone</th><th>Provider</th><th>Amount</th><th>Payout reference</th><th>Requested</th><th>Actions</th></tr></thead><tbody>
+            {mobileMoneyQueue.data?.withdrawals.map(row=><tr key={String(row.id)}><td>@{String(row.username)}</td><td>{String(row.legal_name)}</td><td className="mono">{String(row.mobile_money_number)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td><button className="btn btn-sm" onClick={()=>void navigator.clipboard.writeText(String(row.payout_reference))}>{String(row.payout_reference)} · Copy</button></td><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="row-wrap"><button className="btn btn-sm btn-primary" disabled={busy||!confirmed||reason.trim().length<8||payoutCode.trim().length<4} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/mark-paid`,{payoutCode:payoutCode.trim()})}>Mark Paid</button><button className="btn btn-sm" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/reject`)}>Reject</button></td></tr>)}
             {!mobileMoneyQueue.data?.withdrawals.length&&<tr><td colSpan={8} className="muted">No pending payouts.</td></tr>}
           </tbody></table></div>
         </section>
@@ -334,6 +423,28 @@ export function AdminPage() {
         </section>
       </div></div>}
 
+      {mfaReady && tab === 'support' && <div className="stack">
+        <section className="card">
+          <div className="card-header"><div><h2 className="card-title">Support requests</h2><p className="card-subtitle">Each ticket carries the page, browser and measured latency captured at submission.</p></div>
+            <button className="btn btn-sm" onClick={() => void supportTickets.refetch()}>Refresh</button></div>
+          {supportTickets.error && <ErrorState message={errorMessage(supportTickets.error)} retry={() => void supportTickets.refetch()} />}
+          {supportTickets.data?.items.length === 0 && <EmptyState title="No support requests">Player reports appear here with their diagnostics.</EmptyState>}
+          <div className="table-wrap"><table className="table">
+            <thead><tr><th>Ref</th><th>Received</th><th>From</th><th>Category</th><th>Page</th><th>Message</th><th>Diagnostics</th></tr></thead>
+            <tbody>{supportTickets.data?.items.map((row) => (
+              <tr key={String(row.id)}>
+                <td className="mono tiny">{String(row.reference)}</td>
+                <td className="tiny">{new Date(String(row.createdAt)).toLocaleString()}</td>
+                <td className="tiny">{String(row.username ?? 'guest')}<div className="muted">{String(row.email)}</div></td>
+                <td className="tiny">{String(row.category)}</td>
+                <td className="tiny mono">{String(row.page ?? '—')}</td>
+                <td className="tiny" style={{ maxWidth: 320, whiteSpace: 'pre-wrap' }}>{String(row.message)}</td>
+                <td className="tiny mono" style={{ maxWidth: 200, overflowWrap: 'anywhere' }}>{JSON.stringify(row.diagnostics ?? {})}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        </section>
+      </div>}
       {mfaReady && tab === 'security' && <div className="stack">
         <section className="card"><h2 className="card-title">Recent admin actions</h2><div className="table-wrap"><table className="table"><thead><tr><th>Date</th><th>Actor</th><th>Action</th><th>Target</th><th>Reason</th><th>Outcome</th></tr></thead><tbody>{adminActions.data?.items.map((row) => <tr key={String(row.id)}><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="mono tiny">{String(row.actor_id).slice(0, 8)}</td><td>{String(row.action)}</td><td>{String(row.target_id).slice(0, 12)}</td><td>{String(row.reason)}</td><td>{String(row.outcome)}</td></tr>)}</tbody></table></div></section>
         <div className="grid-2"><section className="card"><h2 className="card-title">Security events</h2><div style={{ maxHeight: 350, overflowY: 'auto' }}><pre className="mono tiny">{JSON.stringify(securityEvents.data?.items ?? [], null, 2)}</pre></div></section>
@@ -352,6 +463,99 @@ export function AdminPage() {
       </div></aside></div>}
 
       {mfaReady && tab === 'compliance' && <div className="split"><div className="stack">
+        <section className="card" data-testid="kyc-health"><h2 className="card-title">Verification engine health</h2>
+          {kycHealth.error && <ErrorState message={errorMessage(kycHealth.error)} retry={() => void kycHealth.refetch()} />}
+          {kycHealth.data && (() => {
+            const verdict = String(kycHealth.data.verdict);
+            const probe = (kycHealth.data.probe ?? {}) as Record<string, any>;
+            const backlog = (kycHealth.data.backlog ?? {}) as Record<string, any>;
+            const reconciliation = (kycHealth.data.reconciliation ?? {}) as Record<string, any>;
+            const tone = verdict === 'ready' ? 'pill-success' : verdict === 'degraded' ? 'pill-warning' : 'pill-danger';
+            const label = verdict === 'ready' ? 'Provider reachable' : verdict === 'credentials' ? 'API key rejected'
+              : verdict === 'unreachable' ? 'Provider unreachable' : verdict === 'degraded' ? 'Provider degraded' : 'No provider connected';
+            return <div className="stack" style={{ gap: '.5rem' }}>
+              <div className="row" style={{ flexWrap: 'wrap', gap: '.4rem' }}>
+                <span className={`pill ${tone}`} data-testid="kyc-verdict">{label}</span>
+                <span className={`pill ${kycHealth.data.automaticApproval ? 'pill-success' : 'pill-warning'}`}>
+                  {kycHealth.data.automaticApproval ? 'Automatic approval active' : 'Manual approval required'}
+                </span>
+                {probe.host && <span className="pill mono tiny">{String(probe.host)}</span>}
+                {typeof probe.latencyMs === 'number' && <span className="pill">{String(probe.latencyMs)} ms</span>}
+                {probe.httpStatus && <span className="pill">HTTP {String(probe.httpStatus)}</span>}
+              </div>
+              <p className="small soft" style={{ margin: 0 }} data-testid="kyc-probe-detail">{String(probe.detail ?? '')}</p>
+              <div className="row" style={{ gap: '.4rem', flexWrap: 'wrap' }}>
+                <button className="btn btn-sm" disabled={busy} onClick={() => void probeKyc()}>Test provider now</button>
+                <button className="btn btn-sm" disabled={busy} onClick={() => void reconcileKyc()}>Poll open sessions</button>
+                {probe.at && <span className="tiny muted">checked {new Date(String(probe.at)).toLocaleTimeString()}</span>}
+              </div>
+              {Array.isArray(kycHealth.data.actions) && <ul className="small soft" style={{ margin: 0, paddingLeft: '1.1rem' }}>
+                {kycHealth.data.actions.map((action: string) => <li key={action}>{action}</li>)}
+              </ul>}
+              <div className="row" style={{ gap: '.4rem', flexWrap: 'wrap' }}>
+                <span className={`pill ${backlog.pending > 0 ? 'pill-warning' : ''}`}>open sessions: {String(backlog.pending ?? 0)}</span>
+                <span className={`pill ${backlog.stalePending > 0 ? 'pill-danger' : ''}`}>waiting &gt;5 min: {String(backlog.stalePending ?? 0)}</span>
+                <span className="pill">approved: {String(backlog.approved ?? 0)}</span>
+                <span className="pill">declined: {String(backlog.declined ?? 0)}</span>
+                <span className="pill">review: {String(backlog.review ?? 0)}</span>
+                <span className={`pill ${kycHealth.data.webhook?.secretSet ? '' : 'pill-warning'}`}>
+                  webhook {kycHealth.data.webhook?.secretSet ? 'signed' : 'not signed'}
+                </span>
+                <span className="pill">polling {reconciliation.lastRunAt ? `last ${new Date(String(reconciliation.lastRunAt)).toLocaleTimeString()}` : 'pending'}</span>
+              </div>
+            </div>;
+          })()}
+        </section>
+        <section className="card"><h2 className="card-title">Automated age &amp; identity verification</h2>
+          {kyc.error && <ErrorState message={errorMessage(kyc.error)} retry={() => void kyc.refetch()} />}
+          {kyc.data && <div className="stack" style={{ gap: '.5rem' }}>
+            <div className="row" style={{ flexWrap: 'wrap', gap: '.4rem' }}>
+              <span className={`pill ${kyc.data.configured ? 'pill-success' : 'pill-danger'}`}>{kyc.data.configured ? `${String(kyc.data.provider)} connected` : 'not connected'}</span>
+              {kyc.data.sessionUrlHost && <span className="pill">{String(kyc.data.sessionUrlHost)}</span>}
+              <span className="pill">18+ at {String(kyc.data.ageThreshold)}</span>
+              <span className="pill">{kyc.data.trustIdForAge ? 'ID document accepted for age' : 'age needs a date of birth or age signal'}</span>
+            </div>
+            {!kyc.data.configured && <div className="alert alert-warning">
+              <strong>Users cannot self-verify yet.</strong> Set {Array.isArray(kyc.data.missing) && kyc.data.missing.length ? kyc.data.missing.join(', ') : 'the provider environment variables'} and redeploy. Until then only the audited record on the Users tab can verify an account.
+            </div>}
+            {(() => {
+              // The provider's own rejection sentence, surfaced where an operator
+              // actually looks. Without this the card said only "400", and the
+              // reason lived in runtime logs that the dashboard never shows.
+              const failure = Array.isArray(kyc.data.sessions)
+                ? kyc.data.sessions.find((row: Record<string, any>) => row.status === 'failed' && row.failureReason)
+                : null;
+              if (!failure) return null;
+              const reason = String(failure.failureReason);
+              const hint = /provider_http_40[13]/.test(reason)
+                ? 'A 401/403 here is the API key: it is wrong, revoked, or from a different environment (live key, sandbox app).'
+                : /workflow_id|workflow/i.test(reason)
+                  ? 'workflow_id means that id does not exist for this key, or the workflow is still a draft — publish it and copy the UUID from the workflow itself.'
+                  : /callback/i.test(reason)
+                    ? 'callback means the provider refused the return URL: allowlist the site URL in the provider dashboard.'
+                    : 'The provider answered with the text above; compare it with the provider dashboard before changing anything else.';
+              const httpStatus = /provider_http_(\d{3})/.exec(reason)?.[1];
+              return <div className="alert alert-warning small">
+                <strong>Last rejected request:</strong>{' '}
+                {httpStatus && <span className="pill pill-danger">HTTP {httpStatus}</span>}{' '}
+                <span className="mono tiny">{reason}</span>
+                <div className="tiny muted" style={{ marginTop: '.25rem' }}>{hint}</div>
+              </div>;
+            })()}
+            <p className="small soft" style={{ margin: 0 }}>Webhook URL for the provider dashboard: <span className="mono tiny">{String(kyc.data.webhookUrl)}</span></p>
+            <div className="row" style={{ gap: '.4rem' }}>
+              {Object.entries(kyc.data.counts ?? {}).map(([key, value]) => <span className="pill" key={key}>{key}: {String(value)}</span>)}
+            </div>
+            {Array.isArray(kyc.data.sessions) && kyc.data.sessions.length > 0 && <div className="table-wrap"><table className="table"><thead><tr><th>User</th><th>Status</th><th>Reference</th><th>Notes</th><th>Created</th></tr></thead>
+              <tbody>{kyc.data.sessions.slice(0, 10).map((row: Record<string, any>) => <tr key={String(row.id)}>
+                <td>{String(row.username ?? '—')}</td>
+                <td><span className={`pill ${row.status === 'approved' ? 'pill-success' : row.status === 'declined' || row.status === 'failed' ? 'pill-danger' : ''}`}>{String(row.status)}</span></td>
+                <td className="mono tiny">{String(row.reference ?? '—')}</td>
+                <td className="tiny">{Array.isArray(row.notes) && row.notes.length ? row.notes.join(', ') : String(row.failureReason ?? '—')}</td>
+                <td className="tiny muted">{new Date(String(row.createdAt)).toLocaleString()}</td>
+              </tr>)}</tbody></table></div>}
+          </div>}
+        </section>
         <section className="card"><h2 className="card-title">Compliance status</h2><pre className="mono small" style={{ overflowX: 'auto' }}>{JSON.stringify(compliance.data ?? {}, null, 2)}</pre></section>
         <section className="card"><h2 className="card-title">Jurisdiction policies</h2>
           <p className="small soft">Server-enforced. A client country setting cannot override these rules.</p>

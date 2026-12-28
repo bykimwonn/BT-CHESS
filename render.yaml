@@ -21,28 +21,37 @@ services:
         value: https://btchess.vercel.app
       - key: CORS_ORIGINS
         value: https://btchess.vercel.app
+      # Email stays on Vercel. Render cannot deliver SMTP mail reliably (verification
+      # and password-reset mail must not fail), so this service is explicitly told it
+      # has no mail transport, and the Vercel rewrites keep /api/auth and
+      # /api/admin/email on the serverless function. Do not add SMTP credentials here.
       - key: EMAIL_PROVIDER
-        value: gmail
-      - key: SMTP_USER
-        sync: false
-      - key: SMTP_PASS
-        sync: false
-      - key: SMTP_URL
-        sync: false
+        value: none
       - key: EMAIL_FROM
         sync: false
       - key: EMAIL_REPLY_TO
         sync: false
       - key: OPERATING_MODE
         value: free
+      # Free mode while the Render split is being tested: the manual mobile-money
+      # rails stay switched off, and the operator contact details are set in the
+      # Render dashboard (never committed here).
       - key: MOBILE_MONEY_MANUAL_ENABLED
         value: "false"
+      - key: MOBILE_MONEY_OPERATOR_NUMBER
+        sync: false
+      - key: MOBILE_MONEY_OPERATOR_NAME
+        sync: false
+      - key: MOBILE_MONEY_SUPPORT_PHONE
+        sync: false
+      - key: MOBILE_MONEY_SUPPORT_EMAIL
+        sync: false
       - key: MOBILE_MONEY_DEPOSIT_NOTICE
         value: Verified within 10–30 minutes during active hours
       - key: MOBILE_MONEY_WITHDRAWAL_NOTICE
         value: Processed daily at 12:00 PM and 6:00 PM
       - key: DEFAULT_ADMIN_EMAIL
-        value: bykimtann@gmail.com
+        sync: false
       - key: DEFAULT_ADMIN_PASSWORD
         sync: false
       - key: MOBILE_MONEY_APPROVAL_WINDOW_HOURS

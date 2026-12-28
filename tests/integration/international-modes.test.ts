@@ -114,48 +114,69 @@ test('free international play needs no deposit and creates no financial transact
   assert.equal(Number(journals.rows[0].n), 0);
 });
 
-test('a selected country cannot override a restricted verified jurisdiction', async (t) => {
+test('money eligibility is a confirmed email plus an 18+ age, and nothing else', async (t) => {
   const harness = await createHarness();
   t.after(() => harness.close());
-  const { whiteId, white } = await makeUsers(harness, 'Juris');
-  // Make the voluntary country permissive, but the verified jurisdiction restrictive.
+  const { whiteId } = await makeUsers(harness, 'Juris');
+  // A country whose policy still says real money is not permitted, plus a
+  // verified jurisdiction that is equally restrictive. Under the old rules
+  // either one blocked the account outright; both are now irrelevant to money
+  // eligibility, because no jurisdiction or identity check is asked of a player.
   await harness.db.query(
     `UPDATE jurisdiction_policies
-     SET real_money_allowed = TRUE, permitted_competition_types = ARRAY['free','test','real'],
-         allowed_providers = ARRAY['paynow','ecocash','pesepay'], reason = 'Test permissive country policy'
-     WHERE code = 'US'`,
+     SET real_money_allowed = FALSE, permitted_competition_types = ARRAY['free'],
+         allowed_providers = ARRAY[]::text[], reason = 'Test restrictive policy'
+     WHERE code = 'ZW'`,
   );
   await harness.db.query(
     `UPDATE users SET country = 'US', country_shared = TRUE,
-       email_verified = TRUE, age_verified = TRUE, identity_verified = TRUE,
-       eligibility_jurisdiction = 'ZW', eligibility_verified_at = now(),
-       eligibility_provider_ref = 'test-provider', location_verified_at = now()
+       email_verified = TRUE, age_verified = FALSE, identity_verified = FALSE,
+       eligibility_jurisdiction = 'ZW', eligibility_verified_at = NULL,
+       eligibility_provider_ref = NULL, location_verified_at = NULL
      WHERE id = $1`, [whiteId],
   );
-  await fundUser(harness.ctx, whiteId, 1000);
 
   const authorisedCompliance = {
     ...harness.ctx.compliance,
     realMoneyEnabled: true, competitionsEnabled: true, blockers: [], testMode: false,
   };
   const eligibility = new EligibilityService(harness.db, authorisedCompliance, harness.ctx.log);
-  const state = await eligibility.stateFor(whiteId);
-  assert.equal(state.countryOfResidence, 'US');
-  assert.equal(state.verifiedEligibilityJurisdiction, 'ZW');
-  assert.equal(state.policyCode, 'ZW');
+
+  // Email confirmed, but no age on record yet: the only outstanding account check.
+  let state = await eligibility.stateFor(whiteId);
   assert.equal(state.moneyMatches.allowed, false);
-  await assert.rejects(() => eligibility.assertRealMoneyEligible(whiteId), /Money matches are not available/);
+  assert.deepEqual(state.moneyMatches.blockers, ['Confirm your date of birth to show you are 18 or over.']);
+  assert.equal(state.verification.identityVerified, false);
+  assert.equal(state.verification.locationVerified, false);
+
+  // A declaration is enough. No document, no operator, no jurisdiction proof.
+  await harness.db.query(
+    `UPDATE users SET age_attested_at = now(), birth_date_attested = '1990-04-04' WHERE id = $1`,
+    [whiteId],
+  );
+  state = await eligibility.stateFor(whiteId);
+  assert.equal(state.moneyMatches.allowed, true, JSON.stringify(state.moneyMatches.blockers));
+  assert.deepEqual(state.moneyMatches.blockers, []);
+  await eligibility.assertRealMoneyEligible(whiteId);
+
+  // The payment rail is still refused: that is a merchant-approval fact about the
+  // provider, not a check on the person, and connecting a rail is a separate job.
   await assert.rejects(() => eligibility.assertPaymentProviderAllowed(whiteId, 'paynow'), /not an approved payment provider/);
 
-  const quote = await harness.ctx.competition.quote({
-    context: 'challenge', kind: 'open', stakeCents: 100, timeControl: BLITZ, ratingRange: 300,
-  }, whiteId);
-  assert.equal(quote.allowed, false);
-  await assert.rejects(() => harness.ctx.competition.createChallenge(whiteId, {
-    kind: 'open', stakeCents: 100, timeControl: BLITZ, ratingRange: 300,
-    acceptedTermsHash: quote.termsHash ?? 'f'.repeat(64),
-  }), /Money matches are not available/);
-  assert.ok(white.cookie.includes('rs_session'));
+  // Losing the confirmed email closes the gate again; nothing else changes it.
+  await harness.db.query('UPDATE users SET email_verified = FALSE WHERE id = $1', [whiteId]);
+  state = await eligibility.stateFor(whiteId);
+  assert.equal(state.moneyMatches.allowed, false);
+  assert.deepEqual(state.moneyMatches.blockers, ['Verify your email address.']);
+
+  // And an unlicensed platform is still the one thing a player cannot clear from
+  // inside the app: in free mode the platform switch itself blocks.
+  await harness.db.query('UPDATE users SET email_verified = TRUE WHERE id = $1', [whiteId]);
+  const freeEligibility = new EligibilityService(harness.db, harness.ctx.compliance, harness.ctx.log);
+  const freeState = await freeEligibility.stateFor(whiteId);
+  assert.equal(freeState.moneyMatches.allowed, false);
+  assert.ok(freeState.moneyMatches.blockers.length > 0, 'the platform switch must still block money matches');
+  assert.equal(freeState.verification.ageAttested, true);
 });
 
 test('a staked match requires identical accepted terms and verified funds before a game exists', async (t) => {

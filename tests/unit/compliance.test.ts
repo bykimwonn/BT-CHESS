@@ -62,3 +62,37 @@ test('real-money activation requires a valid signed manifest and independent fla
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the signed manifest can be supplied as configuration for bundle-only hosts', () => {
+  const key = 'a-compliance-signing-key-that-is-long-enough';
+  const manifest = {
+    schema: 1 as const, jurisdiction: 'ZW', legalOpinionRef: 'LO-1', licenceRef: 'LIC-1',
+    providerApprovalRef: 'PAY-1', ageVerificationProvider: 'didit', amlOfficerRef: 'AML-1',
+    approvedBy: 'Operator', approvedAt: '2026-12-28T00:00:00.000Z', expiresAt: '2030-12-28T00:00:00.000Z',
+  };
+  const original = { key: env.complianceSigningKey, path: env.complianceActivationPath, inline: process.env.COMPLIANCE_ACTIVATION };
+  try {
+    env.complianceSigningKey = key;
+    // A path that cannot exist, so only the inline document can satisfy the check.
+    env.complianceActivationPath = path.join(os.tmpdir(), 'rookstone-no-such-manifest.json');
+    process.env.COMPLIANCE_ACTIVATION = JSON.stringify({ ...manifest, signature: signActivation(manifest, key) });
+    assert.equal(loadActivation().error, null);
+    assert.equal(loadActivation().manifest?.ageVerificationProvider, 'didit');
+    // Tampering is still rejected: the env route does not skip the signature.
+    process.env.COMPLIANCE_ACTIVATION = JSON.stringify({ ...manifest, licenceRef: 'LIC-2', signature: signActivation(manifest, key) });
+    assert.match(loadActivation().error ?? '', /signature/i);
+    // An invalid document falls back to a clear error rather than silently passing.
+    process.env.COMPLIANCE_ACTIVATION = '{"schema":1}';
+    assert.match(loadActivation().error ?? '', /missing/i);
+    // Base64 delivery is the same document, and is verified just as strictly.
+    process.env.COMPLIANCE_ACTIVATION = Buffer.from(JSON.stringify({ ...manifest, signature: signActivation(manifest, key) })).toString('base64');
+    assert.equal(loadActivation().error, null);
+    process.env.COMPLIANCE_ACTIVATION = Buffer.from(JSON.stringify({ ...manifest, approvedBy: 'Someone else', signature: signActivation(manifest, key) })).toString('base64');
+    assert.match(loadActivation().error ?? '', /signature/i);
+  } finally {
+    env.complianceSigningKey = original.key;
+    env.complianceActivationPath = original.path;
+    if (original.inline === undefined) delete process.env.COMPLIANCE_ACTIVATION;
+    else process.env.COMPLIANCE_ACTIVATION = original.inline;
+  }
+});

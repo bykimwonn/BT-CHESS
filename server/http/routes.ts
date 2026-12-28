@@ -15,14 +15,21 @@ import type { Row } from '../db/client.js';
 import { audit } from '../services/audit.js';
 import { AppError, badRequest, forbidden, notFound, unauthorized } from '../services/errors.js';
 import { uuid } from '../services/ids.js';
-import { findSession, requireAdmin, requireAgent, requireAuth, requireCsrf, type AuthedRequest } from '../auth/session.js';
+import { CSRF_COOKIE, findSession, parseCookies, requireAdmin, requireAgent, requireAuth, requireCsrf, type AuthedRequest } from '../auth/session.js';
 import { validFen } from '../games/rules.js';
+import { checkSolverMoves, verifySolution } from '../puzzles/service.js';
 import type { GameEvents } from '../games/service.js';
 import { ProviderError } from '../payments/types.js';
 import { createLogger } from '../services/logger.js';
 import { verificationEmail } from '../services/email-templates.js';
 const errorLog = createLogger();
 import type { ProviderId } from '../payments/types.js';
+
+/**
+ * Game ids in URLs are public. A malformed id means "no such game", so the
+ * public replay routes answer 404 instead of leaking a UUID validation error.
+ */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type AsyncHandler = (req: AuthedRequest, res: Response, next: NextFunction) => Promise<unknown> | unknown;
 const wrap = (fn: AsyncHandler) => (req: Request, res: Response, next: NextFunction) => {
@@ -99,7 +106,11 @@ const manualDepositSchema = mobileMoneyProfileSchema.extend({
   amountCents: z.number().int().min(100).max(10_000_000),
   approvalCode: z.string().trim().min(3).max(80),
 });
-const manualWithdrawalSchema = mobileMoneyProfileSchema.extend({ amountCents: z.number().int().min(100).max(10_000_000) });
+const manualWithdrawalSchema = mobileMoneyProfileSchema.extend({
+  amountCents: z.number().int().min(100).max(10_000_000),
+  // The player must have seen the server-computed payout summary before the hold is placed.
+  confirmed: z.literal(true),
+});
 const manualReviewSchema = z.object({ confirm: z.literal(true), reason: z.string().trim().min(8).max(500) });
 
 export function createApiRouter(ctx: AppContext): Router {
@@ -163,7 +174,15 @@ export function createApiRouter(ctx: AppContext): Router {
   // ---------------------------------------------------------------- health
   router.get('/health', wrap(async (_req, res) => {
     const result = await db.query('SELECT now() AS time');
-    res.json({ status: 'ok', database: db.driver, time: result.rows[0]?.time });
+    // `schema` is deliberately part of health: a database left behind the code
+    // is a real outage for the features that touch the new columns, and it is
+    // invisible from a plain "SELECT now()".
+    res.json({
+      status: 'ok',
+      database: db.driver,
+      time: result.rows[0]?.time,
+      ...(ctx.schema ? { schema: ctx.schema } : {}),
+    });
   }));
 
   router.get('/status', wrap(async (_req, res) => {
@@ -217,24 +236,40 @@ export function createApiRouter(ctx: AppContext): Router {
   router.post('/auth/login', authLimiter, wrap(async (req, res) => {
     res.json(await ctx.auth.login(req.body, req, res));
   }));
+  router.post('/auth/mfa/recovery/request', authLimiter, wrap(async (req, res) => {
+    const { email, password } = z.object({ email: emailSchema, password: z.string().min(1).max(256) }).parse(req.body);
+    await ctx.auth.requestMfaRecovery(email, password);
+    res.json({ ok: true, message: 'If the account, password and verified email qualify, a one-time authenticator reset link will be sent.' });
+  }));
+  router.post('/auth/mfa/recovery/consume', authLimiter, wrap(async (req, res) => {
+    const token = z.string().min(20).max(256).parse((req.body as { token?: unknown } | null)?.token);
+    await ctx.auth.consumeMfaRecovery(token);
+    res.json({ ok: true });
+  }));
   router.post('/auth/logout', protectedRoute, wrap(async (req, res) => {
     await ctx.auth.logout(req, res);
     res.json({ ok: true });
   }));
   router.get('/auth/session', wrap(async (req, res) => {
-    const session = await ctx.auth.session(req);
-    res.json({ ...session, mfaEnabled: (await db.query<{ mfa_enabled: boolean }>(
-      'SELECT mfa_enabled FROM users WHERE id = $1', [session.user.id])).rows[0]?.mfa_enabled ?? false });
+    res.setHeader('cache-control', 'no-store');
+    // Being signed out is a normal state, not an error. Answering 200 with a
+    // null user keeps every logged-out page load free of a spurious 401 that
+    // surfaced as a red console error in the browser.
+    const current = await findSession(db, req.headers);
+    if (!current) {
+      res.json({ user: null, csrfToken: parseCookies(req.headers.cookie)[CSRF_COOKIE] ?? '', mfaEnabled: false });
+      return;
+    }
+    res.json({
+      user: await ctx.auth.publicUser(current.id),
+      csrfToken: parseCookies(req.headers.cookie)[CSRF_COOKIE] ?? '',
+      mfaEnabled: current.mfaEnabled,
+    });
   }));
-  router.post('/auth/mfa/recovery/request', authLimiter, wrap(async (req, res) => {
-    const input = z.object({ email: emailSchema, password: z.string().min(1).max(128) }).parse(req.body);
-    await ctx.auth.requestMfaRecovery(input.email, input.password);
-    res.json({ ok: true });
-  }));
-  router.post('/auth/mfa/recovery/consume', authLimiter, wrap(async (req, res) => {
-    const input = z.object({ token: z.string().min(20).max(200) }).parse(req.body);
-    await ctx.auth.consumeMfaRecovery(input.token);
-    res.json({ ok: true });
+  // Support tickets need a reply address; never expose it on the public session.
+  router.get('/auth/contact-email', protectedRoute, wrap(async (req, res) => {
+    res.setHeader('cache-control', 'no-store');
+    res.json({ email: await ctx.auth.contactEmail(req.auth!.id) });
   }));
   router.post('/auth/forgot', authLimiter, wrap(async (req, res) => {
     const { email } = z.object({ email: emailSchema }).parse(req.body);
@@ -246,7 +281,12 @@ export function createApiRouter(ctx: AppContext): Router {
     res.json({ ok: true });
   }));
   router.post('/auth/verify-email', authLimiter, wrap(async (req, res) => {
-    const { token } = z.object({ token: z.string().min(20) }).parse(req.body);
+    const raw = (req.body as { token?: unknown } | null)?.token;
+    const token = typeof raw === 'string' ? raw.trim() : '';
+    // Mail clients wrap and truncate long links, so a short token is the common
+    // case, not a programming error. Answering with raw schema text ("String must
+    // contain at least 20 character(s)") told the player nothing.
+    if (token.length < 20) throw badRequest('This link is invalid or has expired');
     await ctx.auth.consumeOneTimeToken(token, 'email_verify');
     res.json({ ok: true });
   }));
@@ -307,6 +347,34 @@ export function createApiRouter(ctx: AppContext): Router {
     await ctx.auth.ageVerificationCallback({ ...input, rawPayload: JSON.stringify(rawPayload) });
     res.json({ ok: true });
   }));
+  // ------------------------------------------------- automated verification
+  // A hosted provider session: the user completes the check with the vendor and
+  // the signed webhook below writes the result. No operator has to be present.
+  router.post('/auth/kyc/session', protectedRoute, authLimiter, wrap(async (req, res) => {
+    res.status(201).json(await ctx.kyc.startSession(user(req).id));
+  }));
+  router.get('/auth/kyc/sessions', protectedRoute, wrap(async (req, res) => {
+    res.json({ items: await ctx.kyc.sessionsFor(user(req).id), providerConfigured: ctx.kyc.settings().configured });
+  }));
+  router.post('/auth/kyc/webhook', wrap(async (req, res) => {
+    // Signature over the exact raw bytes: never re-serialise before verifying.
+    const raw = typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {});
+    res.status(200).json(await ctx.kyc.handleWebhook(raw, req.headers as Record<string, string | string[] | undefined>));
+  }));
+  // --------------------------------------------------------------- support
+  // Public by design (a locked-out player cannot sign in to ask for help), with
+  // its own tight rate limit and a reference the player can quote back.
+  const supportLimiter = rateLimit({
+    windowMs: 15 * 60_000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false,
+    message: { error: { code: 'rate_limited', message: 'Too many support requests. Try again in a few minutes.' } },
+  });
+  router.post('/support/tickets', supportLimiter, wrap(async (req, res) => {
+    const session = await findSession(db, req.headers).catch(() => null);
+    res.status(201).json(await ctx.support.create(session?.id ?? null, req.body ?? {}));
+  }));
+  router.get('/admin/support', adminRoute, wrap(async (req, res) => {
+    res.json({ items: await ctx.support.list(intParam(req.query.limit, 50, 200)) });
+  }));
   router.get('/eligibility', wrap(async (req, res) => {
     const session = await findSession(db, req.headers).catch(() => null);
     res.json(await ctx.eligibility.stateFor(session?.id ?? null));
@@ -316,6 +384,15 @@ export function createApiRouter(ctx: AppContext): Router {
   }));
   router.patch('/me/international', protectedRoute, wrap(async (req, res) => {
     res.json(await ctx.auth.updateInternational(user(req).id, internationalProfileSchema.parse(req.body)));
+  }));
+  // Free age declaration: no vendor, no operator, no cost. It records an
+  // attestation only — `age_verified` stays reserved for provider evidence.
+  router.post('/me/age-attestation', protectedRoute, wrap(async (req, res) => {
+    const input = z.object({
+      birthDate: z.string().trim().min(8).max(10),
+      confirmed: z.literal(true),
+    }).parse(req.body);
+    res.status(201).json(await ctx.eligibility.recordAgeAttestation(user(req).id, input));
   }));
   router.post('/auth/email-verification/send', protectedRoute, wrap(async (req, res) => {
     const u = user(req);
@@ -333,7 +410,17 @@ export function createApiRouter(ctx: AppContext): Router {
   }));
 
   // ----------------------------------------------------------- public chess
+  // `/games/history` must be registered before the `/games/:id` parameter route,
+  // otherwise "history" is parsed as a game UUID and rejected as a 400.
+  router.get('/games/history', protectedRoute, wrap(async (req, res) => {
+    res.json({ items: await ctx.games.listGames(user(req).id, {
+      limit: intParam(req.query.limit, 25, 100), offset: intParam(req.query.offset, 0, 10_000),
+      result: typeof req.query.result === 'string' ? req.query.result : undefined,
+      timeCategory: typeof req.query.timeCategory === 'string' ? req.query.timeCategory : undefined,
+    }) });
+  }));
   router.get('/games/:id', wrap(async (req, res) => {
+    if (!UUID_PATTERN.test(req.params.id)) throw notFound('Game not found');
     const id = z.string().uuid().parse(req.params.id);
     // Serverless requests replace the process-local timeout worker: adjudicate
     // this game's expired clock while serving authoritative state.
@@ -381,6 +468,7 @@ export function createApiRouter(ctx: AppContext): Router {
     res.status(201).json(message);
   }));
   router.get('/games/:id/pgn', wrap(async (req, res) => {
+    if (!UUID_PATTERN.test(req.params.id)) throw notFound('Game not found');
     const id = z.string().uuid().parse(req.params.id);
     const snapshot = await ctx.games.getSnapshot(id);
     res.type('application/x-chess-pgn').set('Content-Disposition', `attachment; filename="rookstone-${id}.pgn"`).send(snapshot.pgn);
@@ -452,22 +540,90 @@ export function createApiRouter(ctx: AppContext): Router {
   }
 
   // ------------------------------------------------------------- puzzles
-  router.get('/puzzles', wrap(async (_req, res) => {
-    const result = await db.query('SELECT id, fen, theme, rating, source FROM puzzles ORDER BY rating ASC LIMIT 20');
+  // Filters exist so the UI can offer a theme strip without downloading the set:
+  // `?theme=mateIn2&minRating=1000&maxRating=1400&limit=12`.
+  router.get('/puzzles', wrap(async (req, res) => {
+    const query = z.object({
+      theme: z.string().trim().min(1).max(40).optional(),
+      minRating: z.coerce.number().int().min(0).max(4000).optional(),
+      maxRating: z.coerce.number().int().min(0).max(4000).optional(),
+      limit: z.coerce.number().int().min(1).max(50).default(20),
+    }).parse(req.query);
+    const result = await db.query(
+      `SELECT id, fen, theme, rating, source FROM puzzles
+       WHERE ($1::text IS NULL OR theme = $1)
+         AND ($2::int IS NULL OR rating >= $2)
+         AND ($3::int IS NULL OR rating <= $3)
+       ORDER BY rating ASC, id ASC
+       LIMIT $4`,
+      [query.theme ?? null, query.minRating ?? null, query.maxRating ?? null, query.limit],
+    );
     res.json({ items: result.rows });
   }));
-  router.get('/puzzles/next', wrap(async (_req, res) => {
-    const result = await db.query('SELECT id, fen, theme, rating, source FROM puzzles ORDER BY rating ASC, id ASC LIMIT 1');
-    if (!result.rows[0]) throw notFound('No puzzles are available');
-    res.json({ puzzle: result.rows[0] });
+  // The next puzzle for this player: nearest to their puzzle rating, skipping
+  // anything they already attempted. Signed out, it is a rating-ordered walk.
+  //
+  // `exclude` exists because "Next puzzle" used to return the same nearest
+  // position over and over for a signed-out visitor (rating 1200, nothing
+  // attempted). The band widens 150 -> 400 -> anything so a player who has solved
+  // every nearby puzzle still gets one instead of a dead end.
+  router.get('/puzzles/next', wrap(async (req, res) => {
+    const params = z.object({
+      rating: z.coerce.number().int().min(0).max(4000).optional(),
+      exclude: z.string().trim().min(1).max(64).optional(),
+      theme: z.string().trim().min(1).max(40).optional(),
+    }).parse(req.query);
+    const session = await findSession(db, req.headers).catch(() => null);
+    let rating = params.rating ?? 1200;
+    if (session && params.rating === undefined) {
+      const profile = await db.query<{ puzzle_rating: number }>(
+        'SELECT puzzle_rating FROM profiles WHERE user_id = $1', [session.id]);
+      rating = Number(profile.rows[0]?.puzzle_rating ?? rating);
+    }
+    const userId = session?.id ?? null;
+    const theme = params.theme ?? null;
+    const exclude = params.exclude ?? null;
+
+    const pick = async (band: number | null, skipAttempted: boolean) => {
+      const result = await db.query(
+        `SELECT p.id, p.fen, p.theme, p.rating, p.source
+         FROM puzzles p
+         WHERE ($1::int IS NULL OR abs(p.rating - $2) <= $1)
+           AND ($3::text IS NULL OR p.theme = $3)
+           AND ($4::text IS NULL OR p.id <> $4)
+           AND (NOT $5::boolean OR $6::uuid IS NULL
+                OR NOT EXISTS (SELECT 1 FROM puzzle_attempts a WHERE a.puzzle_id = p.id AND a.user_id = $6::uuid))
+         ORDER BY abs(p.rating - $2) ASC, random()
+         LIMIT 1`,
+        [band, rating, theme, exclude, skipAttempted, userId],
+      );
+      return result.rows[0] ?? null;
+    };
+
+    let item = null;
+    let band: number | null = 150;
+    for (const candidate of [150, 400, 100000]) {
+      band = candidate;
+      item = await pick(candidate, true);
+      if (item) break;
+    }
+    let repeated = false;
+    if (!item) {
+      // Every puzzle inside the theme has been attempted: offer a repeat rather
+      // than an empty board.
+      band = null;
+      item = await pick(null, false);
+      repeated = Boolean(item);
+    }
+    res.json({ item, targetRating: rating, band, repeated });
   }));
   router.post('/puzzles/:id/attempt', protectedRoute, wrap(async (req, res) => {
     const input = z.object({ moves: z.array(z.string().regex(/^[a-h][1-8][a-h][1-8][qrbn]?$/)).max(8) }).parse(req.body);
-    const result = await db.query<{ fen: string; solution: string[]; rating: number }>(
-      'SELECT fen, solution, rating FROM puzzles WHERE id = $1', [req.params.id]);
+    const result = await db.query<{ fen: string; solution: string[]; rating: number; theme: string }>(
+      'SELECT fen, solution, rating, theme FROM puzzles WHERE id = $1', [req.params.id]);
     const puzzle = result.rows[0];
     if (!puzzle) throw notFound('Puzzle not found');
-    const correct = verifyPuzzle(puzzle.fen, puzzle.solution, input.moves);
+    const correct = verifySolution(puzzle, input.moves);
     const delta = correct ? 8 : -5;
     await db.transaction(async (tx) => {
       await tx.query(
@@ -480,25 +636,40 @@ export function createApiRouter(ctx: AppContext): Router {
     res.json({ correct, ratingDelta: delta, solution: correct ? puzzle.solution : undefined });
   }));
 
-  function verifyPuzzle(fen: string, solution: string[], moves: string[]): boolean {
-    if (moves.length !== solution.length) return false;
-    const chess = new Chess();
-    try { chess.load(fen); } catch { return false; }
-    for (let i = 0; i < moves.length; i++) {
-      if (moves[i] !== solution[i]) return false;
-      const move = chess.move({ from: moves[i].slice(0, 2) as Square, to: moves[i].slice(2, 4) as Square, promotion: moves[i][4] });
-      if (!move) return false;
-    }
-    return chess.isCheckmate();
-  }
+  /**
+   * The opponent's answer, so the solver only ever plays their own moves.
+   *
+   * The board used to let the player move for the opponent as well, and the
+   * attempt required one specific reply — which made a mate-in-2 with two legal
+   * defences unsolvable. Now each solver move is checked as it is played and the
+   * stored answer is returned: wrong move, immediate "not the solution"; right
+   * move, the board answers for the opponent.
+   *
+   * Public on purpose: signed-out visitors may solve puzzles, they just cannot
+   * record a rating change.
+   */
+  router.post('/puzzles/:id/reply', wrap(async (req, res) => {
+    const input = z.object({
+      moves: z.array(z.string().regex(/^[a-h][1-8][a-h][1-8][qrbn]?$/)).min(1).max(8),
+    }).parse(req.body);
+    const result = await db.query<{ fen: string; solution: string[]; theme: string; rating: number }>(
+      'SELECT fen, solution, theme, rating FROM puzzles WHERE id = $1', [req.params.id]);
+    const puzzle = result.rows[0];
+    if (!puzzle) throw notFound('Puzzle not found');
+    const check = checkSolverMoves(puzzle, input.moves);
+    if (!check.correct) return res.json({ correct: false, reason: check.reason, rating: puzzle.rating });
+    res.json({
+      correct: true,
+      complete: check.complete,
+      reply: check.reply ?? null,
+      fen: check.fen,
+      rating: puzzle.rating,
+    });
+  }));
 
   // -------------------------------------------------------------- account
   router.get('/me', protectedRoute, wrap(async (req, res) => {
     res.json(await ctx.games.profileStats(user(req).id));
-  }));
-  router.get('/me/contact', protectedRoute, wrap(async (req, res) => {
-    const result = await db.query<{ email: string }>('SELECT email FROM users WHERE id = $1', [user(req).id]);
-    res.json({ email: result.rows[0]?.email ?? '' });
   }));
   router.get('/me/mobile-money', protectedRoute, wrap(async (req, res) => {
     res.json(await ctx.manualMoney.profile(user(req).id));
@@ -664,6 +835,11 @@ export function createApiRouter(ctx: AppContext): Router {
     const input = manualDepositSchema.parse(req.body);
     const result = await ctx.manualMoney.requestDeposit(user(req).id, input);
     res.status(201).json(result);
+  }));
+  router.get('/wallet/withdrawals/manual/preview', protectedRoute, wrap(async (req, res) => {
+    const amountCents = intParam(req.query.amountCents, 0, 10_000_000);
+    const provider = z.enum(['ecocash', 'innbucks']).parse(String(req.query.provider ?? 'ecocash'));
+    res.json(await ctx.manualMoney.withdrawalPreview(user(req).id, { provider, amountCents }));
   }));
   router.post('/wallet/withdrawals/manual', protectedRoute, financialLimiter, wrap(async (req, res) => {
     const input = manualWithdrawalSchema.parse(req.body);
@@ -843,6 +1019,37 @@ export function createApiRouter(ctx: AppContext): Router {
     await ctx.admin.setUserStatus(user(req).id, req.params.id, input.status, input.reason, input.confirm);
     res.json({ ok: true });
   }));
+  // Operator-recorded verification: the accountable alternative to an identity
+  // vendor. Confirmation, reason, evidence reference and MFA are enforced.
+  router.post('/admin/users/:id/verification', adminRoute, wrap(async (req, res) => {
+    const input = adminActionSchema.extend({
+      ageVerified: z.boolean().default(false),
+      identityVerified: z.boolean().default(false),
+      jurisdiction: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/).nullish(),
+      locationVerified: z.boolean().optional(),
+      providerReference: z.string().trim().min(3).max(160),
+    }).parse(req.body);
+    const verification = await ctx.eligibility.recordOperatorVerification(user(req).id, req.params.id, {
+      ageVerified: input.ageVerified,
+      identityVerified: input.identityVerified,
+      jurisdiction: input.jurisdiction ?? null,
+      locationVerified: input.locationVerified,
+      providerReference: input.providerReference,
+      reason: input.reason,
+      confirmed: input.confirm,
+    });
+    res.json({ ok: true, verification });
+  }));
+  router.get('/admin/kyc', adminRoute, wrap(async (_req, res) => res.json(await ctx.kyc.overview())));
+  // Verification-engine detection: is the provider reachable, holding a valid
+  // key, and are open sessions being resolved without an operator? `?probe=1`
+  // forces a live check instead of the one-minute cache.
+  router.get('/admin/kyc/health', adminRoute, wrap(async (req, res) => {
+    res.json(await ctx.kyc.health({ force: req.query.probe === '1' }));
+  }));
+  router.post('/admin/kyc/reconcile', adminRoute, wrap(async (_req, res) => {
+    res.json(await ctx.kyc.reconcilePending({ olderThanMinutes: 0 }));
+  }));
   router.get('/admin/games', adminRoute, wrap(async (req, res) => res.json({ items: await ctx.admin.gameList({
     status: typeof req.query.status === 'string' ? req.query.status : undefined,
     limit: intParam(req.query.limit, 50, 200), offset: intParam(req.query.offset, 0, 10_000),
@@ -893,8 +1100,11 @@ export function createApiRouter(ctx: AppContext): Router {
     res.json({ ok: true });
   }));
   router.post('/admin/withdrawals/:id/mark-paid', adminRoute, wrap(async (req, res) => {
-    const input = manualReviewSchema.parse(req.body);
-    await ctx.manualMoney.markWithdrawalPaid(user(req).id, z.string().uuid().parse(req.params.id), input.reason);
+    // The operator sends the money from their own EcoCash/InnBucks app — no merchant
+    // rail exists to push a payout — so they must record the provider's confirmation
+    // code, which the player can check against their own SMS.
+    const input = manualReviewSchema.extend({ payoutCode: z.string().trim().min(4).max(80) }).parse(req.body);
+    await ctx.manualMoney.markWithdrawalPaid(user(req).id, z.string().uuid().parse(req.params.id), input.reason, input.payoutCode);
     res.json({ ok: true });
   }));
   router.post('/admin/withdrawals/:id/reject', adminRoute, wrap(async (req, res) => {

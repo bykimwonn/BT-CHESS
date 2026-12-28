@@ -35,7 +35,7 @@ Build outputs:
 
 Forcing a rebuild: `ROOKSTONE_FORCE_BUILD=1 npm ci`.
 
-Startup automatically runs checksummed migrations, recovers idle clocks, performs a Stockfish UCI health check, settles any unfinished funded games, and starts maintenance timers. Verify `/api/status` reports `ledgerBaseCurrency: "USD"` and the intended mode after deployment. The Vercel function runtime does not run migrations; apply `server/db/migrations/009_mfa_recovery_tokens.sql` to the production database before deploying the authenticator-recovery UI/API to a Vercel-backed environment. Render's Node startup applies it automatically.
+Startup automatically runs checksummed migrations, recovers idle clocks, performs a Stockfish UCI health check, settles any unfinished funded games, and starts maintenance timers. Verify `/api/status` reports `ledgerBaseCurrency: "USD"` and the intended mode after deployment. The Vercel function runtime does not run migrations; apply `server/db/migrations/013_mfa_recovery_tokens.sql` to the production database before deploying the authenticator-recovery UI/API to a Vercel-backed environment. Render's Node startup applies it automatically.
 
 ## Environment
 
@@ -112,7 +112,7 @@ Checklist for any host:
 | Health check path | `/api/health` |
 | Node version | `22.22.3` |
 
-`npm run test:deploy` exercises all of this for real: it runs the stale command in production mode, asserts the port opens in well under the 60-second scan window, asserts health is 200 only when ready, asserts a misconfigured process keeps the port bound and lists every problem, asserts a missing build exits immediately without building, and asserts the runtime pins. Do not add application logic to `server.js`; it must stay a compatibility entrypoint only.
+`npm run test:deploy` exercises all of this for real: it runs the stale command in production mode, asserts the port opens in well under the 60-second scan window, asserts health is 200 only when ready, asserts a misconfigured process keeps the port bound and lists every problem, asserts a rejected database password keeps the port bound and explains the fix instead of restart-looping, asserts an unreachable database still exits for a platform restart, asserts a missing build exits immediately without building, and asserts the runtime pins. Do not add application logic to `server.js`; it must stay a compatibility entrypoint only.
 
 ## Render
 
@@ -133,6 +133,46 @@ When unset, the server can derive the origin from Render's `RENDER_EXTERNAL_URL`
 If an existing Render service still runs `node server.js`, either clear the dashboard override so `render.yaml` applies, or leave it — the compatibility shim handles it. A historical `Error: Cannot find module '/opt/render/project/src/server.js'` means the deploy predates the shim; redeploy `main` and confirm the build log shows the current commit.
 
 Production startup is fail-closed: `SESSION_SECRET` must be at least 32 characters and `DATABASE_URL` must point at PostgreSQL (or `ALLOW_EMBEDDED_DB=true` for an intentional single-node PGlite deployment). Missing settings are reported together over `/api/health` and in the logs. `PORT` is injected by Render and must not be set manually. Do not use Render's expiring free PostgreSQL for financial data.
+
+### When Render reports `password authentication failed for user "postgres"`
+
+This is a `DATABASE_URL` problem, not a database outage. The service now logs the
+target it is about to use (host, database, user, whether TLS is on — never the
+password) and, because a rejected credential fails identically on every restart, it
+**stays up and keeps the port bound** so `/api/health` carries the diagnosis:
+
+```json
+{"status":"error","ready":false,"problems":[
+  "Database connection rejected: password authentication failed for user "postgres"",
+  "The database accepted the username and rejected the password, so DATABASE_URL is malformed or stale rather than unreachable.",
+  "If the password contains #, ?, %, / or : it must be percent-encoded in the URL (# → %23, ? → %3F, % → %25, / → %2F, : → %3A) or copy the connection string from the provider instead of retyping it.",
+  "Fix DATABASE_URL in the hosting dashboard, then redeploy."]}
+```
+
+How to fix it, in order:
+
+1. Open the database provider's dashboard → **Connect** and copy the URI verbatim. Do
+   not retype a password: `#`, `?`, `%`, `/` and `:` all need percent-encoding, and a
+   password rotated after the dashboard value was saved produces exactly this error.
+2. Match the host to the user form. Supabase's direct host
+   `db.<ref>.supabase.co:5432` uses user `postgres`; the pooler
+   `aws-0-<region>.pooler.supabase.com` uses `postgres.<ref>`. A mismatch is rejected
+   as either `28P01` or `28000`.
+3. Prefer port `5432` (session mode) on the pooler for a long-lived server: port `6543`
+   is transaction mode and cannot carry prepared statements across requests. The
+   server logs both mistakes as warnings before the first query.
+4. Keep `sslmode=require` in the string. Without it the driver leaves TLS off and a
+   provider that requires TLS refuses authentication.
+5. Save the variable, then redeploy: Render only reads environment variables at
+   container start. Update **every** host that holds the same URL — a rotated password
+   breaks Vercel and Render together.
+
+Genuinely transient failures (connection refused, DNS failure mid-deploy, a paused
+instance) still exit with code 1 so the platform restarts the service; the deploy test
+suite asserts both behaviours. Other common codes map to their own advice in the log:
+`ENOTFOUND` (hostname), `ENETUNREACH` (IPv6-only direct host → use the pooler),
+`ECONNREFUSED` (port), `3D000` (database name), `53300` (pool exhausted → lower
+`DB_POOL_SIZE`, typically 2 behind a pooler).
 
 ## Railway
 
@@ -175,3 +215,118 @@ Use managed PostgreSQL point-in-time recovery plus nightly `pg_dump`. Test resto
 ## Rollback
 
 Because migrations are additive and checksummed, roll back application code to a previous image only if its expected schema version matches. Do not edit an applied migration. If a future migration is incompatible, add a forward-only corrective migration.
+
+## Split topology: SPA on Vercel, Express on Render
+
+The frontend stays on Vercel; the game API can move to Render without touching
+the database, the schema, the session secret or any client code. One deliberate
+exception: **email keeps being sent by Vercel** (see "Email stays on Vercel"
+below), because Render cannot deliver SMTP mail reliably.
+
+1. **Create the Render service** from `render.yaml` (Blueprint). It builds with
+   `npm ci --include=dev && npm run build`, starts with `npm start`, and Render
+   polls `healthCheckPath: /api/health`.
+2. **Point Render at the same database.** `DATABASE_URL` must be the *exact* value
+   Vercel uses today. Migrations are checksummed and run at boot, so Render and
+   Vercel see the same schema and the same rows — there is no data migration, no
+   export/import, and no risk of losing games, balances or audit history.
+3. **Reuse the same `SESSION_SECRET`.** Sessions are signed cookies; a different
+   secret on Render would silently sign every existing player out and invalidate
+   CSRF tokens. Copy the value from the Vercel project settings into Render.
+4. **Set `PUBLIC_ORIGIN=https://btchess.vercel.app` and
+   `CORS_ORIGINS=https://btchess.vercel.app`** (already pinned in `render.yaml`).
+   Invitation links and CSRF origin checks are generated from these values.
+5. **Keep `OPERATING_MODE=free` and `MOBILE_MONEY_MANUAL_ENABLED=false`** while the
+   split is being tested. The operator number, support phone, support email and
+   default admin credentials are `sync: false`: they are entered in the Render
+   dashboard and are never committed.
+6. **Cut the proxy over, keeping email on Vercel:**
+   ```bash
+   node scripts/switch-to-render.mjs --url https://<service>.onrender.com
+   ```
+   The script keeps the `functions` block (the Vercel function is the **mail
+   edge**, see below), sends `/api/auth/(.*)` and `/api/admin/email(.*)` to it,
+   rewrites every other `/api/(.*)` to `<render-origin>/api/$1`, and keeps the SPA
+   fallback last. It refuses to write a config where a mail route points at
+   Render. `--rollback` restores the single-function shape; both shapes are
+   covered by the deploy test.
+7. **Free-plan keep-alive:** the Render free instance sleeps after idle. Add an
+   UptimeRobot HTTP(s) monitor on `https://<service>.onrender.com/api/health`,
+   interval **5 minutes**, and expect a cold start of roughly 30–50 seconds after
+   long idle periods. Health checks do not need authentication.
+
+### Schema, migrations and startup timeouts
+
+A production database once sat three migrations behind the deployed code: the
+Vercel function answered every request, `/api/health` said `ok`, and only the
+features touching the new columns failed. Four rules now prevent that:
+
+- **The serverless runtime runs migrations on cold start.** `runMigrations` is
+  idempotent and takes an advisory lock, so parallel cold starts are safe. The
+  SQL files are shipped with the function (`functions["api/index.ts"].includeFiles`
+  in `vercel.json`); without them the migration has nothing to read.
+- **`/api/health` reports the schema**: `{ "schema": { "state": "ready" | "behind" | "error", "current": "012_age_attestation", "expected": "012_age_attestation" } }`.
+  `behind` or `error` means the code is newer than the database — fix it before
+  trusting a green `status: "ok"`.
+- **`DATABASE_URL` is validated before the first TCP connection.** A value with
+  pasted prose, a missing database name, an unencoded space or a non-postgres
+  scheme is a configuration error: startup reports it in one second instead of
+  hanging. Percent-encode `# ? % / :` in the password, or copy the whole URI from
+  the provider's Connect dialog.
+- **Nothing waits forever.** `DB_CONNECT_TIMEOUT_MS` (default 10 s) bounds the
+  connect attempt, `DB_QUERY_TIMEOUT_MS` (default 30 s) bounds a statement client-side,
+  and `STARTUP_DEADLINE_SECONDS` (default 120 s) makes a boot that never reaches
+  `ready` exit 1 with the database target and the warnings printed. Without these
+  a pooler that accepts TCP and never answers looks like "no open ports" to the
+  platform fifteen minutes later.
+
+### Email stays on Vercel (do not move it to Render)
+
+Verification, password-reset and new-sign-in email is sent by the **Vercel
+function**, exactly as it works today. Render cannot deliver SMTP mail reliably,
+and a verification email that never arrives makes registration look broken. So
+after the cut-over the routing is:
+
+| Path | Served by | Why |
+| --- | --- | --- |
+| `/api/auth/(.*)` | Vercel function | Register, verification, password reset and sign-in notices send mail |
+| `/api/admin/email(.*)` | Vercel function | Mail diagnostics and the test send must reflect the host that actually sends |
+| every other `/api/*` | Render | Database, games, sockets, wallet, engine |
+| everything else | `/index.html` | SPA fallback, always last |
+
+Consequences to respect:
+
+- **Keep `api/index.ts` deployed on Vercel** and keep its SMTP values
+  (`EMAIL_PROVIDER=gmail`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`,
+  `EMAIL_REPLY_TO`) in the Vercel project. Do not delete the function after the
+  cut-over: it is the only mail sender left.
+- **Render gets no SMTP credentials.** `render.yaml` sets `EMAIL_PROVIDER=none`
+  so it never attempts a send and never reports a half-configured mailer. Its
+  `preflight` email check will warn — that is expected on Render; run the email
+  check against the Vercel deployment instead.
+- Both hosts share `DATABASE_URL` and `SESSION_SECRET`, so a session created on
+  the Vercel function (login) is valid on Render and vice versa. The `rs_csrf`
+  cookie and `X-CSRF-Token` header are first-party either way because the browser
+  only ever talks to `https://btchess.vercel.app`.
+- `--rollback` removes the Render rules; mail is untouched in both directions.
+
+### Sockets and polling
+
+The web client talks to the API over HTTP (same-origin proxy by default). Set
+`VITE_API_URL` to call a different origin directly, and `VITE_SOCKET_URL` when a
+Socket.IO client is deployed. Both are optional: with neither set the app keeps
+working through the Vercel proxy, and every live view (game state, presence,
+queue status) already falls back to polling if a socket is unavailable. Nothing
+in the client requires a websocket to place a move or see an opponent.
+
+### Environment variables to set by hand
+
+| Where | Variable | Why it is manual |
+| --- | --- | --- |
+| Render | `DATABASE_URL` | Must match the existing database exactly |
+| Render | `SESSION_SECRET` | Must match Vercel, or every session is invalidated |
+| Render | `DEFAULT_ADMIN_PASSWORD` | Never committed |
+| Render | `MOBILE_MONEY_OPERATOR_NUMBER`, `MOBILE_MONEY_SUPPORT_PHONE`, `MOBILE_MONEY_SUPPORT_EMAIL` | Personal contact details; also required before manual rails can be enabled |
+| Vercel | `EMAIL_PROVIDER=gmail`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`, `EMAIL_REPLY_TO` | Mail is sent by the Vercel function only; these already exist today and must stay |
+| Vercel | `VITE_API_URL` (optional) | Only when bypassing the proxy |
+| Vercel | `VITE_SOCKET_URL` (optional) | Only when a socket origin exists |

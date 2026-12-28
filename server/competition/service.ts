@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import {
+  TIME_PRESETS,
   canonicalTerms, formatMoney, quoteTerms, TERMS_VERSION, LEDGER_BASE_CURRENCY,
   type ChallengeKind, type ChallengeView, type CompetitionTerms, type TimeControl,
   type OperatingMode,
@@ -155,6 +156,7 @@ export class CompetitionService {
       expiresAt: String(row.expires_at), createdAt: String(row.created_at),
       inviteUrl: null, gameId: row.game_id ? String(row.game_id) : null,
       requiresAcceptance: Number(row.stake_cents) > 0,
+      creatorColor: (row.creator_color as ChallengeView['creatorColor']) ?? 'random',
     };
   }
 
@@ -193,11 +195,12 @@ export class CompetitionService {
       await tx.query(
         `INSERT INTO challenges
           (id, creator_id, opponent_id, kind, invite_token_hash, time_control, stake_cents,
-           fee_bps, terms, terms_hash, rating_range, status, expires_at)
-         VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb,$10,$11,'open',$12)`,
+           fee_bps, terms, terms_hash, rating_range, creator_color, status, expires_at)
+         VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb,$10,$11,$12,'open',$13)`,
         [challengeId, userId, opponentId, data.kind, inviteToken ? sha256(inviteToken) : null,
           JSON.stringify(timeControl), data.stakeCents, quote.feeBps,
-          JSON.stringify(quote.terms), quote.termsHash, data.ratingRange, expiresAt.toISOString()],
+          JSON.stringify(quote.terms), quote.termsHash, data.ratingRange, data.creatorColor,
+          expiresAt.toISOString()],
       );
       if (quote.terms && quote.termsHash) {
         await tx.query(
@@ -220,7 +223,7 @@ export class CompetitionService {
     const challenge = await this.getChallenge(challengeId, userId);
     return {
       challenge,
-      inviteUrl: inviteToken ? `${env.publicOrigin}/challenge/${inviteToken}` : null,
+      inviteUrl: inviteToken ? `${env.publicOrigin}/c/${inviteToken}` : null,
       quote,
     };
   }
@@ -258,7 +261,7 @@ export class CompetitionService {
       );
       await audit(tx, 'challenge.invite_rotated', 'challenge', challengeId, {}, { type: 'user', id: userId });
     });
-    return `${env.publicOrigin}/challenge/${token}`;
+    return `${env.publicOrigin}/c/${token}`;
   }
 
   async listChallenges(filters: {
@@ -400,8 +403,7 @@ export class CompetitionService {
           [uuid(), challengeId, userId, String(challenge.terms_hash), JSON.stringify(terms)],
         );
         await this.assertAgreements(tx, challengeId, String(challenge.terms_hash), [String(challenge.creator_id), userId]);
-        const whiteId = crypto.randomInt(2) === 0 ? String(challenge.creator_id) : userId;
-        const blackId = whiteId === String(challenge.creator_id) ? userId : String(challenge.creator_id);
+        const { whiteId, blackId } = this.assignColors(challenge, userId);
         await this.reserveStakes(tx, challengeId, whiteId, blackId, terms);
         const created = await this.games.createGame({
           whiteId, blackId, mode: this.modeFor(stake),
@@ -411,8 +413,7 @@ export class CompetitionService {
         await tx.query(`UPDATE game_invitations SET status = 'accepted', accepted_at = now() WHERE challenge_id = $1`, [challengeId]);
         return { ...created, creatorId: String(challenge.creator_id) };
       }
-      const whiteId = crypto.randomInt(2) === 0 ? String(challenge.creator_id) : userId;
-      const blackId = whiteId === String(challenge.creator_id) ? userId : String(challenge.creator_id);
+      const { whiteId, blackId } = this.assignColors(challenge, userId);
       const created = await this.games.createGame({
         whiteId, blackId, mode: 'free',
         timeControl: challenge.time_control as TimeControl, challengeId, terms: null,
@@ -425,6 +426,103 @@ export class CompetitionService {
       body: 'Your opponent accepted. The game is starting.', link: `/game/${result.gameId}`,
     });
     return { gameId: result.gameId, snapshot: result.snapshot };
+  }
+
+  /**
+   * Queue tickets pair inside an advisory lock keyed on the bucket.
+   *
+   * Under READ COMMITTED two players joining in the same millisecond both
+   * INSERT and then both SELECT with SKIP LOCKED, so neither sees the other's
+   * uncommitted row and both sit queued forever. The transaction-scoped lock
+   * serialises the bucket for the few milliseconds the pairing takes, so the
+   * second request always sees the first ticket after it commits.
+   */
+  private bucketLockKey(ticket: { time_category: unknown; stake_cents: unknown; terms_hash: unknown }): string {
+    return `${String(ticket.time_category)}:${String(ticket.stake_cents)}:${ticket.terms_hash === null || ticket.terms_hash === undefined ? 'free' : String(ticket.terms_hash)}`;
+  }
+
+  private async lockBucket(tx: Queryable, ticket: { time_category: unknown; stake_cents: unknown; terms_hash: unknown }): Promise<void> {
+    await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [this.bucketLockKey(ticket)]);
+  }
+
+  private async findCandidate(tx: Queryable, ticket: Row): Promise<Row | undefined> {
+    const result = await tx.query<Row>(`
+      SELECT * FROM matchmaking_tickets
+      WHERE status = 'queued' AND id <> $1 AND user_id <> $2
+        AND time_category = $3 AND stake_cents = $4 AND terms_hash IS NOT DISTINCT FROM $5
+        AND expires_at > now() AND ABS(rating - $6) <= $7
+      ORDER BY ABS(rating - $6), created_at ASC
+      FOR UPDATE SKIP LOCKED LIMIT 1`,
+      [String(ticket.id), String(ticket.user_id), String(ticket.time_category), Number(ticket.stake_cents),
+        ticket.terms_hash ?? null, Number(ticket.rating), Number(ticket.rating_range ?? 300)],
+    );
+    return result.rows[0];
+  }
+
+  /**
+   * Colour assignment at accept time. A one-tap invite may ask for white or
+   * black; anything else stays a server coin flip so neither player can choose
+   * after seeing the other's rating.
+   */
+  private assignColors(challenge: Row, accepterId: string): { whiteId: string; blackId: string } {
+    const creatorId = String(challenge.creator_id);
+    const pref = String(challenge.creator_color ?? 'random');
+    if (pref === 'white') return { whiteId: creatorId, blackId: accepterId };
+    if (pref === 'black') return { whiteId: accepterId, blackId: creatorId };
+    const creatorIsWhite = crypto.randomInt(2) === 0;
+    return creatorIsWhite
+      ? { whiteId: creatorId, blackId: accepterId }
+      : { whiteId: accepterId, blackId: creatorId };
+  }
+
+  /** Create the challenge, reserve both stakes and start the game for a pair. */
+  private async pairQueuedTickets(
+    tx: Queryable,
+    ticket: Row,
+    other: Row,
+    timeControl: TimeControl,
+    terms: CompetitionTerms | null,
+    termsHash: string | null,
+    ratingRange: number,
+  ): Promise<string> {
+    const userId = String(ticket.user_id);
+    const otherId = String(other.user_id);
+    const stakeCents = Number(ticket.stake_cents);
+    const challengeId = uuid();
+    await tx.query(
+      `INSERT INTO challenges
+        (id, creator_id, opponent_id, kind, time_control, stake_cents, fee_bps, terms,
+         terms_hash, rating_range, status, expires_at, accepted_at)
+       VALUES ($1,$2,$3,'open',$4::jsonb,$5,$6,$7::jsonb,$8,$9,'matched',now() + interval '1 hour',now())`,
+      [challengeId, otherId, userId, JSON.stringify(timeControl), stakeCents,
+        terms?.feeBps ?? 0, JSON.stringify(terms), termsHash, ratingRange],
+    );
+    if (terms && termsHash) {
+      for (const playerId of [otherId, userId]) {
+        await tx.query(
+          `INSERT INTO competition_agreements (id, challenge_id, user_id, terms_hash, terms)
+           VALUES ($1,$2,$3,$4,$5::jsonb)`,
+          [uuid(), challengeId, playerId, termsHash, JSON.stringify(terms)],
+        );
+      }
+      await this.assertAgreements(tx, challengeId, termsHash, [otherId, userId]);
+    }
+    const whiteId = crypto.randomInt(2) === 0 ? otherId : userId;
+    const blackId = whiteId === otherId ? userId : otherId;
+    if (terms) await this.reserveStakes(tx, challengeId, whiteId, blackId, terms);
+    const created = await this.games.createGame({
+      whiteId, blackId, mode: this.modeFor(stakeCents),
+      timeControl, challengeId, terms, termsHash,
+    }, tx);
+    await tx.query(
+      `UPDATE matchmaking_tickets SET status = 'matched', matched_game_id = $2 WHERE id IN ($1,$3)`,
+      [String(ticket.id), created.gameId, String(other.id)],
+    );
+    await audit(tx, 'matchmaking.matched', 'game', created.gameId, {
+      ticketA: String(ticket.id), ticketB: String(other.id),
+      ratingGap: Math.abs(Number(other.rating) - Number(ticket.rating)),
+    });
+    return created.gameId;
   }
 
   async createMatchTicket(userId: string, input: unknown): Promise<
@@ -456,75 +554,83 @@ export class CompetitionService {
         `${timeControl.category}:${data.stakeCents}:${quote.termsHash ?? 'free'}`,
       ]);
       await tx.query(`UPDATE matchmaking_tickets SET status = 'cancelled' WHERE user_id = $1 AND status = 'queued'`, [userId]);
+      await this.lockBucket(tx, {
+        time_category: timeControl.category, stake_cents: data.stakeCents, terms_hash: quote.termsHash ?? null,
+      });
       await tx.query(
         `INSERT INTO matchmaking_tickets
-          (id, user_id, rating, time_category, stake_cents, terms, terms_hash, status, expires_at)
-         VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,'queued',$8)`,
+          (id, user_id, rating, time_category, stake_cents, terms, terms_hash, time_control, rating_range, status, expires_at)
+         VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8::jsonb,$10,'queued',$9)`,
         [ticketId, userId, rating, timeControl.category, data.stakeCents,
-          JSON.stringify(quote.terms), quote.termsHash, expiresAt.toISOString()],
+          JSON.stringify(quote.terms), quote.termsHash, JSON.stringify(timeControl), expiresAt.toISOString(), data.ratingRange],
       );
-      const candidate = await tx.query<Row>(`
-        SELECT * FROM matchmaking_tickets
-        WHERE status = 'queued' AND id <> $1 AND user_id <> $2
-          AND time_category = $3 AND stake_cents = $4 AND terms_hash IS NOT DISTINCT FROM $5
-          AND expires_at > now() AND ABS(rating - $6) <= $7
-        ORDER BY ABS(rating - $6), created_at ASC
-        FOR UPDATE SKIP LOCKED LIMIT 1`,
-        [ticketId, userId, timeControl.category, data.stakeCents, quote.termsHash, rating, data.ratingRange],
-      );
-      const other = candidate.rows[0];
+      const self = await tx.query<Row>('SELECT * FROM matchmaking_tickets WHERE id = $1', [ticketId]);
+      const ticket = self.rows[0]!;
+      const other = await this.findCandidate(tx, ticket);
       if (!other) return { status: 'queued' as const, ticketId };
-      const challengeId = uuid();
-      const terms = (quote.terms as CompetitionTerms | null);
-      await tx.query(
-        `INSERT INTO challenges
-          (id, creator_id, opponent_id, kind, time_control, stake_cents, fee_bps, terms,
-           terms_hash, rating_range, status, expires_at, accepted_at)
-         VALUES ($1,$2,$3,'open',$4::jsonb,$5,$6,$7::jsonb,$8,$9,'matched',now() + interval '1 hour',now())`,
-        [challengeId, other.user_id, userId, JSON.stringify(timeControl), data.stakeCents,
-          quote.feeBps, JSON.stringify(terms), quote.termsHash, data.ratingRange],
+      const gameId = await this.pairQueuedTickets(
+        tx, ticket, other, timeControl, quote.terms as CompetitionTerms | null,
+        quote.termsHash ?? null, data.ratingRange,
       );
-      if (terms && quote.termsHash) {
-        for (const playerId of [String(other.user_id), userId]) {
-          await tx.query(
-            `INSERT INTO competition_agreements (id, challenge_id, user_id, terms_hash, terms)
-             VALUES ($1,$2,$3,$4,$5::jsonb)`,
-            [uuid(), challengeId, playerId, quote.termsHash, JSON.stringify(terms)],
-          );
-        }
-        await this.assertAgreements(tx, challengeId, quote.termsHash, [String(other.user_id), userId]);
-      }
-      const whiteId = crypto.randomInt(2) === 0 ? String(other.user_id) : userId;
-      const blackId = whiteId === String(other.user_id) ? userId : String(other.user_id);
-      if (terms) await this.reserveStakes(tx, challengeId, whiteId, blackId, terms);
-      const created = await this.games.createGame({
-        whiteId, blackId, mode: this.modeFor(data.stakeCents),
-        timeControl, challengeId, terms, termsHash: quote.termsHash,
-      }, tx);
-      await tx.query(
-        `UPDATE matchmaking_tickets SET status = 'matched', matched_game_id = $2 WHERE id IN ($1,$3)`,
-        [ticketId, created.gameId, String(other.id)],
-      );
-      await audit(tx, 'matchmaking.matched', 'game', created.gameId, {
-        ticketA: ticketId, ticketB: String(other.id), ratingGap: Math.abs(Number(other.rating) - rating),
-      });
-      return { status: 'matched' as const, gameId: created.gameId, ticketId };
+      return { status: 'matched' as const, gameId, ticketId };
     });
     return { ...outcome, quote };
   }
 
+  /**
+   * The client polls this every couple of seconds. A ticket can be left queued
+   * when a pairing attempt failed or when two joins raced before the advisory
+   * lock existed, so a poll re-runs the candidate query once instead of
+   * waiting forever for a ticket that will never be swept.
+   */
   async matchTicketStatus(userId: string): Promise<{ status: 'queued' | 'matched' | 'cancelled' | 'expired' | null; ticketId?: string; gameId?: string }> {
     const result = await this.db.query<Row>(
-      `SELECT id, status, matched_game_id FROM matchmaking_tickets WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      `SELECT * FROM matchmaking_tickets WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`,
       [userId],
     );
     const row = result.rows[0];
     if (!row) return { status: null };
+    if (String(row.status) === 'queued') {
+      const swept = await this.sweepQueuedTicket(userId, String(row.id)).catch(() => null);
+      if (swept) {
+        return { status: 'matched', ticketId: String(row.id), gameId: swept };
+      }
+    }
     return {
       status: row.status as 'queued' | 'matched' | 'cancelled' | 'expired',
       ticketId: String(row.id),
       gameId: row.matched_game_id ? String(row.matched_game_id) : undefined,
     };
+  }
+
+  /** One pairing attempt for a still-queued ticket; returns a game id or null. */
+  private async sweepQueuedTicket(userId: string, ticketId: string): Promise<string | null> {
+    return this.db.transaction(async (tx) => {
+      const own = await tx.query<Row>(
+        `SELECT * FROM matchmaking_tickets WHERE id = $1 AND user_id = $2 AND status = 'queued' FOR UPDATE`,
+        [ticketId, userId],
+      );
+      const ticket = own.rows[0];
+      if (!ticket) return null;
+      await this.lockBucket(tx, {
+        time_category: ticket.time_category, stake_cents: ticket.stake_cents, terms_hash: ticket.terms_hash ?? null,
+      });
+      const other = await this.findCandidate(tx, ticket);
+      if (!other) return null;
+      const storedControl = ticket.time_control as TimeControl | null;
+      const category = String(ticket.time_category) as TimeControl['category'];
+      const timeControl = storedControl && typeof storedControl.baseMs === 'number'
+        ? storedControl
+        : category === 'custom'
+          ? null
+          : { ...TIME_PRESETS[category as Exclude<TimeControl['category'], 'custom'>] };
+      if (!timeControl) return null;
+      const terms = (ticket.terms as CompetitionTerms | null) ?? null;
+      const termsHash = ticket.terms_hash ? String(ticket.terms_hash) : null;
+      return this.pairQueuedTickets(
+        tx, ticket, other, timeControl, terms, termsHash, Number(ticket.rating_range ?? 300),
+      );
+    });
   }
 
   async cancelMatchTicket(userId: string): Promise<void> {

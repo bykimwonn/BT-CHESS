@@ -96,6 +96,7 @@ export const challengeCreateSchema = z.object({
   stakeCents: stakeCentsSchema,
   ratingRange: z.number().int().min(50).max(1000).default(300),
   acceptedTermsHash: z.string().length(64).optional(),
+  creatorColor: z.enum(['random', 'white', 'black']).default('random'),
 }).refine((c) => c.kind !== 'direct' || !!c.opponentUsername, 'Direct challenges need a username');
 
 export const matchmakingSchema = z.object({

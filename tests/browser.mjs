@@ -157,7 +157,11 @@ async function run() {
     const pageA = await contextA.newPage();
     const pageB = await contextB.newPage();
     for (const [label, page] of [['A', pageA], ['B', pageB]]) {
-      page.on('pageerror', (error) => pageErrors.push(`${label}: ${error.message}`));
+      page.on('pageerror', (error) => {
+        // Keep the first non-error-frame line so a bare "Failed to fetch" is debuggable.
+        const frame = String(error.stack ?? '').split('\n').find((line) => /at .*assets\//.test(line));
+        pageErrors.push(`${label}: ${error.message}${frame ? ` @ ${frame.trim()}` : ''}`);
+      });
       page.on('console', (message) => {
         const text = message.text();
         consoleMessages.push(`${label}:${message.type()}: ${text}`.slice(0, 500));
@@ -190,7 +194,11 @@ async function run() {
 
     await pageA.getByRole('heading', { name: 'Play Free', exact: true }).waitFor();
     await pageA.getByRole('heading', { name: 'Play for Stakes', exact: true }).waitFor();
-    check('homepage shows explicit free and money mode choices', await pageA.getByTestId('mode-choice-cards').isVisible());
+    check('homepage shows explicit staked and free mode choices', await pageA.getByTestId('mode-choice-cards').isVisible());
+    check('staked entry is a live door, not a disabled dead end',
+      await pageA.getByTestId('mode-choice-cards').getByTestId('play-stakes-button').isEnabled());
+    check('hero puts staked and free play side by side', await pageA.getByTestId('play-stakes-hero').isVisible()
+      && await pageA.getByTestId('play-free-hero-button').isVisible());
     await pageA.getByTestId('play-free-button').click();
     await pageA.waitForURL('**/play**', { timeout: 10_000 });
     check('free play has no mandatory payment screen',
@@ -210,8 +218,8 @@ async function run() {
     const zoneB = await pageB.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
     check('browser sessions use different international timezones', zoneA !== zoneB, { zoneA, zoneB });
     check('Play screen repeats the explicit mode choice', await pageA.getByTestId('mode-choice-cards').isVisible());
-    check('stake preview is available but entry still requires server quote acceptance', await pageA.getByTestId('play-money-button').isEnabled() && await pageA.getByText(/server will block any entry/i).isVisible());
     const providerStatus = await pageA.evaluate(async () => (await fetch('/api/status')).json());
+    check('real-money play stays refused by the server, not by the button', providerStatus.realMoneyEnabled === false);
     check('free chess is independent of configured payment providers',
       providerStatus.providerHealth.every((provider) => provider.configured === false));
     await pageA.getByRole('button', { name: /Find a game/i }).waitFor({ timeout: 10_000 });
@@ -227,9 +235,11 @@ async function run() {
     const inviteDialog = pageA.getByRole('dialog', { name: 'Private invitation ready' });
     await inviteDialog.waitFor();
     const inviteUrl = await inviteDialog.locator('input').inputValue();
-    check('shareable private invitation generated', inviteUrl.includes('/challenge/'));
+    // Invites are shared as the short /c/<token> form; the long /challenge/<id>
+    // route is kept only for internal links.
+    check('shareable private invitation generated', /\/c\/[A-Za-z0-9_-]{20,}$/.test(inviteUrl), { inviteUrl });
     await pageB.goto(inviteUrl, { waitUntil: 'domcontentloaded' });
-    await pageB.getByText(/Match contract|Private invitation/i).first().waitFor();
+    await pageB.getByText(/Private invitation/i).first().waitFor();
     try {
       await pageB.getByText(userA, { exact: false }).first().waitFor({ timeout: 10_000 });
     } catch (error) {
@@ -391,6 +401,8 @@ async function run() {
     await whitePage.getByRole('button', { name: /Midnight gold/i }).click();
     await whitePage.getByRole('button', { name: /Chessnut/i }).click();
     await whitePage.reload({ waitUntil: 'domcontentloaded' });
+    // /boards is a lazily-loaded chunk, so wait for the board to paint after reload.
+    await whitePage.locator('.board-container img').first().waitFor({ timeout: 15_000 });
     const studioSources = await whitePage.locator('.board-container img').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('src')));
     check('board studio: chosen piece set is applied and persisted across reloads',
       studioSources.length >= 32 && studioSources.every((src) => /^\/pieces\/chessnut\/[wb][KQRBNP]\.svg$/.test(src)),
@@ -444,6 +456,20 @@ async function run() {
     const loserPlate = await whitePage.locator('.player-bar[data-side="black"]').innerText();
     check('resignation is published to both players with the FIDE rating change (K = 40, +20 / -20)',
       /\b1520\b/.test(winnerPlate) && /\b1480\b/.test(loserPlate), { winnerPlate, loserPlate });
+
+    // The game-over panel is where a staked match explains itself: pot, fee and
+    // payout (or "free game") plus a one-tap rematch that re-uses the contract.
+    const resultCard = whitePage.locator('.result-card');
+    await resultCard.waitFor({ timeout: 10_000 });
+    check('game over shows a settlement panel and a one-tap rematch',
+      /Free game — no funds moved/.test(await resultCard.innerText())
+      && await resultCard.getByRole('button', { name: /Rematch/ }).isVisible());
+    await resultCard.getByRole('button', { name: /Rematch/ }).click();
+    const rematchDialog = whitePage.getByRole('dialog', { name: 'Rematch' });
+    await rematchDialog.waitFor({ timeout: 10_000 });
+    check('rematch dialog repeats the opponent and time control',
+      /Same opponent, same time control/.test(await rematchDialog.innerText()));
+    await rematchDialog.getByRole('button', { name: 'Cancel' }).click();
 
     check('no uncaught browser page errors during the journey', pageErrors.length === 0, pageErrors);
     console.log(JSON.stringify({ ok: true, checks, gameId, port, pageErrors, expectedRestartNoise, restartWindowOpen: restartInProgress }, null, 2));

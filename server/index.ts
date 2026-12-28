@@ -3,7 +3,14 @@ import type { Express } from 'express';
 import { Server as SocketServer } from 'socket.io';
 import { env, assertProductionSafety, ConfigurationError } from './config/env.js';
 import { openDatabase, type Database } from './db/client.js';
-import { runMigrations } from './db/migrate.js';
+import {
+  describeDatabaseTarget,
+  explainDatabaseError,
+  fatalDatabaseUrlProblems,
+  formatDatabaseTarget,
+  isPersistentDatabaseFailure,
+} from './db/diagnostics.js';
+import { describeSchema, runMigrations } from './db/migrate.js';
 import { createContext } from './services/context.js';
 import { bootstrapDefaultAdmin } from './auth/bootstrap-admin.js';
 import { createLogger } from './services/logger.js';
@@ -84,6 +91,27 @@ async function main(): Promise<void> {
   const bootStartedAt = Date.now();
   log.info({ port: env.port, host: env.host, ready: false }, 'port bound; initializing');
 
+  // A startup that never finishes is indistinguishable from a dead service, and
+  // platforms report it as a generic timeout minutes later. Bound it: if we are
+  // not serving by the deadline, say why in one log line and exit so the deploy
+  // fails immediately with a readable cause.
+  const deadlineSeconds = Math.max(30, Number(process.env.STARTUP_DEADLINE_SECONDS ?? 0) || 120);
+  const watchdog = setTimeout(() => {
+    const target = env.dbDriver === 'postgres' && env.databaseUrl ? describeDatabaseTarget(env.databaseUrl) : null;
+    console.error('');
+    console.error(`Rookstone Arena did not finish starting within ${deadlineSeconds}s.`);
+    if (target) {
+      console.error(`  database target: ${formatDatabaseTarget(target)}`);
+      for (const warning of target.warnings) console.error(`  - ${warning}`);
+    }
+    console.error('  The port was bound but the database never answered. Check DATABASE_URL in the hosting');
+    console.error('  dashboard (host, port, database name and percent-encoded password), then redeploy.');
+    console.error('');
+    log.error({ deadlineSeconds, database: target ? formatDatabaseTarget(target) : null }, 'startup deadline exceeded');
+    process.exit(1);
+  }, deadlineSeconds * 1000);
+  watchdog.unref();
+
   let io: SocketServer | null = null;
   let db: Database | null = null;
   let ctx: ReturnType<typeof createContext> | null = null;
@@ -117,17 +145,43 @@ async function main(): Promise<void> {
   try {
     assertProductionSafety();
 
+    // A connection string that cannot possibly authenticate is a configuration
+    // error, not an infrastructure one: refuse it here, before the first TCP
+    // connection, so the deploy fails in a second instead of hanging.
+    if (env.dbDriver === 'postgres') {
+      const fatal = fatalDatabaseUrlProblems(env.databaseUrl);
+      if (fatal.length) throw new ConfigurationError(fatal);
+    }
+
+    // Describe the target before the first query: a misconfigured DATABASE_URL
+    // should read as a diagnosis in the log, not only as an auth failure.
+    if (env.dbDriver === 'postgres' && env.databaseUrl) {
+      const target = describeDatabaseTarget(env.databaseUrl);
+      log.info({ database: formatDatabaseTarget(target) }, 'connecting to postgres');
+      for (const warning of target.warnings) log.warn({ database: target.host }, warning);
+    }
+
     db = await openDatabase();
     const migrations = await runMigrations(db);
     await bootstrapDefaultAdmin(db, process.env.DEFAULT_ADMIN_EMAIL ?? 'bykimtann@gmail.com', process.env.DEFAULT_ADMIN_PASSWORD ?? '');
     ctx = createContext(db, log);
     ctx.games.useDurablePresence = true;
+    ctx.schema = await describeSchema(db);
+    if (ctx.schema.state === 'behind') {
+      log.warn({ current: ctx.schema.current, expected: ctx.schema.expected }, 'database schema is behind this build');
+    }
 
     const emailStatus = ctx.mailer.status();
     if (!emailStatus.configured) {
+      // The split deployment sends all mail from the Vercel function, which owns
+      // /api/auth and /api/admin/email. On Render an unconfigured mailer is
+      // deliberate, not a misconfiguration, so say where email actually lives.
+      const hostedElsewhere = Boolean(process.env.RENDER_EXTERNAL_URL || process.env.RENDER);
       log.warn(
-        { provider: emailStatus.provider, problems: emailStatus.problems },
-        'email delivery is not configured; email verification and password reset will not be delivered',
+        { provider: emailStatus.provider, problems: emailStatus.problems, mailHandledBy: hostedElsewhere ? 'vercel' : 'this-host' },
+        hostedElsewhere
+          ? 'email delivery is intentionally disabled on this host; verification and password-reset mail is sent by the Vercel deployment'
+          : 'email delivery is not configured; email verification and password reset will not be delivered',
       );
     }
 
@@ -181,9 +235,17 @@ async function main(): Promise<void> {
           if (result.changed || result.errors.length) log.info(result, 'payment reconciliation');
         }).catch((error) => log.warn({ err: (error as Error).message }, 'payment reconciliation failed'));
       }, 5 * 60_000),
+      // Verification provider reconciliation: a player who finished a check must
+      // not wait for an operator because a webhook was missed.
+      setInterval(() => {
+        void ctx!.kyc.reconcilePending().then((result) => {
+          if (result.applied || result.failed) log.info(result, 'verification reconciliation');
+        }).catch((error) => log.warn({ err: (error as Error).message }, 'verification reconciliation failed'));
+      }, 60_000),
     );
     for (const timer of timers) timer.unref();
 
+    clearTimeout(watchdog);
     live = app;
     boot.phase = 'ready';
 
@@ -201,6 +263,7 @@ async function main(): Promise<void> {
       readyMs: Date.now() - bootStartedAt,
     }, 'HTTP and WebSocket server ready');
   } catch (error) {
+    clearTimeout(watchdog);
     if (error instanceof ConfigurationError) {
       boot.phase = 'error';
       boot.problems = error.problems;
@@ -214,10 +277,32 @@ async function main(): Promise<void> {
     // bootstrap) are often transient, so exit and let the platform restart the
     // service. Only configuration errors stay alive, because restarting cannot
     // fix a missing secret and would hide the explanation in a crash loop.
+    const databaseHints = explainDatabaseError(error);
+    const persistent = isPersistentDatabaseFailure(error);
     console.error('');
     console.error('Rookstone Arena failed during startup:', error);
+    if (databaseHints.length) {
+      console.error('');
+      console.error('What this means:');
+      for (const hint of databaseHints) console.error(`  - ${hint}`);
+    }
     console.error('');
-    log.error({ err: (error as Error).message }, 'startup failed');
+    log.error(
+      { err: (error as Error).message, ...(databaseHints.length ? { databaseHints } : {}) },
+      'startup failed',
+    );
+    if (persistent) {
+      // A rejected credential fails the same way every restart, so cycling the
+      // service buries the cause. Keep the port bound and report over 503.
+      boot.phase = 'error';
+      boot.problems = [
+        `Database connection rejected: ${(error as Error).message}`,
+        ...databaseHints,
+        'Fix DATABASE_URL in the hosting dashboard, then redeploy.',
+      ];
+      log.error({ problems: boot.problems }, 'database credentials rejected; staying up to report the problem');
+      return;
+    }
     await new Promise<void>((resolve) => {
       const closing = server.close(() => resolve());
       server.closeIdleConnections?.();

@@ -31,6 +31,9 @@ Validation failures (`400`, code `validation_error`) also include the problem pe
 | POST | `/payments/webhook/:provider` | Raw provider callback; signature/hash validated by adapter |
 | POST | `/auth/register`, `/auth/login`, `/auth/forgot`, `/auth/reset`, `/auth/verify-email` | Account lifecycle |
 | POST | `/auth/age-verification` | Signed 18+ provider integration point |
+| POST | `/auth/kyc/session` | Start a hosted age/identity verification session (503 when no provider is configured) |
+| GET | `/auth/kyc/sessions` | The caller's own recent verification sessions |
+| POST | `/auth/kyc/webhook` | Provider callback; HMAC-SHA256 over the raw body, see docs/KYC.md |
 | GET | `/games/:id`, `/games/:id/pgn` | Public replay snapshot and PGN download |
 | GET | `/games/:id/analysis` | Authenticated, rate-limited server post-game analysis |
 | POST | `/analysis` | Authenticated FEN/PGN position analysis |
@@ -43,19 +46,59 @@ Validation failures (`400`, code `validation_error`) also include the problem pe
 
 | Area | Endpoints |
 | --- | --- |
-| Session | `GET /auth/session`, `POST /auth/logout`, `GET /auth/sessions`, `DELETE /auth/sessions/:id`, `POST /auth/revoke-sessions`, `POST /auth/change-password`, `POST /auth/email-verification/send` |
+| Session | `GET /auth/session` (200 with `user: null` when signed out), `POST /auth/logout`, `GET /auth/sessions`, `DELETE /auth/sessions/:id`, `POST /auth/revoke-sessions`, `POST /auth/change-password`, `POST /auth/email-verification/send` |
 | MFA | `POST /auth/mfa/setup`, `/auth/mfa/verify`, `/auth/mfa/disable` |
 | Account | `GET/PATCH /me`, `GET/POST /notifications`, `/notifications/:id/read`, `/notifications/read-all` |
 | Wallet | `GET /wallet`, `/wallet/transactions`, `/wallet/statement.csv`, `/wallet/receipt/:id`, `/wallet/deposits`, `/wallet/withdrawals`, `POST /wallet/deposit`, `/wallet/withdraw`, `/wallet/test-credits`, `/wallet/deposits/:id/confirm`, `/wallet/withdrawals/:id/confirm` |
-| Games | `GET /games`, `POST /games/:id/moves`, `/games/:id/resign`, `/games/:id/draw-offer`, `/games/:id/draw-answer`, `/games/:id/claim-draw`, `/games/:id/dispute` |
+| Games | `GET /games`, `GET /games/history`, `POST /games/:id/moves`, `/games/:id/resign`, `/games/:id/draw-offer`, `/games/:id/draw-answer`, `/games/:id/claim-draw`, `/games/:id/dispute` |
 | Competitions | `POST /challenges`, `/challenges/:id/accept`, `/challenges/:id/invite`, `DELETE /challenges/:id`, `POST /matchmaking`, `DELETE /matchmaking` |
 | Responsible play | `GET /responsible-play/restrictions`, `POST /responsible-play/limits`, `POST /responsible-play/self-exclude` |
 
 ## Administrator
 
-`/admin/overview`, `/admin/users`, `/admin/users/:id/status`, `/admin/games`, `/admin/games/:id`, `/admin/disputes`, `/admin/disputes/:id/resolve`, `/admin/fair-play/:gameId/review`, `/admin/reviews`, `/admin/reviews/:id/close`, `/admin/ledger`, `/admin/reconciliation`, `/admin/commission`, `/admin/settlements`, `/admin/settlements/reconcile`, `/admin/deposits`, `/admin/withdrawals`, `/admin/provider-events`, `/admin/providers`, `/admin/email`, `/admin/email/test`, `/admin/system-health`, `/admin/security-events`, `/admin/audit-logs`, `/admin/actions`, `/admin/compliance`, `/admin/config`, `/admin/config/commission`, `/admin/responsible-play`.
+`/admin/overview`, `/admin/users`, `/admin/users/:id/status`, `/admin/users/:id/verification`, `/admin/kyc`, `/admin/games`, `/admin/games/:id`, `/admin/disputes`, `/admin/disputes/:id/resolve`, `/admin/fair-play/:gameId/review`, `/admin/reviews`, `/admin/reviews/:id/close`, `/admin/ledger`, `/admin/reconciliation`, `/admin/commission`, `/admin/settlements`, `/admin/settlements/reconcile`, `/admin/deposits`, `/admin/withdrawals`, `/admin/provider-events`, `/admin/providers`, `/admin/email`, `/admin/email/test`, `/admin/system-health`, `/admin/security-events`, `/admin/audit-logs`, `/admin/actions`, `/admin/compliance`, `/admin/config`, `/admin/config/commission`, `/admin/responsible-play`.
 
 High-impact admin POSTs require `{ confirm: true, reason: "..." }` and are recorded in `admin_actions` and `audit_events`.
+
+### Operator-recorded verification
+
+`POST /admin/users/:id/verification` is the accountable fallback when no identity vendor is connected. It never accepts a self-declared birth date: the administrator states that an out-of-band check was performed and records the evidence.
+
+```json
+{
+  "ageVerified": true,
+  "identityVerified": true,
+  "jurisdiction": "ZW",
+  "locationVerified": true,
+  "providerReference": "in-person check 2026-12-27",
+  "reason": "checked government photo id in person",
+  "confirm": true
+}
+```
+
+### Automated provider verification
+
+`POST /auth/kyc/session` (authenticated, CSRF) creates a `kyc_sessions` row and returns
+`{ url, provider, reference, status: "pending" }` for the hosted provider. It answers `503`
+with the missing environment variables when the provider is not connected or unreachable, and
+never fabricates a session link.
+
+`POST /auth/kyc/webhook` (public, no cookie) accepts the provider's JSON body and verifies an
+HMAC-SHA256 signature over the exact raw bytes. On an approved decision the server derives 18+
+from the provider-verified date of birth, writes `age_verified`/`identity_verified`/
+`eligibility_jurisdiction`/`location_verified_at`, stores the decision JSON, audits
+`eligibility.provider_verified`, and notifies the player. Replays return
+`{ applied: false, reason: "already_applied" }`; unknown sessions return `unknown_session`
+so the vendor stops retrying. Full contract, normalised field names and failure table:
+`docs/KYC.md`.
+
+`GET /admin/kyc` returns provider state, the webhook URL, missing variables, per-status counts
+and the last 25 sessions with normaliser notes. `GET /api/me/international` exposes
+`verification.providerConfigured` and `verification.pending` so clients can offer the
+self-service check instead of a blocker list.
+
+`confirm: true`, a reason of at least 8 characters and a `providerReference` of at least 3 characters are mandatory; a two-letter `jurisdiction` is required to set jurisdiction and location verification. Every call writes `user.verification` to `admin_actions` (with `metadata.selfAttestation` when the actor verifies their own account), writes `eligibility.operator_verified` to `audit_events`, and notifies the account holder. `GET /api/me/international` reports the resulting per-step state under `verification`, so the client can show a checklist instead of a flat blocker list. Recording verification never turns on real money: `OPERATING_MODE`, `LEGAL_AUTHORISATION_VERIFIED` and provider approval still decide that.
+
 
 ## Socket.IO events
 

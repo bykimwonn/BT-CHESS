@@ -191,6 +191,16 @@ export class AuthService {
     return { user: await this.publicUser(user.id), csrfToken };
   }
 
+  /**
+   * The reply-to address for a signed-in player. Support needs an email to
+   * answer a ticket, but the public user object deliberately never carries one,
+   * so this is a separate, session-scoped read.
+   */
+  async contactEmail(userId: string): Promise<string | null> {
+    const result = await this.db.query<Row>('SELECT email FROM users WHERE id = $1', [userId]);
+    return result.rows.length ? String(result.rows[0].email) : null;
+  }
+
   async createOneTimeToken(userId: string, kind: 'email_verify' | 'password_reset'): Promise<{ token: string; email: string }> {
     const result = await this.db.query<Row>('SELECT email FROM users WHERE id = $1', [userId]);
     if (!result.rows.length) throw notFound('Account not found');

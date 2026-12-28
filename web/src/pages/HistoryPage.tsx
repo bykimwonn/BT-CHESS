@@ -67,7 +67,7 @@ export function HistoryPage() {
         {games.error && <ErrorState message={errorMessage(games.error)} retry={() => void games.refetch()} />}
         {!games.isLoading && !games.error && rows.length === 0 && <EmptyState title="No games match these filters">Play a real game or broaden the filters. No synthetic history is shown.</EmptyState>}
         {rows.length > 0 && <div className="table-wrap">
-          <table className="table"><thead><tr><th>Date</th><th>Opponent</th><th>Colour</th><th>Control</th><th>Mode</th><th>Outcome</th><th>Termination</th><th>Replay</th><th>PGN</th></tr></thead>
+          <table className="table"><thead><tr><th>Date</th><th>Opponent</th><th>Colour</th><th>Control</th><th>Mode</th><th>Outcome</th><th>Termination</th><th>Replay</th><th>Analyse</th><th>PGN</th></tr></thead>
             <tbody>{rows.map((game) => <tr key={game.id}>
               <td>{new Date(game.started_at).toLocaleString()}</td>
               <td>{String(game.played_white ? game.black_name : game.white_name)}</td>
@@ -77,6 +77,7 @@ export function HistoryPage() {
               <td><span className={`pill ${game.outcome === 'win' ? 'pill-success' : game.outcome === 'loss' ? 'pill-danger' : ''}`}>{game.outcome}</span></td>
               <td>{game.termination ?? game.status}</td>
               <td><Link to={`/game/${game.id}`}>Replay</Link></td>
+              <td><Link to={`/analysis?gameId=${game.id}`}>Analyse</Link></td>
               <td><a href={apiUrl(`/games/${game.id}/pgn`)}><Icon name="download" size={14} /> PGN</a></td>
             </tr>)}</tbody></table>
         </div>}

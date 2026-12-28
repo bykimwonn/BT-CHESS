@@ -1,13 +1,18 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Chess, type Square } from 'chess.js';
 import type { Arrow } from 'react-chessboard';
 import { ChessBoard } from '../features/chess/ChessBoard';
 import { EnginePanel, type EngineResultView } from '../features/engine/EnginePanel';
 import { BOARD_THEMES, PIECE_THEMES, usePreferences } from '../app/ThemeProvider';
+import { apiUrl, errorMessage } from '../lib/api';
 import { useToast } from '../app/ToastProvider';
-import { PageHeader } from '../components/PageHeader';
+import { BoardToolbar } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
+import {
+  buildGameReport, formatCounts, invertScore, isSacrifice, materialBalance, VERDICT_META,
+  type AnalysedPly, type GameReport,
+} from '@shared/analysis';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -23,6 +28,60 @@ function replay(baseFen: string, moves: string[], ply: number) {
     sans.push(move.san);
   }
   return { chess, fen: chess.fen(), sans };
+}
+
+/**
+ * Build the game report from the positions the engine has actually evaluated.
+ * A move is only judged when there is a real score on both sides of it; the rest
+ * stay unrated rather than being filled in with a guess.
+ */
+function reportFromHistory(
+  history: HistoryEntry[],
+  moves: string[],
+  sans: string[],
+  whiteStarts: boolean,
+  balanceAt: (ply: number) => number,
+): { report: GameReport; plies: AnalysedPly[] } {
+  const byPly = new Map<number, HistoryEntry>();
+  for (const entry of history) if (!byPly.has(entry.ply)) byPly.set(entry.ply, entry);
+  const plies: AnalysedPly[] = [];
+  for (let index = 0; index < sans.length; index += 1) {
+    const before = byPly.get(index);
+    const after = byPly.get(index + 1);
+    if (!before || !after) continue;
+    if (before.scoreCp === null && before.mate === null) continue;
+    if (after.scoreCp === null && after.mate === null) continue;
+    const moverIsWhite = index % 2 === 0 ? whiteStarts : !whiteStarts;
+    const playedUci = moves[index] ?? '';
+    const beforeWin = { cp: before.scoreCp, mate: before.mate };
+    const afterWin = invertScore({ cp: after.scoreCp, mate: after.mate });
+    const sacrifice = isSacrifice(balanceAt(index), balanceAt(index + 1), moverIsWhite);
+    plies.push({
+      ply: index + 1,
+      san: sans[index] ?? playedUci,
+      moverIsWhite,
+      before: beforeWin,
+      after: afterWin,
+      playedBest: Boolean(before.bestMove && playedUci && before.bestMove === playedUci),
+      sacrifice,
+      bestMove: before.bestMove,
+    });
+  }
+  return { report: buildGameReport(plies), plies };
+}
+
+function SideSummary({ label, side }: { label: string; side: GameReport['white'] }) {
+  return (
+    <div className="stat">
+      <div className="stat-label">{label}</div>
+      <div className="stat-value" style={{ fontSize: '1.15rem' }}>{side.moves ? `${side.accuracy}%` : '—'}</div>
+      <div className="stat-foot">
+        accuracy · {side.moves ? `ACPL ${side.acpl}` : 'no rated moves'}
+        {side.moves > 0 && ` · win ${side.winRate}%`}
+        {side.performanceRating !== null && ` · est. ${side.performanceRating}`}
+      </div>
+    </div>
+  );
 }
 
 function EvalGraph({ history }: { history: HistoryEntry[] }) {
@@ -62,6 +121,7 @@ export function AnalysisPage() {
   const [importError, setImportError] = useState<string | null>(null);
   const [arrows, setArrows] = useState<Arrow[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [scanning, setScanning] = useState(false);
 
   const current = useMemo(() => replay(baseFen, moves, replayPly), [baseFen, moves, replayPly]);
   const full = useMemo(() => replay(baseFen, moves, moves.length), [baseFen, moves]);
@@ -72,6 +132,27 @@ export function AnalysisPage() {
     chess.setHeader('Site', 'Rookstone Arena');
     return chess.pgn();
   }, [baseFen, moves]);
+
+  const whiteStarts = useMemo(() => { try { return new Chess(baseFen).turn() === 'w'; } catch { return true; } }, [baseFen]);
+  const balanceAt = useCallback((ply: number) => materialBalance(replay(baseFen, moves, ply).fen), [baseFen, moves]);
+  const { report, plies } = useMemo(
+    () => reportFromHistory(history, moves, full.sans, whiteStarts, balanceAt),
+    [history, moves, full.sans, whiteStarts, balanceAt],
+  );
+  const verdictByPly = useMemo(() => new Map(report.moves.map((move) => [move.ply, move])), [report.moves]);
+
+  /**
+   * "Rate whole game" walks every position and lets the engine evaluate each one,
+   * advancing only when the current ply really has a result. Positions already
+   * analysed are skipped, and the button stops when the last ply is rated.
+   */
+  useEffect(() => {
+    if (!scanning) return;
+    if (!history.some((entry) => entry.ply === replayPly)) return; // still waiting for this ply
+    if (replayPly >= moves.length) { setScanning(false); return; }
+    const timer = window.setTimeout(() => setReplayPly((ply) => Math.min(moves.length, ply + 1)), 150);
+    return () => window.clearTimeout(timer);
+  }, [scanning, history, replayPly, moves.length]);
 
   const onResult = useCallback((result: EngineResultView) => {
     setHistory((list) => {
@@ -96,10 +177,11 @@ export function AnalysisPage() {
     catch { setImportError('This FEN is not a valid legal chess position.'); }
   };
 
-  const importPgn = () => {
+  /** Load a PGN from anywhere: the paste box, a profile game, or a URL. */
+  const loadPgnText = useCallback((text: string, options: { announce?: boolean } = {}): boolean => {
     try {
       const chess = new Chess();
-      chess.loadPgn(pgnInput);
+      chess.loadPgn(text);
       const headers = chess.getHeaders() as Record<string, string>;
       const importedBase = headers.SetUp === '1' && headers.FEN ? headers.FEN : START_FEN;
       const importedMoves = chess.history({ verbose: true }).map((m) => m.from + m.to + (m.promotion ?? ''));
@@ -107,9 +189,39 @@ export function AnalysisPage() {
       if (importedMoves.length && check.sans.length !== importedMoves.length) throw new Error('Some PGN moves could not be replayed from the starting position.');
       setBaseFen(importedBase); setMoves(importedMoves); setReplayPly(importedMoves.length);
       setFenInput(importedBase); setImportError(null);
-      toast.success('PGN imported', `${importedMoves.length} moves loaded from the supplied notation.`);
-    } catch (error) { setImportError(error instanceof Error ? error.message : 'Could not import PGN'); }
-  };
+      if (options.announce !== false) toast.success('PGN imported', `${importedMoves.length} moves loaded from the supplies notation.`);
+      return true;
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : 'Could not import PGN');
+      return false;
+    }
+  }, [toast]);
+
+  const importPgn = () => { loadPgnText(pgnInput); };
+
+  // Reviewing a persisted game: /analysis?gameId=… loads the server's PGN, and
+  // /analysis?pgn=… accepts shared notation. The server remains the source of the
+  // moves, so a review always starts from what was actually played.
+  const gameId = params.get('gameId');
+  const sharedPgn = params.get('pgn');
+  useEffect(() => {
+    if (sharedPgn) { loadPgnText(sharedPgn); return; }
+    if (!gameId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetch(apiUrl(`/games/${encodeURIComponent(gameId)}/pgn`), { credentials: 'include' });
+        if (!response.ok) throw new Error(`That game could not be loaded (${response.status}).`);
+        const text = await response.text();
+        if (!cancelled && text.trim()) loadPgnText(text, { announce: false });
+        if (!cancelled && text.trim()) toast.success('Game loaded', 'Press Rate whole game to analyse every move.');
+      } catch (error) {
+        if (!cancelled) setImportError(errorMessage(error));
+      }
+    })();
+    return () => { cancelled = true; };
+    // Load once per URL: re-running on every render would reset the board.
+  }, [gameId, sharedPgn]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const copy = async (value: string, label: string) => {
     try { await navigator.clipboard.writeText(value); toast.success(`${label} copied`); }
@@ -121,8 +233,9 @@ export function AnalysisPage() {
 
   return (
     <div className="container">
-      <PageHeader eyebrow="Analysis" title="Analysis board" description="Import a FEN or PGN, explore variations and run the genuine Stockfish 19 WASM engine. Every evaluation shown comes from a real UCI result."
-        actions={<span className="pill pill-teal">GPL-3.0 Stockfish UCI</span>} />
+      <BoardToolbar title="Analysis board"
+        description="Import a FEN or PGN, explore variations and run the genuine Stockfish 19 WASM engine. Every evaluation shown comes from a real UCI result."
+        meta={<span className="pill pill-teal">GPL-3.0 Stockfish UCI</span>} />
 
       <div className="board-stage">
         <div className="board-column">
@@ -143,7 +256,13 @@ export function AnalysisPage() {
                   <span className="move-number">{index + 1}.</span>
                   {[0, 1].map((offset) => {
                     const ply = index * 2 + offset + 1;
-                    return full.sans[ply - 1] ? <button key={ply} className={`move-cell ${replayPly === ply ? 'active' : ''}`} onClick={() => setReplayPly(ply)}>{full.sans[ply - 1]}</button> : <span className="move-cell" />;
+                    const verdict = verdictByPly.get(ply);
+                    return full.sans[ply - 1]
+                      ? <button key={ply} className={`move-cell ${replayPly === ply ? 'active' : ''}`} onClick={() => setReplayPly(ply)}>
+                          {full.sans[ply - 1]}
+                          {verdict && <span className="verdict-mark" title={`${VERDICT_META[verdict.verdict].label} · accuracy ${verdict.accuracy.toFixed(0)}% · −${verdict.loss.toFixed(1)} win pts`} style={{ color: VERDICT_META[verdict.verdict].tone }}>{VERDICT_META[verdict.verdict].symbol}</span>}
+                        </button>
+                      : <span className="move-cell" />;
                   })}
                 </div>
               ))}
@@ -161,7 +280,53 @@ export function AnalysisPage() {
         </div>
 
         <div className="sidebar">
-          <EnginePanel fen={current.fen} moves={moves.slice(0, replayPly)} onArrowsChange={setArrows} onResult={onResult} />
+          <EnginePanel fen={current.fen} moves={moves.slice(0, replayPly)} autoAnalyse={scanning} onArrowsChange={setArrows} onResult={onResult} />
+
+          <section className="card" data-testid="game-report">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">Game report</h2>
+                <p className="card-subtitle">Brilliant, best and blunder marks come from real Stockfish scores on both sides of each move. Nothing is inferred from the game result.</p>
+              </div>
+              <span className={`pill ${report.ratedPlies ? 'pill-success' : ''}`}>{report.ratedPlies}/{moves.length} moves rated</span>
+            </div>
+            <div className="stack" style={{ gap: '.7rem' }}>
+              <div className="row-wrap">
+                <button className="btn btn-primary btn-sm" onClick={() => { setScanning((value) => !value); if (!scanning) setReplayPly(Math.min(replayPly, moves.length)); }} disabled={!moves.length}>
+                  <Icon name={scanning ? 'pause' : 'play'} size={15} /> {scanning ? 'Stop rating' : 'Rate whole game'}
+                </button>
+                {scanning && <span className="small muted"><span className="loading" /> Analysing position {replayPly} of {moves.length}…</span>}
+              </div>
+              {report.ratedPlies === 0
+                ? <p className="small muted" style={{ margin: 0 }}>No move has been rated yet. Press <strong>Rate whole game</strong> (the engine evaluates every position), or analyse single positions and step through them — each rated move appears in the list below with its mark.</p>
+                : <>
+                    <div className="grid-2">
+                      <SideSummary label="White" side={report.white} />
+                      <SideSummary label="Black" side={report.black} />
+                    </div>
+                    <div className="row-wrap">
+                      {(Object.keys(VERDICT_META) as Array<keyof typeof VERDICT_META>).filter((verdict) => report.counts[verdict] > 0).map((verdict) => (
+                        <span className="pill" key={verdict} style={{ color: VERDICT_META[verdict].tone }}>{VERDICT_META[verdict].symbol} {VERDICT_META[verdict].label} {report.counts[verdict]}</span>
+                      ))}
+                    </div>
+                    <p className="tiny muted" style={{ margin: 0 }} data-testid="game-report-summary">{formatCounts(report.counts)}</p>
+                    <div className="table-wrap" style={{ maxHeight: 220, overflowY: 'auto' }}>
+                      <table className="table"><thead><tr><th>Ply</th><th>Move</th><th>Verdict</th><th>Accuracy</th><th>Win pts lost</th><th>Engine best</th></tr></thead>
+                        <tbody>{report.moves.map((move) => (
+                          <tr key={`${move.ply}-${move.san}`}>
+                            <td>{move.ply}</td>
+                            <td className="mono">{move.san}</td>
+                            <td style={{ color: VERDICT_META[move.verdict].tone }}>{VERDICT_META[move.verdict].symbol} {VERDICT_META[move.verdict].label}</td>
+                            <td>{move.accuracy.toFixed(0)}%</td>
+                            <td>{move.loss.toFixed(1)}</td>
+                            <td className="mono tiny">{move.bestMove ?? '—'}</td>
+                          </tr>
+                        ))}</tbody></table>
+                    </div>
+                    <p className="tiny muted" style={{ margin: 0 }}>Estimated performance is the FIDE conversion (ΔR = 800·log₁₀(s/(1−s))) of the average winning chances against a 1500 baseline. It is an estimate from analysed moves, not a rating change.</p>
+                  </>}
+            </div>
+          </section>
 
           <section className="card">
             <div className="card-header"><h2 className="card-title">Evaluation graph</h2><span className="pill">{history.length} real result{history.length === 1 ? '' : 's'}</span></div>

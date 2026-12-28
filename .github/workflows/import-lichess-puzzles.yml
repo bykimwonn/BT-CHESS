@@ -1,0 +1,152 @@
+name: Import Lichess puzzles
+
+# The puzzle importer is a one-off data operation, not a deploy step: it downloads
+# a ~400 MB CC0 dump and scans ~6.2M rows. That must never run inside a request, a
+# build, or a cold start — so it lives here, triggered by hand, with the database
+# URL supplied as a repository secret.
+
+on:
+  # A push that touches this marker file runs the same import. It exists so the
+  # import can be started from a terminal or by the assistant when the mobile
+  # Actions page is awkward; the manual button below stays the normal route.
+  push:
+    paths:
+      - 'run-import.trigger'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'How many puzzles to import (3000-5000 recommended)'
+        required: true
+        default: '4000'
+      dry_run:
+        description: 'Dry run: print the curation summary and write nothing'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: import-lichess-puzzles
+  cancel-in-progress: false
+
+jobs:
+  import:
+    name: Curate and import
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.3'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --include=dev
+
+      - name: Check the database secret is configured
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Repository secret DATABASE_URL is not set. Add the Supabase session-pooler URL (port 5432) under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          echo "Database secret present."
+
+      # The dump changes periodically, so the cache key is versioned rather than
+      # content-addressed: a hit saves ~400 MB of download, a miss simply fetches it.
+      - name: Restore cached puzzle dump
+        id: dump
+        uses: actions/cache@v4
+        with:
+          path: /tmp/lichess_db_puzzle.csv.zst
+          key: lichess-puzzle-dump-v2
+
+      - name: Download the Lichess open puzzle database (CC0)
+        if: steps.dump.outputs.cache-hit != 'true'
+        run: |
+          set +e
+          url=https://database.lichess.org/lichess_db_puzzle.csv.zst
+          # A browser-ish UA and an explicit Accept keep CDN edges from answering
+          # with a challenge page that still carries a 2xx status.
+          curl -sSL --retry 3 --retry-delay 5 --max-time 1800 \
+            -A 'Mozilla/5.0 (compatible; rookstone-arena-import/1.0)' \
+            -H 'Accept: application/octet-stream,*/*' \
+            -D /tmp/dump.headers \
+            -o /tmp/lichess_db_puzzle.csv.zst "$url"
+          status=$?
+          size=$(stat -c%s /tmp/lichess_db_puzzle.csv.zst 2>/dev/null || echo 0)
+          magic=$(head -c 4 /tmp/lichess_db_puzzle.csv.zst | od -An -tx1 | tr -d ' \n')
+          echo "curl=$status size=$size magic=$magic"
+          head -5 /tmp/dump.headers || true
+          # A real zstd frame begins 28 b5 2f fd; Lichess prefixes the archive
+          # with a skippable frame (magic 0x184D2A5x, bytes ?? 2a 4d 18), which
+          # the importer strips before decompressing. Both are accepted.
+          case "$magic" in
+            28b52ffd|*2a4d18) ;;   # real frame, or leading skippable frame
+            *) ok_magic=no ;;
+          esac
+          if [ "$status" -ne 0 ] || [ "$size" -lt 50000000 ] || [ "${ok_magic:-yes}" = "no" ]; then
+            echo "::error::Lichess dump was not fetched as zstd (curl=$status size=$size magic=$magic url=$url)"
+            head -5 /tmp/dump.headers | sed 's/^/::error:: header: /'
+            head -c 300 /tmp/lichess_db_puzzle.csv.zst | tr -d '\0' | head -5 | sed 's/^/::error:: body: /'
+            exit 1
+          fi
+          ls -lh /tmp/lichess_db_puzzle.csv.zst
+
+      # Node's zstd stream chokes on the archive ("Unknown frame descriptor") even
+      # though libzstd reads it fine, so decompress with the reference CLI and let
+      # the importer read plain CSV. The CLI is part of ubuntu-latest.
+      - name: Decompress the dump
+        run: |
+          set +e
+          zstd -d -q -f -c /tmp/lichess_db_puzzle.csv.zst > /tmp/lichess_db_puzzle.csv
+          status=$?
+          size=$(stat -c%s /tmp/lichess_db_puzzle.csv 2>/dev/null || echo 0)
+          header=$(head -1 /tmp/lichess_db_puzzle.csv | cut -c1-60)
+          echo "zstd=$status csv_bytes=$size"
+          echo "header: $header"
+          if [ "$status" -ne 0 ] || [ "$size" -lt 100000000 ]; then
+            echo "::error::zstd CLI decompression failed (status=$status bytes=$size header=$header)"
+            head -c 24 /tmp/lichess_db_puzzle.csv.zst | od -An -tx1 | sed 's/^/::error:: first bytes:/'
+            exit 1
+          fi
+          case "$header" in
+            PuzzleId,*) ;;
+            *) echo "::error::decompressed dump does not start with the puzzle CSV header: $header"; exit 1 ;;
+          esac
+
+      - name: Import curated puzzles
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          set +e
+          npx tsx scripts/import-lichess-puzzles.ts \
+            --file /tmp/lichess_db_puzzle.csv \
+            --target "${{ inputs.target || '4000' }}" \
+            ${{ inputs.dry_run && '--dry-run' || '' }} 2>&1 | tee /tmp/import.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            # Turn the driver's message into annotations: they are readable over
+            # the API and on the phone, unlike the collapsed step log.
+            tail -n 20 /tmp/import.log | while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error::${line}"
+            done
+            exit "$status"
+          fi
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Lichess puzzle import"
+            echo ""
+            echo "- Target: **${{ inputs.target || '4000' }}**"
+            echo "- Mode: **${{ inputs.dry_run && 'dry run (no writes)' || 'write' }}**"
+            echo "- Dump: ${{ steps.dump.outputs.cache-hit == 'true' && 'restored from cache' || 'downloaded' }}"
+            echo ""
+            echo "Re-running is safe: every row is inserted with \`ON CONFLICT (id) DO NOTHING\`."
+          } >> "$GITHUB_STEP_SUMMARY"

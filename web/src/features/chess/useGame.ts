@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GameSnapshot } from '@shared/contracts';
 import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../app/AuthProvider';
+import { boardDelay, chatDelay, presenceDelay } from './polling';
 
 interface ChatMessage { username: string; text: string; at: string }
 
@@ -42,37 +43,86 @@ export function useGame(gameId: string) {
     }
   }, [gameId]);
 
+  const status = snapshot?.status ?? null;
+
   useEffect(() => {
-    if (!user || snapshot?.status !== 'active') return;
-    const heartbeat = () => { void api(`/games/${gameId}/presence`, { method: 'POST', body: {} }).catch(() => undefined); };
-    heartbeat();
-    const timer = window.setInterval(heartbeat, 5_000);
-    return () => window.clearInterval(timer);
-  }, [gameId, user?.id, snapshot?.status]);
+    // Register presence on mount, before the first snapshot arrives: matchmaking
+    // drops both players into /game/:id and the opponent's board reads presence
+    // immediately, so waiting for status === 'active' showed a false "offline".
+    if (!user) return;
+    let stopped = false;
+    let timer = 0;
+    async function beat() {
+      await api(`/games/${gameId}/presence`, { method: 'POST', body: {} }).catch(() => undefined);
+      if (stopped) return;
+      const delay = presenceDelay({ status, hidden: document.hidden });
+      if (delay === null) return; // game decided: no more heartbeats to send
+      timer = window.setTimeout(beat, delay);
+    }
+    void beat();
+    // Returning to the tab re-announces presence straight away instead of
+    // waiting out the slow hidden cadence.
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      window.clearTimeout(timer);
+      void beat();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [gameId, user?.id, status]);
 
   useEffect(() => {
     let stopped = false;
     let timer = 0;
-    const poll = async () => {
+    async function poll() {
       try { await refresh(); } catch { /* keep retrying while this view is mounted */ }
-      if (!stopped) timer = window.setTimeout(poll, snapshot?.status === 'active' ? 1200 : 5000);
-    };
+      if (stopped) return;
+      timer = window.setTimeout(poll, boardDelay({ status, hidden: document.hidden }));
+    }
     void poll();
-    return () => { stopped = true; window.clearTimeout(timer); };
-  }, [refresh, snapshot?.status]);
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      window.clearTimeout(timer);
+      void poll();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [refresh, status]);
 
   useEffect(() => {
     let stopped = false;
-    const loadChat = async () => {
+    let timer = 0;
+    async function loadChat() {
       try {
         const data = await api<{ items: ChatMessage[] }>(`/games/${gameId}/chat`);
         if (!stopped) setChat(data.items);
       } catch { /* chat is ancillary to the board */ }
-    };
+      if (stopped) return;
+      const delay = chatDelay({ status, hidden: document.hidden });
+      if (delay === null) return; // hidden or finished: nothing to read
+      timer = window.setTimeout(loadChat, delay);
+    }
     void loadChat();
-    const timer = window.setInterval(() => { void loadChat(); }, 2500);
-    return () => { stopped = true; window.clearInterval(timer); };
-  }, [gameId]);
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      window.clearTimeout(timer);
+      void loadChat();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [gameId, status]);
 
   const [clockTick, setClockTick] = useState(0);
   useEffect(() => {

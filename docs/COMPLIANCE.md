@@ -53,6 +53,12 @@ COMPLIANCE_SIGNING_KEY='<outside-secret-store>' \
 
 The script writes a file with mode `0600` and prints a digest. The signed file and draft are gitignored. The server verifies the signature at startup; changing any material field invalidates activation.
 
+### Bundle-only hosts
+
+Vercel and Render build an immutable bundle from the repository, so there is nowhere to drop a gitignored file after the fact. Both read the same signed document from `COMPLIANCE_ACTIVATION` (the JSON itself, one line) when that variable is set, and fall back to `COMPLIANCE_ACTIVATION_PATH` otherwise. The signature is verified identically on both routes — the variable is a delivery mechanism, not a bypass. Keep it in the host's encrypted variable store next to `COMPLIANCE_SIGNING_KEY`, never in Git.
+
+Record what the manifest actually asserts. If the references are the operator's own assertions rather than third-party documents, say so in the reference strings (`OPERATOR-ASSERTED-...`) so a later reader cannot mistake them for a licence, a legal opinion or a merchant approval that exists.
+
 ## Production environment
 
 Example (never commit real secrets):
@@ -74,7 +80,7 @@ Repeat per-provider production settings only for approved providers. Sandbox pro
 
 ## Age verification integration
 
-`POST /api/auth/age-verification` accepts `{ userId, providerReference, verified, signature }`. The signature must be an HMAC-SHA256 over the exact raw JSON payload using `AGE_VERIFICATION_WEBHOOK_SECRET`. The provider must perform real identity/age verification; the application does not treat a self-declared birth date as verification. `users.age_verified` can only be set through this signed integration (or an audited database migration).
+`POST /api/auth/age-verification` accepts `{ userId, providerReference, verified, signature }`. The signature must be an HMAC-SHA256 over the exact raw JSON payload using `AGE_VERIFICATION_WEBHOOK_SECRET`. The provider must perform real identity/age verification; the application does not treat a self-declared birth date as verification. `users.age_verified` can also be set by the hosted provider integration described in [KYC.md](KYC.md): the player completes the vendor's check, the vendor calls `POST /api/auth/kyc/webhook` with an HMAC-SHA256 signature over the raw body, and the server derives 18+ itself from the provider-verified date of birth (`KYC_AGE_THRESHOLD`). It can otherwise be set only through this signed integration or through the audited operator record (`POST /admin/users/:id/verification`, confirmation + reason + evidence reference + MFA, written to `admin_actions` and `audit_events`). No user-facing endpoint can set it, and a self-declared birth date is never accepted. Operator records are the fallback when no identity vendor is connected; they describe a check the operator personally performed and are the operator's accountability record, not a substitute for a provider integration once one is connected.
 
 ## Tax and withholding
 

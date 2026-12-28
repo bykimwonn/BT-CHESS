@@ -97,6 +97,21 @@ Level` option plus a depth/think-time budget and, at the three lowest levels, a
 seeded chance of a random legal move so the opponent is beatable. Practice state
 lives only in the component; nothing is sent to the server. The browser creates a classic Web Worker from `/engine/stockfish-19-lite-single.js`; the Node service spawns the same UCI engine file as a child process. Both perform a real `uci`/`isready` handshake, parse `info`/`bestmove` output, support cancellation and never fabricate an evaluation or best move.
 
+The browser handshake has a 45-second budget because the lite build is a 1.8 MB
+WASM download that still has to compile: a shorter window marked working engines
+as unavailable on mobile data. Only one worker is ever created (the boot is
+deferred one task so React's development double-mount cannot start two), a failed
+load frees the worker before reporting, and the panel offers **Retry engine**
+(which re-requests the assets with a cache-busting query) plus **Use server
+analysis**. Idle warm-up now pre-fetches the two asset files instead of spawning
+a second engine, and `/engine/(.*)` is served with a one-week cache header on
+Vercel so a second visit starts warm.
+
+Verification follows the same rule: `web/src/components/VerificationPanel.tsx`
+makes every unmet check a button that either sends the verification mail, opens
+the hosted provider session, or explains exactly what the operator must record
+when no provider is connected. It never marks a check verified on the client.
+
 ## Compliance gating
 
 `evaluateCompliance()` requires environment flags, provider approval, age-verification configuration and a separately signed activation manifest. `OPERATING_MODE=real` alone cannot enable real money. Free chess does not depend on the compliance subsystem.

@@ -58,6 +58,17 @@ export function ChessBoard({
   const [boardOrientation, setBoardOrientation] = useState<'white' | 'black'>(orientation);
   const [pendingPromotion, setPendingPromotion] = useState<{ from: string; to: string } | null>(null);
   const [keyboardMode, setKeyboardMode] = useState(false);
+  // Piece SVGs are warmed here, only on routes that actually draw a board.
+  // Preloading all twelve in index.html cost every other page a console warning.
+  useEffect(() => {
+    if (prefs.pieceTheme === 'staunton') return;
+    const warm = PIECE_KEYS.map((key) => {
+      const image = new Image();
+      image.src = pieceSrc(prefs.pieceTheme, key);
+      return image;
+    });
+    return () => { warm.length = 0; };
+  }, [prefs.pieceTheme]);
   const [manualFrom, setManualFrom] = useState('');
   const [manualTo, setManualTo] = useState('');
   const [focusSquare, setFocusSquare] = useState('e2');

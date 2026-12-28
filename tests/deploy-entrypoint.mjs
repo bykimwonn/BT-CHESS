@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -109,6 +109,52 @@ async function stop(child) {
   return waitForExit(child, 20_000);
 }
 
+
+/**
+ * A Postgres stand-in that rejects the startup handshake with 28P01, the exact
+ * error a Render deploy looped on when its DATABASE_URL held a stale password.
+ * Speaking just enough wire protocol keeps the test offline and instant.
+ */
+function startRejectingPostgres() {
+  const server = net.createServer((socket) => {
+    let buffer = Buffer.alloc(0);
+    let saidNoToSsl = false;
+    socket.on('error', () => {});
+    socket.on('data', (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      if (buffer.length < 8) return;
+      if (!saidNoToSsl && buffer.readInt32BE(4) === 80877103) {
+        saidNoToSsl = true;
+        buffer = buffer.subarray(8);
+        socket.write('N');
+      }
+      const length = buffer.length >= 4 ? buffer.readInt32BE(0) : 0;
+      if (length === 0 || buffer.length < length) return;
+      buffer = buffer.subarray(length);
+      const field = (code, value) => Buffer.concat([Buffer.from(code, 'latin1'), Buffer.from(`${value}\0`, 'utf8')]);
+      const body = Buffer.concat([
+        field('S', 'FATAL'),
+        field('V', 'FATAL'),
+        field('C', '28P01'),
+        field('M', 'password authentication failed for user "postgres"'),
+        Buffer.from([0]),
+      ]);
+      const header = Buffer.alloc(5);
+      header.write('E', 0, 'latin1');
+      header.writeInt32BE(body.length + 4, 1);
+      socket.end(Buffer.concat([header, body]));
+    });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      resolve({
+        port: server.address().port,
+        close: () => new Promise((done) => server.close(() => done())),
+      });
+    });
+  });
+}
+
 // ---------------------------------------------------------------------------
 // 1. The legacy provider command must work and must bind the port immediately.
 // ---------------------------------------------------------------------------
@@ -198,7 +244,51 @@ try {
   }
 
   // -------------------------------------------------------------------------
-  // 2c. Vercel's system URL supplies an origin for deployments that have not
+  // 2b-ii. A rejected database password is not transient: the service must keep
+  //        answering and explain the fix instead of restart-looping (28P01).
+  // -------------------------------------------------------------------------
+  const rejectingPg = await startRejectingPostgres();
+  const portAuth = takePort();
+  const authEnv = baseEnv(portAuth, {
+    DB_DRIVER: 'postgres',
+    ALLOW_EMBEDDED_DB: 'false',
+    DATABASE_URL: `postgresql://postgres:wrong-password@127.0.0.1:${rejectingPg.port}/postgres`,
+  });
+  const rejectedDb = start(process.execPath, ['server.js'], authEnv);
+  try {
+    const portOpenMs = await waitForPort(portAuth);
+    const deadline = Date.now() + 30_000;
+    let health = null;
+    while (Date.now() < deadline) {
+      health = await getJson(`http://127.0.0.1:${portAuth}/api/health`);
+      if (health.status === 503 && Array.isArray(health.body?.problems) && health.body.problems.length) break;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    assert.equal(health.status, 503, 'a rejected password must fail health checks');
+    const problems = health.body.problems.join('\n');
+    assert.match(problems, /password authentication failed/i);
+    assert.match(problems, /percent-encoded/i, 'the report must name the encoding trap');
+    assert.match(problems, /Fix DATABASE_URL/, 'the report must tell the operator what to change');
+    assert.match(rejectedDb.log, /"database":"host=127\.0\.0\.1:\d+ db=postgres user=postgres ssl=off"/, 'startup must describe the target first');
+    assert.match(rejectedDb.log, /staying up to report the problem/i);
+    assert.match(rejectedDb.log, /databaseHints/, 'the structured log must carry the hints');
+
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    assert.equal(rejectedDb.exitCode, null, 'a credential failure must not restart-loop');
+    const again = await getJson(`http://127.0.0.1:${portAuth}/api/health`);
+    assert.equal(again.status, 503);
+    assert.ok(!JSON.stringify(again.body).includes('wrong-password'), 'health must never echo the credential');
+
+    results.push(`rejected password kept the port bound (${portOpenMs} ms) and reported guidance over /api/health 503`);
+    const shutdownRejected = await stop(rejectedDb);
+    assert.ok(shutdownRejected.code === 0 || shutdownRejected.signal === 'SIGTERM');
+  } finally {
+    if (rejectedDb.exitCode === null) rejectedDb.kill('SIGKILL');
+    await rejectingPg.close();
+  }
+
+  // -------------------------------------------------------------------------
+  // 2d. Vercel's system URL supplies an origin for deployments that have not
   //     configured a custom canonical PUBLIC_ORIGIN yet.
   // -------------------------------------------------------------------------
   const portVercel = takePort();
@@ -308,20 +398,38 @@ try {
   assert.match(renderYaml, /buildCommand: npm ci --include=dev && npm run build/);
   results.push('Node 22.22.3, build command, start command and health path pinned');
 
-  // Root-level Vercel catch-all does not reliably receive nested paths.
-  // Every API namespace with nested endpoints needs its own catch-all function.
+  // Two legal shapes: the serverless function (today) or a proxy to the Render
+  // service (after the split). Both must send every /api depth to Express and
+  // keep the SPA fallback last, so a cut-over cannot half-apply. Email never
+  // leaves Vercel: Render cannot send SMTP mail, so the function survives the
+  // cut-over specifically to keep /api/auth and /api/admin/email working.
+  const { MAIL_EDGE_ROUTES, apiCatchAll, mailEdgeRules, toRenderConfig, validateConfig } = await import('../scripts/lib/render-cutover.mjs');
   const vercel = JSON.parse(readFileSync(path.join(root, 'vercel.json'), 'utf8'));
-  const nestedRoutes = [
-    'api/auth/register.ts', 'api/auth/session.ts', 'api/auth/login.ts',
-    ...['users', 'puzzles', 'me', 'notifications', 'responsible-play', 'wallet', 'cash',
-      'competitions', 'challenges', 'invites', 'tournaments', 'admin', 'payments']
-      .map((namespace) => `api/${namespace}/[...path].ts`),
-  ];
-  for (const route of nestedRoutes) {
-    assert.ok(existsSync(path.join(root, route)), `missing explicit nested Vercel route: ${route}`);
-    assert.equal(vercel.functions[route]?.maxDuration, 60, `${route} should retain the API timeout`);
+  const shape = validateConfig(vercel);
+  assert.deepEqual(shape.problems, [], `vercel.json shape is invalid: ${shape.problems.join('; ')}`);
+  assert.ok(existsSync(path.join(root, 'api', 'index.ts')), 'api/index.ts must exist in both shapes');
+  const apiFunctions = readdirSync(path.join(root, 'api'), { recursive: true })
+    .map((entry) => String(entry).replaceAll('\\', '/'))
+    .filter((entry) => entry.endsWith('.ts'));
+  assert.deepEqual(apiFunctions.sort(), ['index.ts'],
+    'only api/index.ts may be deployed; a bracketed catch-all only matches one segment');
+  if (shape.mode === 'render') {
+    const mail = mailEdgeRules(vercel);
+    assert.equal(mail.length, MAIL_EDGE_ROUTES.length, 'every mail route must stay on Vercel');
+    for (const rule of mail) assert.equal(rule.destination, '/api', `${rule.source} must not be proxied to Render`);
+    assert.match(String(apiCatchAll(vercel)?.destination), /^https:\/\//, 'the rest of /api should go to Render');
+    results.push('Render cut-over keeps /api/auth and /api/admin/email on Vercel (mail cannot leave Render), SPA fallback last');
+  } else {
+    results.push('Vercel /api is served by one serverless function, SPA fallback last');
   }
-  results.push('explicit nested Vercel functions cover auth and every nested API namespace');
+
+  // Prove the cut-over itself — even while the repo is still in function mode —
+  // so a mail route can never be pointed at Render unnoticed.
+  const rehearsal = toRenderConfig(vercel, 'https://rookstone-api.onrender.com');
+  assert.deepEqual(validateConfig(rehearsal).problems, []);
+  assert.deepEqual(mailEdgeRules(rehearsal).map((rule) => rule.destination), MAIL_EDGE_ROUTES.map(() => '/api'));
+  assert.ok(String(apiCatchAll(rehearsal)?.destination).endsWith('/api/$1'));
+  results.push('cut-over rehearsal: /api/auth and /api/admin/email stay on Vercel, the rest forwards to Render');
 
   console.log('deploy entrypoint checks passed');
   for (const line of results) console.log(`  - ${line}`);

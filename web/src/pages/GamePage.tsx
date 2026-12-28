@@ -1,15 +1,19 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Chess, type Square } from 'chess.js';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
-import { capturedPieces } from '@shared/contracts';
+import { capturedPieces, formatCents, type ChallengeView, type TimeControl } from '@shared/contracts';
 import { ChessBoard } from '../features/chess/ChessBoard';
 import { PlayerBar } from '../features/chess/PlayerBar';
 import { MoveList } from '../features/chess/MoveList';
 import { ChatPanel } from '../features/chess/ChatPanel';
 import { useGame } from '../features/chess/useGame';
-import { ConfirmDialog } from '../components/Modal';
+import { ConfirmDialog, Modal } from '../components/Modal';
+import { PotBreakdown } from '../components/PotBreakdown';
+import { playSound, setSoundsEnabled, soundsEnabled } from '../lib/sounds';
+import type { CompetitionQuote } from '../components/Competition';
 import { Icon } from '../components/Icon';
 import { ErrorState } from '../components/PageHeader';
 
@@ -63,9 +67,27 @@ export function GamePage() {
   const [params, setParams] = useSearchParams();
   const { user } = useAuth();
   const toast = useToast();
+  const navigate = useNavigate();
   const game = useGame(id);
   const [initialPlyApplied, setInitialPlyApplied] = useState(false);
   const [confirm, setConfirm] = useState<'resign' | 'claim' | null>(null);
+  const [rematchOpen, setRematchOpen] = useState(false);
+  const [rematchQuote, setRematchQuote] = useState<CompetitionQuote | null>(null);
+  const [rematchAccepted, setRematchAccepted] = useState(false);
+  const [rematchBusy, setRematchBusy] = useState(false);
+  // Optimistic board: the move is drawn locally the moment it is dropped, then
+  // confirmed (or reverted) by the server's snapshot.
+  const [optimistic, setOptimistic] = useState<{ fen: string; lastMove: { from: string; to: string } } | null>(null);
+  const [soundOn, setSoundOn] = useState(() => soundsEnabled());
+  const previousPly = useRef(0);
+
+  // Ping presence immediately on arrival: useGame then keeps the 5s heartbeat
+  // running, but the opponent's board must not read "offline" for the first
+  // poll after a match is accepted or found in the queue.
+  useEffect(() => {
+    if (!user || !id) return;
+    void api(`/games/${id}/presence`, { method: 'POST', body: {} }).catch(() => undefined);
+  }, [id, user?.id]);
 
   useEffect(() => {
     if (!game.snapshot || initialPlyApplied) return;
@@ -82,11 +104,43 @@ export function GamePage() {
   }, [game.setReplayPly, params, setParams]);
 
   const onMove = useCallback(async (from: string, to: string, promotion?: string) => {
-    try { await game.submitMove(from, to, promotion); }
-    catch (error) { toast.error('Move not accepted', errorMessage(error)); }
-  }, [game.submitMove, toast]);
+    const current = game.snapshot?.fen;
+    if (current) {
+      try {
+        const chess = new Chess(current);
+        const move = chess.move({ from: from as Square, to: to as Square, promotion });
+        if (!move) return;
+        // Legal locally, so draw it immediately; the server still has the say.
+        setOptimistic({ fen: chess.fen(), lastMove: { from, to } });
+      } catch { /* fall through to the server for the authoritative answer */ }
+    }
+    try {
+      await game.submitMove(from, to, promotion);
+      setOptimistic(null);
+    } catch (error) {
+      // Rollback: the server rejected the move, so the optimistic frame is wrong.
+      setOptimistic(null);
+      toast.error('Move not accepted', errorMessage(error));
+    }
+  }, [game.snapshot?.fen, game.submitMove, toast]);
 
-  const lastMove = useMemo(() => {
+  // Move sounds follow the authoritative move list, not the optimistic frame, so
+  // a rejected move never makes a sound.
+  useEffect(() => {
+    const moves = game.snapshot?.moves ?? [];
+    if (moves.length > previousPly.current && previousPly.current > 0) {
+      const last = moves[moves.length - 1];
+      playSound(game.snapshot?.inCheck ? 'check' : last?.san.includes('x') ? 'capture' : 'move');
+    }
+    previousPly.current = moves.length;
+  }, [game.snapshot?.moves, game.snapshot?.inCheck]);
+
+  useEffect(() => {
+    if (!game.snapshot) return;
+    if (game.snapshot.status !== 'active') playSound('gameover');
+  }, [game.snapshot?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const lastMoveFromServer = useMemo(() => {
     if (!game.snapshot) return null;
     const ply = game.replayPly;
     if (ply === null) return game.snapshot.lastMove;
@@ -95,13 +149,62 @@ export function GamePage() {
     return move ? { from: move.uci.slice(0, 2), to: move.uci.slice(2, 4) } : null;
   }, [game.snapshot, game.replayPly]);
 
+  const openRematch = async () => {
+    const terms = game.snapshot?.competition?.stakeCents ?? 0;
+    setRematchAccepted(false);
+    setRematchQuote(null);
+    setRematchOpen(true);
+    if (terms <= 0) return;
+    setRematchBusy(true);
+    try {
+      setRematchQuote(await api<CompetitionQuote>('/competitions/quote', {
+        method: 'POST',
+        body: {
+          context: 'challenge', kind: 'direct',
+          opponentUsername: (game.viewerColor === 'white' ? game.snapshot?.black : game.snapshot?.white)?.username,
+          timeControl: game.snapshot?.timeControl, stakeCents: terms, ratingRange: 300,
+        },
+      }));
+    } catch (error) {
+      toast.error('Could not price the rematch', errorMessage(error));
+    } finally { setRematchBusy(false); }
+  };
+
+  const sendRematch = async () => {
+    if (!game.snapshot) return;
+    const opponent = game.viewerColor === 'white' ? game.snapshot.black : game.snapshot.white;
+    const stakeCents = game.snapshot.competition?.stakeCents ?? 0;
+    if (stakeCents > 0) {
+      if (!rematchQuote?.allowed) { toast.error('Stakes are closed', rematchQuote?.blockers[0] ?? 'The server has not enabled money play.'); return; }
+      if (!rematchAccepted || !rematchQuote.termsHash) { toast.error('Accept the terms', 'The hashed terms must be accepted again for a new staked game.'); return; }
+    }
+    setRematchBusy(true);
+    try {
+      const result = await api<{ challenge: ChallengeView; inviteUrl: string | null }>('/challenges', {
+        method: 'POST',
+        body: {
+          kind: 'direct', opponentUsername: opponent.username, timeControl: game.snapshot.timeControl,
+          stakeCents, ratingRange: 300,
+          ...(stakeCents > 0 ? { acceptedTermsHash: rematchQuote?.termsHash } : {}),
+        },
+      });
+      setRematchOpen(false);
+      toast.success('Rematch offered', 'Your opponent can accept the new contract from their lobby.');
+      navigate(`/challenge/${result.challenge.id}`);
+    } catch (error) {
+      toast.error('Could not offer a rematch', errorMessage(error));
+    } finally { setRematchBusy(false); }
+  };
+
+  const lastMove = optimistic?.lastMove ?? lastMoveFromServer;
+
   if (game.loading) return <div className="container section"><span className="loading" /> Loading game…</div>;
   if (!game.snapshot) return <div className="container section"><ErrorState message={game.error ?? 'Game not found'} retry={() => void game.refresh()} /><Link className="btn btn-sm" to="/play">Back to lobby</Link></div>;
 
   const s = game.snapshot;
   const replaying = game.replayPly !== null;
   const canMove = !game.isSpectator && game.isMyTurn && !replaying && s.status === 'active' && !game.pendingMove;
-  const boardFen = game.replayFen ?? s.fen;
+  const boardFen = optimistic?.fen ?? game.replayFen ?? s.fen;
   const captures = capturedPieces(boardFen);
   const bottomColor = game.orientation;
   const topColor = bottomColor === 'white' ? 'black' : 'white';
@@ -117,13 +220,25 @@ export function GamePage() {
       <h1 className="sr-only">
         {s.white.username} vs {s.black.username}{s.status === 'active' ? '' : ` — ${resultLabel ?? s.status}`}
       </h1>
-      {(game.isSpectator || replaying || !game.connected) && (
-        <div className="play-top">
-          {game.isSpectator && <span className="pill pill-accent">Spectating</span>}
-          {replaying && <span className="pill pill-accent">Replay · ply {game.replayPly}</span>}
-          {!game.connected && <span className="pill pill-danger">Reconnecting…</span>}
-        </div>
-      )}
+      <div className="play-top">
+        {s.competition && s.competition.stakeCents > 0 ? (
+          <span className="stake-badge" title={`${s.mode === 'real' ? 'Real money' : 'Test credits'} · fee ${(s.competition.feeBps / 100).toFixed(1)}%`}>
+            <Icon name="trophy" size={14} />
+            {s.mode === 'real' ? 'Pot' : 'Demo pot'} {formatCents(s.competition.potCents)}
+            {' · '}winner {formatCents(s.competition.payoutCents)}
+          </span>
+        ) : (
+          <span className="stake-badge free"><Icon name="board" size={14} /> Free game</span>
+        )}
+        {s.mode === 'test' && s.competition && <span className="pill pill-accent">Test credits</span>}
+        {game.isSpectator && <span className="pill pill-accent">Spectating</span>}
+        {replaying && <span className="pill pill-accent">Replay · ply {game.replayPly}</span>}
+        {!game.connected && <span className="pill pill-danger">Reconnecting…</span>}
+        <button className="btn btn-sm btn-ghost" aria-pressed={soundOn} title={soundOn ? 'Mute move sounds' : 'Enable move sounds'}
+          onClick={() => { const next = !soundOn; setSoundsEnabled(next); setSoundOn(next); }}>
+          <Icon name={soundOn ? 'bell' : 'bellOff'} size={15} /> {soundOn ? 'Sound on' : 'Sound off'}
+        </button>
+      </div>
 
       {game.error && <div className="alert alert-danger" style={{ marginBottom: '1rem' }}>{game.error}</div>}
       {s.status === 'active' && !game.connected && <div className="alert alert-warning" style={{ marginBottom: '1rem' }}>Connection interrupted. The game continues on the server; reconnecting restores it.</div>}
@@ -165,9 +280,22 @@ export function GamePage() {
             <section className="card result-card" aria-live="polite">
               <h2 className="card-title">{resultLabel}</h2>
               <p className="tiny muted" style={{ margin: 0 }}>{s.termination?.replace(/_/g, ' ')}</p>
-              <Link className="btn btn-sm" style={{ marginTop: '.75rem' }} to={`/analysis?fen=${encodeURIComponent(s.fen)}`}>
-                <Icon name="analysis" size={15} /> Open in analysis
-              </Link>
+              {s.competition && s.competition.stakeCents > 0 ? (
+                <div className="settlement-grid">
+                  <div><span>Pot</span><strong>{formatCents(s.competition.potCents)}</strong></div>
+                  <div><span>Platform fee ({(s.competition.feeBps / 100).toFixed(1)}%)</span><strong>−{formatCents(s.competition.feeCents)}</strong></div>
+                  <div><span>Winner payout</span><strong>{formatCents(s.competition.payoutCents)}</strong></div>
+                  <div><span>Settlement</span><strong>{s.mode === 'real' ? 'Recorded by the server' : 'Demo credits'}</strong></div>
+                </div>
+              ) : (
+                <p className="tiny muted" style={{ margin: '.4rem 0 0' }}>Free game — no funds moved.</p>
+              )}
+              <div className="row" style={{ marginTop: '.75rem', flexWrap: 'wrap', gap: '.4rem' }}>
+                <button className="btn btn-sm btn-primary" onClick={() => void openRematch()}><Icon name="play" size={15} /> Rematch</button>
+                <Link className="btn btn-sm" to={`/analysis?fen=${encodeURIComponent(s.fen)}`}>
+                  <Icon name="analysis" size={15} /> Open in analysis
+                </Link>
+              </div>
             </section>
           )}
           <MoveList game={s} replayPly={game.replayPly} setReplayPly={setReplayPly} displayFen={boardFen} />
@@ -176,6 +304,39 @@ export function GamePage() {
       </div>
 
       {s.status !== 'active' && <div style={{ marginTop: '1rem' }}><PostGameAnalysis gameId={id} /></div>}
+
+      <Modal open={rematchOpen} onClose={() => setRematchOpen(false)} title="Rematch" footer={<>
+        <button className="btn" onClick={() => setRematchOpen(false)}>Cancel</button>
+        <button className="btn btn-primary" onClick={() => void sendRematch()} disabled={rematchBusy || (!!s.competition && s.competition.stakeCents > 0 && (!rematchQuote?.allowed || !rematchAccepted))}>
+          {rematchBusy ? <span className="loading" /> : (s.competition && s.competition.stakeCents > 0 ? 'Offer staked rematch' : 'Offer rematch')}
+        </button>
+      </>}>
+        <div className="stack">
+          <p className="small soft" style={{ margin: 0 }}>
+            Same opponent, same time control
+            {s.competition && s.competition.stakeCents > 0 ? `, same ${formatCents(s.competition.stakeCents)} stake.` : ', no stake.'}
+          </p>
+          {s.competition && s.competition.stakeCents > 0 && (
+            <>
+              {rematchBusy && !rematchQuote && <span className="loading" />}
+              <PotBreakdown stakeCents={s.competition.stakeCents} feeBps={rematchQuote?.feeBps ?? s.competition.feeBps}
+                mode={rematchQuote?.mode ?? s.mode} terms={rematchQuote?.terms ?? s.competition} />
+              {rematchQuote && !rematchQuote.allowed && (
+                <div className="alert alert-warning">{rematchQuote.blockers.slice(0, 3).join(' ')}</div>
+              )}
+              {rematchQuote?.allowed && (
+                <label className="check-row">
+                  <input type="checkbox" checked={rematchAccepted} onChange={(event) => setRematchAccepted(event.target.checked)} />
+                  <span className="tiny">I accept these hashed terms for the new game.</span>
+                </label>
+              )}
+            </>
+          )}
+          <p className="tiny muted" style={{ margin: 0 }}>
+            Nothing is reserved until your opponent accepts the new contract.
+          </p>
+        </div>
+      </Modal>
 
       <ConfirmDialog open={confirm === 'resign'} onClose={() => setConfirm(null)} onConfirm={async () => { await game.resign(); setConfirm(null); }}
         title="Resign this game?" message="The result is final and the opponent wins." confirmLabel="Resign" danger />

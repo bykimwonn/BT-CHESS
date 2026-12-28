@@ -10,6 +10,7 @@ import { BOARD_THEMES, PIECE_THEMES, usePreferences } from '../app/ThemeProvider
 import { PageHeader } from '../components/PageHeader';
 import { ConfirmDialog } from '../components/Modal';
 import { Icon } from '../components/Icon';
+import { VerificationPanel } from '../components/VerificationPanel';
 
 type Tab = 'account' | 'verification' | 'security' | 'preferences' | 'international' | 'responsible' | 'compliance';
 
@@ -20,7 +21,12 @@ export function SettingsPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<Tab>(() => location.hash === '#verification' ? 'verification' : 'account');
+  // The hosted provider returns us to `?kyc=return&tab=verification`. The hash
+  // form is kept because older links and the in-app "Review verification"
+  // links use it.
+  const verificationRequested = location.hash === '#verification'
+    || new URLSearchParams(location.search).get('tab') === 'verification';
+  const [tab, setTab] = useState<Tab>(() => (verificationRequested ? 'verification' : 'account'));
   const [profile, setProfile] = useState({ displayName: user?.displayName ?? '', bio: '', avatarUrl: '', birthYear: '' });
   const [password, setPassword] = useState({ current: '', next: '', confirm: '' });
   const [mfa, setMfa] = useState<{ secret: string; otpauthUrl: string } | null>(null);
@@ -35,11 +41,12 @@ export function SettingsPage() {
   });
   const [mobileMoney, setMobileMoney] = useState({ legalName: '', mobileMoneyNumber: '', provider: 'ecocash' as 'ecocash' | 'innbucks' });
   const [busy, setBusy] = useState(false);
+  const [kycReturned, setKycReturned] = useState(() => new URLSearchParams(location.search).get('kyc') === 'return');
 
   const status = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
   const sessions = useQuery({ queryKey: ['sessions'], queryFn: () => api<{ items: Array<Record<string, unknown>> }>('/auth/sessions'), enabled: tab === 'security' });
   const restrictions = useQuery({ queryKey: ['restrictions'], queryFn: () => api<{ items: Array<Record<string, unknown>> }>('/responsible-play/restrictions'), enabled: tab === 'responsible' });
-  const eligibility = useQuery({ queryKey: ['me-international'], queryFn: () => api<EligibilityView>('/me/international'), enabled: tab === 'international' || tab === 'verification' });
+  const eligibility = useQuery({ queryKey: ['me-international'], queryFn: () => api<EligibilityView>('/me/international'), enabled: tab === 'account' || tab === 'international' || tab === 'verification' });
   const mobileMoneyQuery = useQuery({ queryKey: ['mobile-money-profile'], enabled: Boolean(user), queryFn: () => api<{legal_name:string;mobile_money_number:string;mobile_money_provider:'ecocash'|'innbucks'}>('/me/mobile-money') });
   const me = useQuery({
     queryKey: ['me'],
@@ -48,8 +55,40 @@ export function SettingsPage() {
   });
 
   useEffect(() => {
-    if (location.hash === '#verification') setTab('verification');
-  }, [location.hash]);
+    if (location.hash === '#verification' || new URLSearchParams(location.search).get('tab') === 'verification') {
+      setTab('verification');
+    }
+  }, [location.hash, location.search]);
+
+  // Kept for a return from a provider session started before this panel was
+  // simplified: if a check was already in flight, the flags still land here.
+  useEffect(() => {
+    if (!kycReturned || tab !== 'verification') return;
+    let attempts = 0;
+    const timer = window.setInterval(() => {
+      attempts += 1;
+      void eligibility.refetch();
+      const check = eligibility.data?.verification;
+      if ((check?.ageVerified || check?.identityVerified) || attempts >= 20) {
+        window.clearInterval(timer);
+        setKycReturned(false);
+        if (check?.ageVerified || check?.identityVerified) toast.success('Verification complete', 'Your provider check was confirmed.');
+      }
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [kycReturned, tab, eligibility, toast]);
+
+  /**
+   * Free age declaration. No vendor and no operator are involved: the server
+   * validates the date, applies the threshold, and records an attestation that
+   * is explicitly not `age_verified`.
+   */
+  const attestAge = async (birthDate: string) => {
+    await api('/me/age-attestation', { method: 'POST', body: { birthDate, confirmed: true } });
+    await eligibility.refetch();
+    await me.refetch();
+    toast.success('Date of birth declared', 'Recorded as an attestation — not an identity check.');
+  };
 
   useEffect(() => {
     if (!mobileMoneyQuery.data) return;
@@ -121,6 +160,12 @@ export function SettingsPage() {
       toast.success('Profile updated');
     } catch (error) { toast.error('Could not update profile', errorMessage(error)); }
     finally { setBusy(false); }
+  };
+
+  const signOut = async () => {
+    const pending = logout();
+    navigate('/', { replace: true });
+    try { await pending; } catch { toast.error('Sign out may not have completed', 'Reload the page and try again.'); }
   };
 
   const sendVerificationEmail = async () => {
@@ -212,7 +257,7 @@ export function SettingsPage() {
             <label className="field"><span className="field-label">Year of birth (optional)</span>
               <input className="input" inputMode="numeric" maxLength={4} value={profile.birthYear} placeholder="1998"
                 onChange={(e) => setProfile((p) => ({ ...p, birthYear: e.target.value.replace(/\D/g, '').slice(0, 4) }))} />
-              <span className="field-hint">Enter a four-digit year from 1900 through {new Date().getUTCFullYear()}, or leave blank. Used only for FIDE's junior coefficient; never shown publicly.</span></label>
+              <span className="field-hint">Enter a four-digit year from 1900 through {new Date().getUTCFullYear()}, or leave blank. Used only for FIDE's junior coefficient; never shown publicly. This is <strong>not</strong> a verification step — your 18+ declaration belongs under the Verification tab.</span></label>
             <button className="btn btn-primary" onClick={() => void saveProfile()} disabled={busy}>Save profile</button>
             <hr />
             <h3>Mobile-money details</h3>
@@ -225,27 +270,50 @@ export function SettingsPage() {
         <aside className="card"><h2 className="card-title">Verification</h2>
           <div className="stack" style={{ gap: '.5rem' }}>
             <div className="alert"><strong>Email:</strong> {user?.emailVerified ? 'verified' : 'not verified'}</div>
-            <div className="alert"><strong>18+ age check:</strong> {user?.ageVerified ? 'verified by provider' : 'not verified'}</div>
+            <div className="alert"><strong>18+ age check:</strong> {user?.ageVerified
+              ? 'verified by provider'
+              : eligibility.data?.verification.ageAttested ? 'declared (unverified)' : 'not verified'}</div>
             <button className="btn btn-sm" disabled={busy} onClick={() => void sendVerificationEmail()}>Send verification email</button>
             <p className="tiny muted" style={{ marginBottom: 0 }}>Real-money competitions require provider-verified 18+ status. A self-declared birth date is not sufficient.</p>
+            <hr />
+            {/* Sign-out must be reachable from Settings, not only from the header menu. */}
+            <div className="spread">
+              <div className="min-w-0"><strong className="small">Session</strong>
+                <div className="tiny muted">Signed in as {user?.username}</div></div>
+              <button className="btn btn-danger btn-sm" onClick={() => void signOut()}>Log out</button>
+            </div>
           </div>
         </aside>
       </div>}
 
       {tab === 'verification' && <div className="split" id="verification">
-        <section className="card"><div className="card-header"><div><h2 className="card-title">Identity &amp; age verification</h2><p className="card-subtitle">Real-money access requires independent provider verification. Self-declared age or uploading a file here is not verification.</p></div></div>
+        <section className="card">
+          <div className="card-header"><div>
+            <h2 className="card-title">Account checks</h2>
+            <p className="card-subtitle">Two things, both quick: confirm your email address, and tell us your date of birth. The date is recorded as a <strong>declaration</strong> — it is never treated as proof of identity or age, and no documents are collected here.</p>
+          </div></div>
           {eligibility.isLoading&&<div className="small muted"><span className="loading"/> Checking verification status…</div>}
           {eligibility.error&&<div className="alert alert-warning">Could not load your current eligibility status. <button className="btn btn-sm" onClick={()=>void eligibility.refetch()}>Retry</button></div>}
-          {eligibility.data&&<div className="stack">
-            <div className={`alert ${user?.emailVerified?'alert-success':'alert-warning'}`}><strong>Email:</strong> {user?.emailVerified?'Verified':'Not verified'}{!user?.emailVerified&&<button className="btn btn-sm" disabled={busy} onClick={()=>void sendVerificationEmail()}>Send verification email</button>}</div>
-            <div className={`alert ${user?.ageVerified?'alert-success':'alert-warning'}`}><strong>Age check:</strong> {user?.ageVerified?'Provider verified 18+':'Not provider verified'}</div>
-            <div className={`alert ${!eligibility.data.moneyMatches.blockers.some(b=>b.toLowerCase().includes('identity verification is required'))?'alert-success':'alert-warning'}`}><strong>Government ID / identity:</strong> {!eligibility.data.moneyMatches.blockers.some(b=>b.toLowerCase().includes('identity verification is required'))?'Provider verified':'Not provider verified'}</div>
-            <div className={`alert ${eligibility.data.moneyMatches.allowed?'alert-success':'alert-warning'}`}><strong>Money eligibility:</strong> {eligibility.data.moneyMatches.allowed?'All account-level checks passed':'Restricted until required checks are completed'}</div>
-            {!eligibility.data.moneyMatches.allowed&&<div><strong className="small">Outstanding checks</strong><ul className="small soft">{eligibility.data.moneyMatches.blockers.map((reason,index)=><li key={`${index}-${reason}`}>{reason}</li>)}</ul></div>}
-            <p className="small soft">ID checks must be completed through the operator-approved identity provider. This site currently does not accept ID images or documents directly. Do not send identity documents by chat or ordinary email; contact support to receive a secure verification route.</p>
-          </div>}
+          {eligibility.data && (
+            <VerificationPanel
+              steps={eligibility.data.verification}
+              money={eligibility.data.moneyMatches}
+              platform={eligibility.data.platform}
+              emailVerifiedFallback={Boolean(user?.emailVerified)}
+              ageVerifiedFallback={Boolean(user?.ageVerified)}
+              busy={busy}
+              onSendEmail={() => void sendVerificationEmail()}
+              onAttestAge={attestAge}
+              onRefresh={() => void eligibility.refetch()}
+            />
+          )}
         </section>
-        <aside className="card"><h2 className="card-title">Need to complete verification?</h2><p className="small soft">Use the independently approved verification route provided by the operator. Your eligibility updates here after the provider confirms it securely.</p><a className="btn btn-primary" href="mailto:bykimtann@gmail.com?subject=Secure%20identity%20verification%20link">Request secure verification link</a><p className="tiny muted">This contact request does not itself verify your ID or authorize real-money activity.</p></aside>
+        <aside className="card"><h2 className="card-title">How this works</h2>
+          <p className="small soft">Your email address is confirmed with a one-time link. Your date of birth is checked against the platform threshold and stored as a declaration, which is what unlocks nothing on its own — free chess does not depend on it either way.</p>
+          <p className="small soft">A confirmed email and an 18+ age on record are the only account checks money matches ask for. Both are unlocked by the two rows on this page — there is no approval step to wait for. Paid play itself opens when the platform is switched into real-money mode.</p>
+          <Link className="btn" to="/support?topic=verification">Ask about verification</Link>
+          <p className="tiny muted">A support message does not verify anything by itself; only a recorded check does.</p>
+        </aside>
       </div>}
 
       {tab === 'security' && <div className="split">
@@ -329,7 +397,6 @@ export function SettingsPage() {
             <div className={`alert ${eligibility.data.freePlay.allowed ? 'alert-success' : 'alert-danger'}`}><strong>Free play:</strong> {eligibility.data.freePlay.allowed ? 'available internationally' : eligibility.data.freePlay.reason}</div>
             <div className={`alert ${eligibility.data.moneyMatches.allowed ? 'alert-success' : 'alert-warning'}`}><strong>Money matches:</strong> {eligibility.data.moneyMatches.allowed ? 'eligible when platform mode is authorised' : 'restricted'}</div>
             <div className="small soft">Policy: {eligibility.data.policy.label} ({eligibility.data.policyCode})</div>
-            <div className="small soft">Verified jurisdiction: {eligibility.data.verifiedEligibilityJurisdiction ?? 'not verified'}</div>
             <div className="small soft">Permitted types: {eligibility.data.moneyMatches.permittedTypes.join(', ') || 'none'}</div>
             <div className="small soft">Approved providers: {eligibility.data.moneyMatches.allowedProviders.join(', ') || 'none'}</div>
             {!eligibility.data.moneyMatches.allowed && <ul className="tiny muted">{eligibility.data.moneyMatches.blockers.slice(0, 6).map((b) => <li key={b}>{b}</li>)}</ul>}

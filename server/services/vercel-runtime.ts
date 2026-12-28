@@ -1,6 +1,7 @@
 import type { Express } from 'express';
 import { assertProductionSafety } from '../config/env.js';
 import { openDatabase, type Database } from '../db/client.js';
+import { describeSchema, runMigrations, type SchemaStatus } from '../db/migrate.js';
 import { createHttpApp } from '../http/app.js';
 import { createContext, type AppContext } from './context.js';
 import { createLogger } from './logger.js';
@@ -21,7 +22,24 @@ export async function getVercelRuntime(): Promise<VercelRuntime> {
       assertProductionSafety();
       const db = await openDatabase();
       const log = createLogger();
+      // Cold-start migrations. This runtime previously skipped them, so a
+      // deployment could serve code newer than the schema and fail row by row.
+      // They are idempotent and advisory-locked, so concurrent instances race
+      // safely; a failure is reported on /api/health instead of being hidden.
+      let schema: SchemaStatus;
+      try {
+        const result = await runMigrations(db);
+        schema = await describeSchema(db);
+        if (result.applied.length) log.info({ applied: result.applied }, 'migrations applied on cold start');
+        if (schema.state === 'behind') {
+          log.warn({ current: schema.current, expected: schema.expected }, 'database schema is behind this build');
+        }
+      } catch (error) {
+        schema = { state: 'error', current: null, expected: null, error: (error as Error).message };
+        log.error({ err: (error as Error).message }, 'migrations failed; the schema may not match this build');
+      }
       const ctx = createContext(db, log);
+      ctx.schema = schema;
       ctx.games.useDurablePresence = true;
       const app = createHttpApp(ctx, log, { serveWeb: false });
       return { app, db, ctx };

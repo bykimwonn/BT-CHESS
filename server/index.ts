@@ -201,6 +201,13 @@ async function main(): Promise<void> {
           if (result.changed || result.errors.length) log.info(result, 'payment reconciliation');
         }).catch((error) => log.warn({ err: (error as Error).message }, 'payment reconciliation failed'));
       }, 5 * 60_000),
+      // Verification provider reconciliation: a player who finished a check must
+      // not wait for an operator because a webhook was missed.
+      setInterval(() => {
+        void ctx!.kyc.reconcilePending().then((result) => {
+          if (result.applied || result.failed) log.info(result, 'verification reconciliation');
+        }).catch((error) => log.warn({ err: (error as Error).message }, 'verification reconciliation failed'));
+      }, 60_000),
     );
     for (const timer of timers) timer.unref();
 

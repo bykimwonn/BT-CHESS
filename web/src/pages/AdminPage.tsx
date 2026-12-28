@@ -92,6 +92,8 @@ export function AdminPage() {
   const compliance = useQuery({ queryKey: ['admin', 'compliance', mfaReady], queryFn: () => adminApi<Record<string, any>>('/admin/compliance'), enabled: mfaReady && tab === 'compliance' });
   const config = useQuery({ queryKey: ['admin', 'config', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/config'), enabled: mfaReady && tab === 'compliance' });
   const kyc = useQuery({ queryKey: ['admin', 'kyc', mfaReady], queryFn: () => adminApi<Record<string, any>>('/admin/kyc'), enabled: mfaReady && tab === 'compliance' });
+  // Detection, not configuration: is the vendor reachable and holding a valid key?
+  const kycHealth = useQuery({ queryKey: ['admin', 'kyc-health', mfaReady], queryFn: () => adminApi<Record<string, any>>('/admin/kyc/health'), enabled: mfaReady && tab === 'compliance', refetchInterval: 120_000 });
   const jurisdictions = useQuery({ queryKey: ['admin', 'jurisdictions', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/jurisdictions'), enabled: mfaReady && tab === 'compliance' });
   const exchangeRates = useQuery({ queryKey: ['admin', 'rates', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/currencies/rates'), enabled: mfaReady && tab === 'compliance' });
   const [verifyDraft, setVerifyDraft] = useState<{ id: string; username: string; age: boolean; identity: boolean; jurisdiction: string; location: boolean; reference: string; reason: string; confirm: boolean } | null>(null);
@@ -121,6 +123,28 @@ export function AdminPage() {
       invalidateAll();
     } catch (error) { toast.error('Verification rejected', errorMessage(error)); }
     finally { setVerifyBusy(false); }
+  };
+
+  const probeKyc = async () => {
+    setBusy(true);
+    try {
+      const health = await adminApi<Record<string, any>>('/admin/kyc/health?probe=1');
+      toast[health.verdict === 'ready' ? 'success' : 'error'](
+        `Provider ${String(health.verdict)}`,
+        Array.isArray(health.actions) ? String(health.actions[0]) : String(health.probe?.detail ?? ''),
+      );
+      void kycHealth.refetch();
+    } catch (error) { toast.error('Probe failed', errorMessage(error)); }
+    finally { setBusy(false); }
+  };
+  const reconcileKyc = async () => {
+    setBusy(true);
+    try {
+      const result = await adminApi<Record<string, any>>('/admin/kyc/reconcile', { method: 'POST', body: {} });
+      toast.success('Provider polled', `Checked ${String(result.checked ?? 0)} open session(s); ${String(result.applied ?? 0)} applied.`);
+      invalidateAll();
+    } catch (error) { toast.error('Reconciliation failed', errorMessage(error)); }
+    finally { setBusy(false); }
   };
 
   const [policy, setPolicy] = useState({ code: 'ZW', label: 'Zimbabwe', freePlayAllowed: true, realMoneyAllowed: false, types: 'free', providers: '', reason: '' });
@@ -431,6 +455,49 @@ export function AdminPage() {
       </div></aside></div>}
 
       {mfaReady && tab === 'compliance' && <div className="split"><div className="stack">
+        <section className="card" data-testid="kyc-health"><h2 className="card-title">Verification engine health</h2>
+          {kycHealth.error && <ErrorState message={errorMessage(kycHealth.error)} retry={() => void kycHealth.refetch()} />}
+          {kycHealth.data && (() => {
+            const verdict = String(kycHealth.data.verdict);
+            const probe = (kycHealth.data.probe ?? {}) as Record<string, any>;
+            const backlog = (kycHealth.data.backlog ?? {}) as Record<string, any>;
+            const reconciliation = (kycHealth.data.reconciliation ?? {}) as Record<string, any>;
+            const tone = verdict === 'ready' ? 'pill-success' : verdict === 'degraded' ? 'pill-warning' : 'pill-danger';
+            const label = verdict === 'ready' ? 'Provider reachable' : verdict === 'credentials' ? 'API key rejected'
+              : verdict === 'unreachable' ? 'Provider unreachable' : verdict === 'degraded' ? 'Provider degraded' : 'No provider connected';
+            return <div className="stack" style={{ gap: '.5rem' }}>
+              <div className="row" style={{ flexWrap: 'wrap', gap: '.4rem' }}>
+                <span className={`pill ${tone}`} data-testid="kyc-verdict">{label}</span>
+                <span className={`pill ${kycHealth.data.automaticApproval ? 'pill-success' : 'pill-warning'}`}>
+                  {kycHealth.data.automaticApproval ? 'Automatic approval active' : 'Manual approval required'}
+                </span>
+                {probe.host && <span className="pill mono tiny">{String(probe.host)}</span>}
+                {typeof probe.latencyMs === 'number' && <span className="pill">{String(probe.latencyMs)} ms</span>}
+                {probe.httpStatus && <span className="pill">HTTP {String(probe.httpStatus)}</span>}
+              </div>
+              <p className="small soft" style={{ margin: 0 }} data-testid="kyc-probe-detail">{String(probe.detail ?? '')}</p>
+              <div className="row" style={{ gap: '.4rem', flexWrap: 'wrap' }}>
+                <button className="btn btn-sm" disabled={busy} onClick={() => void probeKyc()}>Test provider now</button>
+                <button className="btn btn-sm" disabled={busy} onClick={() => void reconcileKyc()}>Poll open sessions</button>
+                {probe.at && <span className="tiny muted">checked {new Date(String(probe.at)).toLocaleTimeString()}</span>}
+              </div>
+              {Array.isArray(kycHealth.data.actions) && <ul className="small soft" style={{ margin: 0, paddingLeft: '1.1rem' }}>
+                {kycHealth.data.actions.map((action: string) => <li key={action}>{action}</li>)}
+              </ul>}
+              <div className="row" style={{ gap: '.4rem', flexWrap: 'wrap' }}>
+                <span className={`pill ${backlog.pending > 0 ? 'pill-warning' : ''}`}>open sessions: {String(backlog.pending ?? 0)}</span>
+                <span className={`pill ${backlog.stalePending > 0 ? 'pill-danger' : ''}`}>waiting &gt;5 min: {String(backlog.stalePending ?? 0)}</span>
+                <span className="pill">approved: {String(backlog.approved ?? 0)}</span>
+                <span className="pill">declined: {String(backlog.declined ?? 0)}</span>
+                <span className="pill">review: {String(backlog.review ?? 0)}</span>
+                <span className={`pill ${kycHealth.data.webhook?.secretSet ? '' : 'pill-warning'}`}>
+                  webhook {kycHealth.data.webhook?.secretSet ? 'signed' : 'not signed'}
+                </span>
+                <span className="pill">polling {reconciliation.lastRunAt ? `last ${new Date(String(reconciliation.lastRunAt)).toLocaleTimeString()}` : 'pending'}</span>
+              </div>
+            </div>;
+          })()}
+        </section>
         <section className="card"><h2 className="card-title">Automated age &amp; identity verification</h2>
           {kyc.error && <ErrorState message={errorMessage(kyc.error)} retry={() => void kyc.refetch()} />}
           {kyc.data && <div className="stack" style={{ gap: '.5rem' }}>

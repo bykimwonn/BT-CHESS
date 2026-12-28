@@ -90,14 +90,14 @@ export function ProfilePage() {
               {games.error && <ErrorState message={errorMessage(games.error)} retry={() => void games.refetch()} />}
               {games.data?.items.length === 0 && <EmptyState title="No finished games yet">This player has no persisted game history.</EmptyState>}
               {!!games.data?.items.length && <div className="table-wrap">
-                <table className="table"><thead><tr><th>Date</th><th>Opponent</th><th>Colour</th><th>Outcome</th><th>Control</th><th>Replay</th></tr></thead>
+                <table className="table"><thead><tr><th>Date</th><th>Opponent</th><th>Colour</th><th>Outcome</th><th>Control</th><th>Review</th></tr></thead>
                   <tbody>{games.data.items.map((game) => <tr key={String(game.id)}>
                     <td>{new Date(String(game.started_at)).toLocaleDateString()}</td>
                     <td>{String(game.played_white ? game.black_name : game.white_name)}</td>
                     <td>{game.played_white ? 'White' : 'Black'}</td>
                     <td><span className={`pill ${game.outcome === 'win' ? 'pill-success' : game.outcome === 'loss' ? 'pill-danger' : ''}`}>{String(game.outcome)}</span></td>
                     <td>{String((game.time_control as { category?: string })?.category ?? '—')}</td>
-                    <td><Link to={`/game/${String(game.id)}`}>Open</Link></td>
+                    <td><Link to={`/analysis?gameId=${String(game.id)}`}>Analyse</Link></td>
                   </tr>)}</tbody></table>
               </div>}
             </section>

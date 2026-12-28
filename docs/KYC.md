@@ -136,7 +136,53 @@ Rules:
 
 `GET /api/admin/kyc` (administrator + MFA in production) returns the provider state, the exact
 webhook URL, missing variables, counts per status and the last 25 sessions with the normaliser's
-notes. The same card is rendered in **Admin → Compliance**.
+notes. `GET /api/admin/kyc/health` answers "can this deployment verify anyone right now, and if
+not why", and `POST /api/admin/kyc/reconcile` forces a polling pass. Both are rendered in
+**Admin → Compliance**.
+
+## Automatic detection and reconciliation
+
+A player must never wait for an operator because a webhook was missed, and the operator must
+never have to guess whether the vendor is working. Two mechanisms cover that:
+
+**Detection — `GET /api/admin/kyc/health`** (add `?probe=1` to bypass the one-minute cache).
+The probe is a read-only `GET` of the provider's decision endpoint using a well-formed but
+non-existent session id, so it costs no verification credit and creates nothing:
+
+| Provider answer | Verdict | Meaning |
+| --- | --- | --- |
+| `404` (probe id unknown) | `ready` | Endpoint reachable, API key accepted |
+| `403` / `401` | `credentials` | Key rejected — replace it with one holding `read:sessions` |
+| Network error / timeout | `unreachable` | DNS, egress or a vendor outage |
+| `429`, `5xx` | `degraded` | Vendor-side trouble; sessions may need retrying |
+
+The response also reports the webhook URL and whether it is signed, the backlog (open sessions,
+how many have waited more than five minutes, oldest age), the last reconciliation pass, and an
+`actions[]` list written for the person who has to fix it. **Admin → Compliance → Verification
+engine health** renders the same data with **Test provider now** and **Poll open sessions**.
+
+**Reconciliation — `KycService.reconcilePending()`.** Every minute (and on the maintenance
+schedule) the server reads the provider's decision for sessions still `created`/`pending` after
+two minutes, then applies it through the same `applyDecision()` path the webhook uses. The rules:
+
+- Only decisions the provider already made are applied; an approved payload with no age or
+  identity evidence goes to `review`, never to verified.
+- Sessions whose provider status is still in flight (`Not Started`, `In Progress`,
+  `Awaiting User`, `Expired`, `Abandoned`) stay pending and are polled again.
+- Polling needs the API key and a decision endpoint, **not** the webhook secret, so a deployment
+  that can only poll still verifies players automatically.
+- Re-running is idempotent: an approved session leaves the queue and flags are written once.
+- `403` stops the pass immediately instead of hammering a rejected key.
+
+The decision endpoint is derived per provider: Didit uses
+`https://verification.didit.me/v3/session/{id}/decision/`; any other vendor can supply
+`KYC_DECISION_URL` with an `{id}` placeholder. Without either, sessions can only be resolved by
+webhook, and the health card says so.
+
+`npm run test:deploy`-style end-to-end coverage lives in `tests/integration/kyc-automation.test.ts`:
+it runs a stand-in provider over real HTTP, proves a finished check is applied with no webhook at
+all, proves an in-progress session is left alone, and proves a rejected key is reported as
+`credentials` rather than silently doing nothing.
 
 ## Verification and tests
 
@@ -144,6 +190,8 @@ notes. The same card is rendered in **Admin → Compliance**.
 npx tsx --test tests/unit/kyc-decision.test.ts   # normalisation, age maths, signatures, config
 npx tsx --test tests/unit/kyc-session.test.ts    # provider request shape and failure paths
 npx tsx --test tests/integration/kyc-webhook.test.ts  # signed webhook → verified account
+npx tsx --test tests/integration/kyc-automation.test.ts # polling, detection, rejected key
+npx tsx --test tests/unit/kyc-health.test.ts          # probe verdicts and caching
 ```
 
 The integration test proves: unsigned/badly signed webhooks are rejected, an approved decision

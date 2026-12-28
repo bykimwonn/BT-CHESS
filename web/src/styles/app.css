@@ -546,12 +546,12 @@ p { margin: 0 0 1rem; }
 .game-data summary { cursor: pointer; }
 
 @media (max-width: 900px) {
-  .play-grid { grid-template-columns: 1fr; }
+  .play-grid { grid-template-columns: minmax(0, 1fr); }
   .play-side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .play-side > .result-card { grid-column: 1 / -1; }
 }
 @media (max-width: 620px) {
-  .play-side { grid-template-columns: 1fr; }
+  .play-side { grid-template-columns: minmax(0, 1fr); }
   .player-bar .clock { font-size: 1.15rem; min-width: 78px; }
   .player-line strong { font-size: .9rem; }
 }
@@ -654,9 +654,9 @@ p { margin: 0 0 1rem; }
 
 /* ------------------------------------------------------------- responsive */
 @media (max-width: 1024px) {
-  .hero { grid-template-columns: 1fr; gap: 2rem; }
+  .hero { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
   .hero-board { max-width: 620px; margin-inline: auto; width: 100%; }
-  .board-stage { grid-template-columns: 1fr; }
+  .board-stage { grid-template-columns: minmax(0, 1fr); }
   .sidebar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sidebar > .card:first-child { grid-column: 1 / -1; }
 }
@@ -666,9 +666,9 @@ p { margin: 0 0 1rem; }
   .mobile-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem; padding: .75rem 0 1rem; border-top: 1px solid var(--border); }
   .mobile-nav .nav-link { background: var(--surface); justify-content: center; }
   .feature-grid, .grid-4, .mode-choice-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .split, .wallet-layout { grid-template-columns: 1fr; }
+  .split, .wallet-layout { grid-template-columns: minmax(0, 1fr); }
   .footer-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .auth-layout { grid-template-columns: 1fr; }
+  .auth-layout { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
   .container, .container-narrow { width: min(100% - 1.25rem, 1280px); }
@@ -691,7 +691,7 @@ p { margin: 0 0 1rem; }
   .header-actions .btn span.btn-label { display: none; }
   .hero { padding: 1.5rem 0 2rem; }
   .hero-copy h1 { font-size: 2.65rem; }
-  .feature-grid, .grid-2, .grid-3, .grid-4, .sidebar, .footer-grid, .auth-layout, .mode-choice-grid { grid-template-columns: 1fr; }
+  .feature-grid, .grid-2, .grid-3, .grid-4, .sidebar, .footer-grid, .auth-layout, .mode-choice-grid { grid-template-columns: minmax(0, 1fr); }
   .sidebar > .card:first-child { grid-column: auto; }
   .card { padding: 1rem; }
   .section { padding: 2rem 0; }
@@ -701,7 +701,7 @@ p { margin: 0 0 1rem; }
   .clock { font-size: 1.15rem; min-width: 78px; }
   .player-strip { padding: .55rem; }
   .avatar { width: 30px; height: 30px; }
-  .challenge-card { grid-template-columns: 1fr; }
+  .challenge-card { grid-template-columns: minmax(0, 1fr); }
   .filter-bar .input, .filter-bar .select { width: 100%; }
   .toast-region { right: .5rem; bottom: .5rem; }
   .tabs { gap: 0; }
@@ -877,7 +877,7 @@ img.brand-mark { background: none; box-shadow: none; object-fit: contain; paddin
   }
   .dock-item:hover { text-decoration: none; color: var(--text-soft); }
   .dock-item.active { color: var(--accent-strong); background: color-mix(in srgb, var(--accent) 10%, transparent); }
-  .dashboard-grid, .support-grid { grid-template-columns: 1fr; }
+  .dashboard-grid, .support-grid { grid-template-columns: minmax(0, 1fr); }
   .quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .welcome-strip { padding: .85rem; gap: .7rem; }
   .welcome-title { font-size: 1.12rem; }
@@ -1004,13 +1004,14 @@ html[data-theme='light'] .match-contract-staked .match-contract-amount { color: 
 
 /* ---------------------------------------------- verification rows (clickable) */
 .verify-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .55rem; }
-.verify-list > li { display: grid; gap: .35rem; }
+.verify-list > li { display: grid; gap: .35rem; min-width: 0; }
 .verify-row {
   display: grid; gap: .3rem; width: 100%; text-align: left; cursor: pointer;
   padding: .8rem .9rem; border-radius: 14px; border: 1px solid var(--border);
   background: var(--surface-2); color: var(--text); font: inherit;
   transition: border-color .15s ease, background .15s ease, transform .15s ease;
 }
+.verify-row, .verify-answer, .verify-guide { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .verify-row:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--surface-2)); }
 .verify-row:active { transform: translateY(1px); }
 .verify-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -1023,10 +1024,19 @@ html[data-theme='light'] .match-contract-staked .match-contract-amount { color: 
 .verify-row.is-done .verify-row-cta { color: var(--text-muted); font-weight: 600; }
 .verify-answer { padding: .7rem .85rem; border: 1px dashed var(--border); border-radius: 12px; background: var(--surface); }
 .verify-money { display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap;
-  padding: .7rem .9rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+  padding: .7rem .9rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2);
+  min-width: 0; max-width: 100%; }
+/* A `.pill` is nowrap by default. This one carries a whole sentence
+   ("Restricted until required checks are completed"), and on a 360 px phone its
+   min-content width pushed the card — and the page — wider than the viewport,
+   which clipped the paragraph above it. */
+.verify-money .pill { white-space: normal; text-align: left; max-width: 100%; overflow-wrap: anywhere; }
 .verify-money.is-allowed { border-color: color-mix(in srgb, var(--success, #3faa7a) 45%, var(--border)); }
 .verify-money-label { font-weight: 700; }
 .verify-guide .verify-steps { margin: 0 0 .75rem; padding-left: 1.2rem; display: grid; gap: .35rem; font-size: .88rem; }
 @media (max-width: 520px) {
   .verify-row-head { align-items: flex-start; flex-direction: column; gap: .25rem; }
 }
+
+/* Move verdict marks in the analysis move list (!! ★ ?? …), coloured by verdict. */
+.verdict-mark { margin-left: .25rem; font-weight: 800; font-size: .8em; }

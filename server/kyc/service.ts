@@ -6,7 +6,16 @@ import { badRequest, notFound, unauthorized, unavailable } from '../services/err
 import { uuid } from '../services/ids.js';
 import { env } from '../config/env.js';
 import { kycSettings, type KycSettings } from './config.js';
-import { normalizeProviderDecision, verifyWebhookSignature, type ProviderDecision } from './decision.js';
+import { deepFind, normalizeProviderDecision, verifyWebhookSignature, type ProviderDecision } from './decision.js';
+import {
+  canPollProvider,
+  decisionUrl,
+  isInFlightStatus,
+  probeProvider,
+  probeVerdict,
+  providerActions,
+  type ProviderProbe,
+} from './health.js';
 
 export interface KycSessionView {
   id: string;
@@ -35,6 +44,26 @@ export interface KycOverview {
   counts: { created: number; pending: number; approved: number; declined: number; review: number };
 }
 
+export interface KycHealth {
+  provider: KycSettings['provider'];
+  configured: boolean;
+  missing: string[];
+  webhook: { url: string; secretSet: boolean; lastReceivedAt: string | null; toleranceSeconds: number };
+  probe: ProviderProbe;
+  verdict: 'ready' | 'credentials' | 'unreachable' | 'degraded' | 'not_configured';
+  actions: string[];
+  /** True when a player can verify without an operator touching the account. */
+  automaticApproval: boolean;
+  backlog: {
+    created: number; pending: number; review: number; approved: number; declined: number; failed: number;
+    stalePending: number; oldestPendingMinutes: number;
+  };
+  reconciliation: {
+    enabled: boolean; lastRunAt: string | null; checked: number; applied: number; failed: number; lastError: string | null;
+  };
+  checkedAt: string;
+}
+
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 const timeoutMs = 10_000;
@@ -56,6 +85,12 @@ export class KycService {
     private readonly log: AppLogger,
     private readonly deps: { fetchImpl?: FetchLike; now?: () => Date } = {},
   ) {}
+
+  /** Reconciliation bookkeeping, surfaced on the admin health card. */
+  private reconcileState: KycHealth['reconciliation'] = {
+    enabled: false, lastRunAt: null, checked: 0, applied: 0, failed: 0, lastError: null,
+  };
+  private lastWebhookAt: string | null = null;
 
   settings(): KycSettings {
     return kycSettings();
@@ -195,10 +230,24 @@ export class KycService {
       trustIdForAge: settings.trustIdForAge,
       now,
     });
+    this.lastWebhookAt = now.toISOString();
+    return this.applyDecision(decision, 'webhook');
+  }
 
+  /**
+   * The single place a provider decision becomes account state. Both the signed
+   * webhook and the reconciliation poller end up here, so a decision applied
+   * twice is applied once and a decision applied by polling looks identical in
+   * the audit log.
+   */
+  async applyDecision(
+    decision: ProviderDecision,
+    source: 'webhook' | 'reconciliation',
+  ): Promise<{ received: true; applied: boolean; status: string; reason?: string }> {
+    const settings = this.settings();
     const session = await this.findSession(decision);
     if (!session) {
-      this.log.warn({ provider: settings.provider, sessionId: decision.sessionId }, 'kyc webhook for unknown session');
+      this.log.warn({ provider: settings.provider, sessionId: decision.sessionId, source }, 'kyc decision for unknown session');
       return { received: true, applied: false, status: decision.status, reason: 'unknown_session' };
     }
     const sessionId = String(session.id);
@@ -300,6 +349,156 @@ export class KycService {
       });
     });
     this.log.info({ userId, notes: decision.notes }, 'kyc session declined');
+  }
+
+  /**
+   * Poll the provider for sessions that never produced a webhook.
+   *
+   * Webhooks are the fast path. This is the safety net that keeps a player from
+   * waiting on an operator when the vendor's delivery fails, the endpoint was
+   * down for a minute, or the deployment has no webhook secret at all. It only
+   * reads decisions the provider already made — it never invents an approval.
+   */
+  async reconcilePending(options: { olderThanMinutes?: number; limit?: number; force?: boolean } = {}): Promise<{
+    checked: number; applied: number; failed: number; skipped: string | null;
+  }> {
+    const settings = this.settings();
+    this.reconcileState.enabled = true;
+    // Polling needs the API key and a decision endpoint, not the webhook secret:
+    // a deployment that can only poll is exactly the case this exists for.
+    if (!canPollProvider(settings)) {
+      return { checked: 0, applied: 0, failed: 0, skipped: 'not_configured' };
+    }
+
+    const olderThanMinutes = Math.max(0, Math.trunc(options.olderThanMinutes ?? 2));
+    const limit = Math.max(1, Math.min(50, Math.trunc(options.limit ?? 10)));
+    const pending = await this.db.query<Row>(
+      `SELECT id, user_id, provider_session_id, status FROM kyc_sessions
+       WHERE provider = $1 AND status IN ('created','pending')
+         AND provider_session_id IS NOT NULL
+         AND updated_at < now() - make_interval(mins => $2)
+       ORDER BY updated_at ASC LIMIT $3`,
+      [settings.provider, olderThanMinutes, limit],
+    );
+
+    let checked = 0;
+    let applied = 0;
+    let failed = 0;
+    let lastError: string | null = null;
+    const now = this.deps.now ? this.deps.now() : new Date();
+
+    for (const row of pending.rows) {
+      const reference = String(row.provider_session_id ?? '');
+      const url = decisionUrl(settings, reference);
+      if (!url) break; // this provider has no read-back endpoint
+      checked += 1;
+      try {
+        const fetchImpl = (this.deps.fetchImpl ?? (globalThis.fetch as FetchLike));
+        const response = await fetchImpl(url, {
+          method: 'GET',
+          headers: {
+            accept: 'application/json',
+            [settings.authHeader]: settings.authScheme ? `${settings.authScheme} ${settings.apiKey}` : settings.apiKey,
+          },
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!response.ok) {
+          failed += 1;
+          lastError = `provider_http_${response.status}`;
+          if (response.status === 403) {
+            this.log.warn({ status: 403 }, 'kyc reconciliation: provider rejected the API key');
+            break;
+          }
+          continue;
+        }
+        const payload = await response.json().catch(() => null);
+        if (!payload) {
+          failed += 1;
+          lastError = 'provider_returned_non_json';
+          continue;
+        }
+        // A session that is still running has no decision. Leave it pending so it
+        // is polled again rather than parked in a queue nobody reads.
+        if (isInFlightStatus(deepFind(payload, ['status', 'result', 'outcome', 'decision_status']))) {
+          continue;
+        }
+        const decision = normalizeProviderDecision(payload, {
+          ageThreshold: settings.ageThreshold,
+          trustIdForAge: settings.trustIdForAge,
+          now,
+        });
+        // The decision endpoint does not always echo vendor_data; the session
+        // row we just read is authoritative for the account and the reference.
+        decision.sessionId = decision.sessionId ?? reference;
+        decision.userId = String(row.user_id);
+        if (decision.status === 'pending') continue; // nothing decided yet
+        const result = await this.applyDecision(decision, 'reconciliation');
+        if (result.applied || result.status === 'approved' || result.status === 'declined') applied += 1;
+      } catch (error) {
+        failed += 1;
+        lastError = (error as Error).message;
+        this.log.warn({ err: (error as Error).message, sessionId: String(row.id) }, 'kyc reconciliation request failed');
+      }
+    }
+
+    this.reconcileState = {
+      enabled: true,
+      lastRunAt: now.toISOString(),
+      checked,
+      applied,
+      failed,
+      lastError,
+    };
+    if (checked > 0) {
+      this.log.info({ checked, applied, failed, provider: settings.provider }, 'kyc reconciliation pass');
+    }
+    return { checked, applied, failed, skipped: null };
+  }
+
+  /** Everything an operator needs to know about the verification engine. */
+  async health(options: { force?: boolean } = {}): Promise<KycHealth> {
+    const settings = this.settings();
+    const probe = await probeProvider(settings, {
+      fetchImpl: this.deps.fetchImpl,
+      now: this.deps.now,
+      force: options.force,
+    });
+    const counts = await this.db.query<Row>(
+      `SELECT status, count(*)::int AS total FROM kyc_sessions GROUP BY status`,
+    );
+    const tally = { created: 0, pending: 0, review: 0, approved: 0, declined: 0, failed: 0 };
+    for (const row of counts.rows) {
+      const key = String(row.status) as keyof typeof tally;
+      if (key in tally) tally[key] = Number(row.total);
+    }
+    const stale = await this.db.query<Row>(
+      `SELECT count(*)::int AS stale,
+              COALESCE(min(extract(epoch FROM (now() - created_at)) / 60), 0)::int AS oldest
+       FROM kyc_sessions
+       WHERE status IN ('created','pending')`,
+    );
+    const stalePending = Number(stale.rows[0]?.stale ?? 0);
+    const oldestPendingMinutes = Number(stale.rows[0]?.oldest ?? 0);
+    const verdict = probeVerdict(probe);
+    return {
+      provider: settings.provider,
+      configured: settings.configured,
+      missing: settings.missing,
+      webhook: {
+        url: this.webhookUrl(),
+        secretSet: Boolean(settings.webhookSecret),
+        lastReceivedAt: this.lastWebhookAt,
+        toleranceSeconds: settings.webhookToleranceSeconds,
+      },
+      probe,
+      verdict,
+      actions: providerActions(settings, probe, { stalePending }),
+      automaticApproval:
+        canPollProvider(settings) && (verdict === 'ready' || verdict === 'degraded'),
+      backlog: { ...tally, stalePending, oldestPendingMinutes },
+      reconciliation: { ...this.reconcileState, enabled: canPollProvider(settings) },
+      checkedAt: new Date().toISOString(),
+    };
   }
 
   async sessionsFor(userId: string): Promise<KycSessionView[]> {

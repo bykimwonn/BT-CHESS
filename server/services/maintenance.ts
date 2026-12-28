@@ -9,6 +9,7 @@ export interface MaintenanceRun {
   cashItemsExpired: number;
   settlements: Awaited<ReturnType<AppContext['settlement']['settlePending']>> | null;
   payments: Awaited<ReturnType<AppContext['payments']['reconcilePending']>> | null;
+  kyc: Awaited<ReturnType<AppContext['kyc']['reconcilePending']>> | null;
 }
 
 /**
@@ -18,7 +19,7 @@ export interface MaintenanceRun {
  */
 const skippedRun = (): MaintenanceRun => ({
   skipped: true, timedOutGames: 0, abandonedGames: 0, challengesExpired: 0,
-  ticketsExpired: 0, cashItemsExpired: 0, settlements: null, payments: null,
+  ticketsExpired: 0, cashItemsExpired: 0, settlements: null, payments: null, kyc: null,
 });
 
 async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
@@ -31,6 +32,9 @@ async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
     ]);
     const settlements = await ctx.settlement.settlePending();
     const payments = await ctx.payments.reconcilePending();
+    // Verification outcomes must land without an operator: poll the provider for
+    // sessions whose webhook never arrived.
+    const kyc = await ctx.kyc.reconcilePending();
     return {
       skipped: false,
       timedOutGames: timedOut.stateGameIds.length,
@@ -40,6 +44,7 @@ async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
       cashItemsExpired: cashItemsExpired.expired,
       settlements,
       payments,
+      kyc,
     };
 }
 

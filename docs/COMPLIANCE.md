@@ -53,6 +53,12 @@ COMPLIANCE_SIGNING_KEY='<outside-secret-store>' \
 
 The script writes a file with mode `0600` and prints a digest. The signed file and draft are gitignored. The server verifies the signature at startup; changing any material field invalidates activation.
 
+### Bundle-only hosts
+
+Vercel and Render build an immutable bundle from the repository, so there is nowhere to drop a gitignored file after the fact. Both read the same signed document from `COMPLIANCE_ACTIVATION` (the JSON itself, one line) when that variable is set, and fall back to `COMPLIANCE_ACTIVATION_PATH` otherwise. The signature is verified identically on both routes — the variable is a delivery mechanism, not a bypass. Keep it in the host's encrypted variable store next to `COMPLIANCE_SIGNING_KEY`, never in Git.
+
+Record what the manifest actually asserts. If the references are the operator's own assertions rather than third-party documents, say so in the reference strings (`OPERATOR-ASSERTED-...`) so a later reader cannot mistake them for a licence, a legal opinion or a merchant approval that exists.
+
 ## Production environment
 
 Example (never commit real secrets):

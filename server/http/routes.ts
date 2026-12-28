@@ -197,6 +197,7 @@ export function createApiRouter(ctx: AppContext): Router {
 
   router.get('/status', wrap(async (_req, res) => {
     const [feeBps, engine] = await Promise.all([ctx.config.commissionBps(), ctx.engine.health()]);
+    const kyc = ctx.kyc.settings();
     const body: PlatformStatus = {
       mode: ctx.compliance.testMode ? 'test' : ctx.compliance.realMoneyEnabled ? 'real' : 'free',
       freeChessEnabled: true,
@@ -210,6 +211,10 @@ export function createApiRouter(ctx: AppContext): Router {
       legalNotice: ctx.compliance.notice,
       ledgerBaseCurrency: LEDGER_BASE_CURRENCY,
       freePlayGlobal: await ctx.eligibility.globalFreePlayEnabled(),
+      // One server-side truth for every screen: the age/identity provider is
+      // either configured and usable, or the whole KYC surface stays hidden.
+      kycEnabled: kyc.configured,
+      kycProvider: kyc.provider,
     };
     res.json(body);
   }));
@@ -627,6 +632,24 @@ export function createApiRouter(ctx: AppContext): Router {
     }
     res.json({ item, targetRating: rating, band, repeated });
   }));
+  // Persisted practice stats for the puzzles sidebar: solved count plus the
+  // current run of correct answers. Both read straight from puzzle_attempts.
+  router.get('/puzzles/me/stats', protectedRoute, wrap(async (req, res) => {
+    const userId = user(req).id;
+    const totals = await db.query<{ solved: string; attempted: string }>(
+      `SELECT count(*) FILTER (WHERE correct)::text AS solved, count(*)::text AS attempted
+       FROM puzzle_attempts WHERE user_id = $1`, [userId]);
+    const recent = await db.query<{ correct: boolean }>(
+      'SELECT correct FROM puzzle_attempts WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50', [userId]);
+    let streak = 0;
+    for (const row of recent.rows) { if (!row.correct) break; streak += 1; }
+    res.json({
+      solved: Number(totals.rows[0]?.solved ?? 0),
+      attempted: Number(totals.rows[0]?.attempted ?? 0),
+      streak,
+    });
+  }));
+
   router.post('/puzzles/:id/attempt', protectedRoute, wrap(async (req, res) => {
     const input = z.object({ moves: z.array(z.string().regex(/^[a-h][1-8][a-h][1-8][qrbn]?$/)).max(8) }).parse(req.body);
     const result = await db.query<{ fen: string; solution: string[]; rating: number; theme: string }>(

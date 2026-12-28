@@ -1,11 +1,13 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api, errorMessage } from '../lib/api';
+import { useAuth } from '../app/AuthProvider';
 import { SkeletonProfile } from '../components/Skeleton';
 import { countryFlag, countryName, formatLocalDateTime } from '@shared/countries';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
+import { GameHistoryCells, GameHistoryHead, type GameHistoryRow } from '../components/GameHistoryTable';
 
 interface ProfileResponse {
   user: {
@@ -19,6 +21,9 @@ interface ProfileResponse {
   recentGames: Array<Record<string, unknown>>;
   achievements: Array<{ id: string; title: string; earnedAt: string | null }>;
 }
+
+const TIME_FILTERS = ['all', 'bullet', 'blitz', 'rapid', 'classical'] as const;
+type TimeFilter = typeof TIME_FILTERS[number];
 
 function RatingChart({ points }: { points: Array<{ rating: number; at: string }> }) {
   if (!points.length) return <div className="rating-chart" style={{ display: 'grid', placeItems: 'center', textAlign: 'center' }}><span className="small muted">No rating history yet. Finish a rated game to create the first point.</span></div>;
@@ -38,12 +43,48 @@ function RatingChart({ points }: { points: Array<{ rating: number; at: string }>
   );
 }
 
+/** W/D/L as one bar; widths come from the profile's persisted counts. */
+function ResultBar({ wins, draws, losses }: { wins: number; draws: number; losses: number }) {
+  const total = wins + draws + losses;
+  if (!total) return <div className="result-bar" aria-label="No finished games"><span className="result-bar-empty">No finished games yet</span></div>;
+  const pct = (value: number) => `${(value / total) * 100}%`;
+  return (
+    <div className="result-bar" role="img" aria-label={`${wins} wins, ${draws} draws, ${losses} losses`}>
+      {wins > 0 && <span className="result-bar-win" style={{ width: pct(wins) }} />}
+      {draws > 0 && <span className="result-bar-draw" style={{ width: pct(draws) }} />}
+      {losses > 0 && <span className="result-bar-loss" style={{ width: pct(losses) }} />}
+    </div>
+  );
+}
+
 export function ProfilePage() {
   const { username = '' } = useParams();
+  const { user: viewer } = useAuth();
+  const [timeFilter, setTimeFilter] = useState<TimeFilter>('all');
   const profile = useQuery({ queryKey: ['profile', username], queryFn: () => api<ProfileResponse>(`/users/${encodeURIComponent(username)}/profile`) });
-  const games = useQuery({ queryKey: ['profile-games', username], queryFn: () => api<{ items: Array<Record<string, unknown>> }>(`/users/${encodeURIComponent(username)}/games?limit=50`) });
+  const games = useQuery({ queryKey: ['profile-games', username], queryFn: () => api<{ items: GameHistoryRow[] }>(`/users/${encodeURIComponent(username)}/games?limit=50`) });
   const data = profile.data?.user;
   const history = useMemo(() => [...(data?.ratingHistory ?? [])].reverse(), [data?.ratingHistory]);
+  const rows = useMemo(() => (games.data?.items ?? []).filter((game) => (
+    timeFilter === 'all' ? true : game.time_control?.category === timeFilter
+  )), [games.data, timeFilter]);
+
+  // Head-to-head is counted from the same persisted rows the table shows. It is
+  // the viewer's record, so the owner's losses are the viewer's wins.
+  const headToHead = useMemo(() => {
+    if (!viewer || !data || viewer.username.toLowerCase() === data.username.toLowerCase()) return null;
+    const against = (games.data?.items ?? []).filter((game) => {
+      const opponent = String(game.played_white ? game.black_name : game.white_name).toLowerCase();
+      return opponent === viewer.username.toLowerCase();
+    });
+    if (!against.length) return null;
+    return {
+      wins: against.filter((game) => game.outcome === 'loss').length,
+      draws: against.filter((game) => game.outcome === 'draw').length,
+      losses: against.filter((game) => game.outcome === 'win').length,
+      total: against.length,
+    };
+  }, [games.data, viewer, data]);
 
   return (
     <div className="container">
@@ -62,19 +103,23 @@ export function ProfilePage() {
                 <div className="row-wrap" style={{ marginTop: '.4rem' }}>
                   {data.emailVerified && <span className="pill pill-success">Email verified</span>}
                   {data.ageVerified && <span className="pill pill-teal">18+ verified</span>}
-                  {!data.ageVerified && <span className="pill">Age not verified</span>}
                 </div>
               </div>
             </div>
             <div className="stat"><div className="stat-label">Rating</div><div className="stat-value">{data.rating}</div><div className="stat-foot">{data.favouriteTimeControl ? `Favourite: ${data.favouriteTimeControl}` : 'No favourite time control yet'}</div></div>
           </div>
-          <div className="stat-grid" style={{ marginTop: '1rem' }}>
-            <div className="stat"><div className="stat-label">Games</div><div className="stat-value">{data.gamesPlayed}</div></div>
-            <div className="stat"><div className="stat-label">Wins</div><div className="stat-value positive">{data.wins}</div></div>
-            <div className="stat"><div className="stat-label">Losses</div><div className="stat-value negative">{data.losses}</div></div>
-            <div className="stat"><div className="stat-label">Draws</div><div className="stat-value">{data.draws}</div></div>
-            <div className="stat"><div className="stat-label">Win rate</div><div className="stat-value">{data.winPercentage}%</div></div>
-            <div className="stat"><div className="stat-label">Puzzle rating</div><div className="stat-value">{data.puzzleRating}</div></div>
+          <div className="stack" style={{ gap: '.4rem', marginTop: '1rem' }}>
+            <ResultBar wins={data.wins} draws={data.draws} losses={data.losses} />
+            <div className="row-wrap small">
+              <span className="positive">{data.wins}W</span>
+              <span>{data.draws}D</span>
+              <span className="negative">{data.losses}L</span>
+              <span className="muted">of {data.gamesPlayed} games · {data.winPercentage}% win rate · puzzle {data.puzzleRating}</span>
+            </div>
+            {headToHead && <div className="alert small" data-testid="head-to-head">
+              <strong>You vs @{data.username}:</strong> {headToHead.wins}W – {headToHead.draws}D – {headToHead.losses}L
+              <span className="tiny muted"> · from {headToHead.total} persisted game{headToHead.total === 1 ? '' : 's'} in the last 50</span>
+            </div>}
           </div>
         </section>
 
@@ -86,19 +131,19 @@ export function ProfilePage() {
             </section>
             <section className="card">
               <div className="card-header"><h2 className="card-title">Game history</h2><Link className="btn btn-sm" to="/history">Your full history</Link></div>
+              <div className="segmented" role="group" aria-label="Filter games by time control">
+                {TIME_FILTERS.map((value) => (
+                  <button key={value} aria-pressed={timeFilter === value} onClick={() => setTimeFilter(value)}>
+                    {value === 'all' ? 'All' : value.charAt(0).toUpperCase() + value.slice(1)}
+                  </button>
+                ))}
+              </div>
               {games.isLoading && <span className="loading" />}
               {games.error && <ErrorState message={errorMessage(games.error)} retry={() => void games.refetch()} />}
-              {games.data?.items.length === 0 && <EmptyState title="No finished games yet">This player has no persisted game history.</EmptyState>}
-              {!!games.data?.items.length && <div className="table-wrap">
-                <table className="table"><thead><tr><th>Date</th><th>Opponent</th><th>Colour</th><th>Outcome</th><th>Control</th><th>Review</th></tr></thead>
-                  <tbody>{games.data.items.map((game) => <tr key={String(game.id)}>
-                    <td>{new Date(String(game.started_at)).toLocaleDateString()}</td>
-                    <td>{String(game.played_white ? game.black_name : game.white_name)}</td>
-                    <td>{game.played_white ? 'White' : 'Black'}</td>
-                    <td><span className={`pill ${game.outcome === 'win' ? 'pill-success' : game.outcome === 'loss' ? 'pill-danger' : ''}`}>{String(game.outcome)}</span></td>
-                    <td>{String((game.time_control as { category?: string })?.category ?? '—')}</td>
-                    <td><Link to={`/analysis?gameId=${String(game.id)}`}>Analyse</Link></td>
-                  </tr>)}</tbody></table>
+              {!games.isLoading && !games.error && rows.length === 0 && <EmptyState title="No games in this time control">This player has no persisted games matching that filter.</EmptyState>}
+              {!!rows.length && <div className="table-wrap" style={{ marginTop: '.75rem' }}>
+                <table className="table"><GameHistoryHead />
+                  <tbody>{rows.map((game) => <tr key={game.id}><GameHistoryCells game={game} /></tr>)}</tbody></table>
               </div>}
             </section>
           </div>

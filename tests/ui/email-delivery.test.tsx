@@ -28,7 +28,10 @@ function renderSettings(delivery: { delivered: boolean; reason?: string }) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url === '/api/auth/session') return json({ user, csrfToken: 'csrf', mfaEnabled: false });
-    if (url === '/api/status') return json({});
+    if (url === '/api/status') return json({ mode: 'free', realMoneyEnabled: false, kycEnabled: false, engine: { available: false } });
+    if (url === '/api/me') return json({ display_name: user.displayName, bio: '', avatar_url: null, birth_year: null });
+    if (url === '/api/me/international') return json({ countryOfResidence: 'ZZ', countryShared: false, timezone: 'UTC', timezoneShared: false, accountCurrency: 'USD' });
+    if (url === '/api/payments/manual-mobile-money/config') return json({ enabled: false, mode: 'free' });
     if (url === '/api/auth/email-verification/send') return json(delivery);
     throw new Error(`Unexpected request: ${url}`);
   });
@@ -83,7 +86,7 @@ describe('email delivery reporting', () => {
 
   it('does not claim a verification email was sent when SMTP rejects it', async () => {
     const fetchMock = renderSettings({ delivered: false, reason: 'Gmail rejected the sign-in (EAUTH).' });
-    fireEvent.click(screen.getByRole('button', { name: 'Send verification email' }));
+    fireEvent.click(screen.getByRole('button', { name: /resend verification email/i }));
 
     expect(await screen.findByText('Verification email not delivered')).toBeInTheDocument();
     expect(screen.getByText('Gmail rejected the sign-in (EAUTH).')).toBeInTheDocument();
@@ -93,7 +96,7 @@ describe('email delivery reporting', () => {
 
   it('describes a successful SMTP handoff as accepted, not inbox delivery', async () => {
     renderSettings({ delivered: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Send verification email' }));
+    fireEvent.click(screen.getByRole('button', { name: /resend verification email/i }));
 
     expect(await screen.findByText('Verification email accepted')).toBeInTheDocument();
     expect(screen.getByText(/SMTP server accepted the message/)).toBeInTheDocument();

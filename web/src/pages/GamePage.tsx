@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Chess, type Square } from 'chess.js';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../app/AuthProvider';
+import { usePreferences } from '../app/ThemeProvider';
 import { useToast } from '../app/ToastProvider';
 import { capturedPieces, formatCents, type ChallengeView, type TimeControl } from '@shared/contracts';
 import { ChessBoard } from '../features/chess/ChessBoard';
@@ -66,6 +67,7 @@ export function GamePage() {
   const { id = '' } = useParams();
   const [params, setParams] = useSearchParams();
   const { user } = useAuth();
+  const prefs = usePreferences();
   const toast = useToast();
   const navigate = useNavigate();
   const game = useGame(id);
@@ -209,7 +211,7 @@ export function GamePage() {
    * running game, the board is not in replay, and it is the opponent's turn.
    * Making a move of your own always wins over a queued premove.
    */
-  const canPremove = !game.isSpectator && !!game.viewerColor && !game.isMyTurn && !replaying &&
+  const canPremove = prefs.premoves && !game.isSpectator && !!game.viewerColor && !game.isMyTurn && !replaying &&
     s.status === 'active' && !game.premove;
   const boardFen = optimistic?.fen ?? game.replayFen ?? s.fen;
   const captures = capturedPieces(boardFen);
@@ -227,25 +229,6 @@ export function GamePage() {
       <h1 className="sr-only">
         {s.white.username} vs {s.black.username}{s.status === 'active' ? '' : ` — ${resultLabel ?? s.status}`}
       </h1>
-      <div className="play-top">
-        {s.competition && s.competition.stakeCents > 0 ? (
-          <span className="stake-badge" title={`${s.mode === 'real' ? 'Real money' : 'Test credits'} · fee ${(s.competition.feeBps / 100).toFixed(1)}%`}>
-            <Icon name="trophy" size={14} />
-            {s.mode === 'real' ? 'Pot' : 'Demo pot'} {formatCents(s.competition.potCents)}
-            {' · '}winner {formatCents(s.competition.payoutCents)}
-          </span>
-        ) : (
-          <span className="stake-badge free"><Icon name="board" size={14} /> Free game</span>
-        )}
-        {s.mode === 'test' && s.competition && <span className="pill pill-accent">Test credits</span>}
-        {game.isSpectator && <span className="pill pill-accent">Spectating</span>}
-        {replaying && <span className="pill pill-accent">Replay · ply {game.replayPly}</span>}
-        {!game.connected && <span className="pill pill-danger">Reconnecting…</span>}
-        <button className="btn btn-sm btn-ghost" aria-pressed={soundOn} title={soundOn ? 'Mute move sounds' : 'Enable move sounds'}
-          onClick={() => { const next = !soundOn; setSoundsEnabled(next); setSoundOn(next); }}>
-          <Icon name={soundOn ? 'bell' : 'bellOff'} size={15} /> {soundOn ? 'Sound on' : 'Sound off'}
-        </button>
-      </div>
 
       {game.error && <div className="alert alert-danger" style={{ marginBottom: '1rem' }}>{game.error}</div>}
       {s.status === 'active' && !game.connected && <div className="alert alert-warning" style={{ marginBottom: '1rem' }}>Connection interrupted. The game continues on the server; reconnecting restores it.</div>}
@@ -301,6 +284,25 @@ export function GamePage() {
         </div>
 
         <div className="play-side">
+          <div className="play-top play-status-row">
+            {s.competition && s.competition.stakeCents > 0 ? (
+              <span className="stake-badge" title={`${s.mode === 'real' ? 'Real money' : 'Test credits'} · fee ${(s.competition.feeBps / 100).toFixed(1)}%`}>
+                <Icon name="trophy" size={14} />
+                {s.mode === 'real' ? 'Pot' : 'Demo pot'} {formatCents(s.competition.potCents)}
+                {' · '}winner {formatCents(s.competition.payoutCents)}
+              </span>
+            ) : (
+              <span className="stake-badge free"><Icon name="board" size={14} /> Free game</span>
+            )}
+            {s.mode === 'test' && s.competition && <span className="pill pill-accent">Test credits</span>}
+            {game.isSpectator && <span className="pill pill-accent">Spectating</span>}
+            {replaying && <span className="pill pill-accent">Replay · ply {game.replayPly}</span>}
+            {!game.connected && <span className="pill pill-danger">Reconnecting…</span>}
+            <button className="btn btn-sm btn-ghost" aria-pressed={soundOn} title={soundOn ? 'Mute move sounds' : 'Enable move sounds'}
+              onClick={() => { const next = !soundOn; setSoundsEnabled(next); setSoundOn(next); }}>
+              <Icon name={soundOn ? 'bell' : 'bellOff'} size={15} /> {soundOn ? 'Sound on' : 'Sound off'}
+            </button>
+          </div>
           {s.status !== 'active' && resultLabel && (
             <section className="card result-card" aria-live="polite">
               <h2 className="card-title">{resultLabel}</h2>

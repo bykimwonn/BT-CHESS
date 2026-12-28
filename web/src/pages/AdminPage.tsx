@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { startAuthentication, startRegistration, type PublicKeyCredentialRequestOptionsJSON, type PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { formatMoney } from '@shared/contracts';
+import { formatMoney, type PlatformStatus } from '@shared/contracts';
 import { api, errorMessage, type ApiOptions } from '../lib/api';
 import { useToast } from '../app/ToastProvider';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
@@ -40,6 +40,9 @@ export function AdminPage() {
   const [operatorDetails,setOperatorDetails]=useState({operatorName:'',operatorNumber:'',supportPhone:'',supportEmail:'',depositNotice:'',withdrawalNotice:''});
 
   const adminReady = true;
+  // One server flag decides whether any age/identity-provider surface exists.
+  const platform = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000, enabled: adminReady });
+  const kycEnabled = platform.data?.kycEnabled === true;
   const passkeys = useQuery({ queryKey: ['admin', 'passkeys'], queryFn: () => api<{ items: Array<Record<string, any>> }>('/admin/passkeys') });
   const adminApi = useCallback(async <T,>(path: string, options: ApiOptions = {}): Promise<T> => {
     const method = (options.method ?? 'GET').toUpperCase();
@@ -112,9 +115,9 @@ export function AdminPage() {
   const restrictions = useQuery({ queryKey: ['admin', 'restrictions', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/responsible-play'), enabled: adminReady && tab === 'responsible' });
   const compliance = useQuery({ queryKey: ['admin', 'compliance', adminReady], queryFn: () => adminApi<Record<string, any>>('/admin/compliance'), enabled: adminReady && tab === 'compliance' });
   const config = useQuery({ queryKey: ['admin', 'config', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/config'), enabled: adminReady && tab === 'compliance' });
-  const kyc = useQuery({ queryKey: ['admin', 'kyc', adminReady], queryFn: () => adminApi<Record<string, any>>('/admin/kyc'), enabled: adminReady && tab === 'compliance' });
+  const kyc = useQuery({ queryKey: ['admin', 'kyc', adminReady], queryFn: () => adminApi<Record<string, any>>('/admin/kyc'), enabled: adminReady && tab === 'compliance' && kycEnabled });
   // Detection, not configuration: is the vendor reachable and holding a valid key?
-  const kycHealth = useQuery({ queryKey: ['admin', 'kyc-health', adminReady], queryFn: () => adminApi<Record<string, any>>('/admin/kyc/health'), enabled: adminReady && tab === 'compliance', refetchInterval: 120_000 });
+  const kycHealth = useQuery({ queryKey: ['admin', 'kyc-health', adminReady], queryFn: () => adminApi<Record<string, any>>('/admin/kyc/health'), enabled: adminReady && tab === 'compliance' && kycEnabled, refetchInterval: 120_000 });
   const jurisdictions = useQuery({ queryKey: ['admin', 'jurisdictions', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/jurisdictions'), enabled: adminReady && tab === 'compliance' });
   const exchangeRates = useQuery({ queryKey: ['admin', 'rates', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/currencies/rates'), enabled: adminReady && tab === 'compliance' });
   const [verifyDraft, setVerifyDraft] = useState<{ id: string; username: string; age: boolean; identity: boolean; jurisdiction: string; location: boolean; reference: string; reason: string; confirm: boolean } | null>(null);
@@ -478,7 +481,7 @@ export function AdminPage() {
       </div></aside></div>}
 
       {adminReady && tab === 'compliance' && <div className="split"><div className="stack">
-        <section className="card" data-testid="kyc-health"><h2 className="card-title">Verification engine health</h2>
+        {kycEnabled && <section className="card" data-testid="kyc-health"><h2 className="card-title">Verification engine health</h2>
           {kycHealth.error && <ErrorState message={errorMessage(kycHealth.error)} retry={() => void kycHealth.refetch()} />}
           {kycHealth.data && (() => {
             const verdict = String(kycHealth.data.verdict);
@@ -520,8 +523,8 @@ export function AdminPage() {
               </div>
             </div>;
           })()}
-        </section>
-        <section className="card"><h2 className="card-title">Automated age &amp; identity verification</h2>
+        </section>}
+        {kycEnabled && <section className="card"><h2 className="card-title">Automated age &amp; identity verification</h2>
           {kyc.error && <ErrorState message={errorMessage(kyc.error)} retry={() => void kyc.refetch()} />}
           {kyc.data && <div className="stack" style={{ gap: '.5rem' }}>
             <div className="row" style={{ flexWrap: 'wrap', gap: '.4rem' }}>
@@ -570,7 +573,7 @@ export function AdminPage() {
                 <td className="tiny muted">{new Date(String(row.createdAt)).toLocaleString()}</td>
               </tr>)}</tbody></table></div>}
           </div>}
-        </section>
+        </section>}
         <section className="card"><h2 className="card-title">Compliance status</h2><pre className="mono small" style={{ overflowX: 'auto' }}>{JSON.stringify(compliance.data ?? {}, null, 2)}</pre></section>
         <section className="card"><h2 className="card-title">Jurisdiction policies</h2>
           <p className="small soft">Server-enforced. A client country setting cannot override these rules.</p>

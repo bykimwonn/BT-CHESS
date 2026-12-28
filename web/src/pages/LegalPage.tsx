@@ -1,4 +1,8 @@
 import { Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import type { PlatformStatus } from '@shared/contracts';
+import { api } from '../lib/api';
+import { summarizeMode } from '../lib/platformMode';
 import { PageHeader } from '../components/PageHeader';
 
 const SECTIONS = [
@@ -13,9 +17,15 @@ const SECTIONS = [
 ];
 
 export function LegalPage() {
+  const status = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
+  const mode = summarizeMode(status.data);
   return (
     <div className="container-narrow">
       <PageHeader eyebrow="Legal" title="Policies &amp; compliance" description="Product policies for Rookstone Arena. These documents describe the software’s behaviour; they are not legal advice and do not grant a gaming licence." />
+      <div className={`alert ${mode.realMoney ? 'alert-danger' : ''}`} data-testid="legal-mode">
+        <strong>Current mode: {mode.label}.</strong> {mode.message}{' '}
+        Age and identity provider: {status.data ? (status.data.kycEnabled ? `configured (${status.data.kycProvider})` : 'not configured — no verification flow is offered') : 'reading server status…'}.
+      </div>
       <div className="alert alert-warning"><strong>Before public deployment:</strong> replace the operator identity, jurisdiction, support contact, privacy contact and regulator references in the deployment documentation. No legal entity or support address is invented in this template.</div>
       <nav className="card" aria-label="Legal sections" style={{ margin: '1rem 0' }}>
         <div className="row-wrap">{SECTIONS.map((section) => <a className="pill" key={section.id} href={`#${section.id}`}>{section.label}</a>)}</div>

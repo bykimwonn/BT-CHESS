@@ -216,6 +216,10 @@ export interface PlatformStatus {
   legalNotice: string;
   ledgerBaseCurrency: CurrencyCode;
   freePlayGlobal: boolean;
+  /** Age/identity provider is configured server-side. False hides every KYC control. */
+  kycEnabled: boolean;
+  /** `didit`, `generic` or `disabled` — the operator-facing provider id. */
+  kycProvider: string;
 }
 
 export interface ProviderHealth {

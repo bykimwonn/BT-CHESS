@@ -547,16 +547,25 @@ export class GameService {
     if (options.result) { params.push(options.result); clauses.push(`g.result = $${params.length}`); }
     if (options.timeCategory) { params.push(options.timeCategory); clauses.push(`g.time_control->>'category' = $${params.length}`); }
     params.push(Math.min(options.limit ?? 25, 100), Math.max(options.offset ?? 0, 0));
+    // Rating movement and the opponent's published rating come from persisted
+    // rows (rating_history / profiles), never from a client-side guess.
     const result = await this.db.query<Row>(`
       SELECT g.id, g.status, g.result, g.termination, g.mode, g.time_control, g.started_at, g.ended_at,
              g.pgn, g.current_fen, g.white_id, g.black_id, t.name AS tournament_name,
              wu.username AS white_name, bu.username AS black_name,
+             rh.delta AS rating_delta, op.rating AS opponent_rating,
              CASE WHEN g.white_id = $1 THEN TRUE ELSE FALSE END AS played_white,
              CASE WHEN g.result = 'draw' THEN 'draw'
                   WHEN (g.result = 'white' AND g.white_id = $1) OR (g.result = 'black' AND g.black_id = $1) THEN 'win'
                   WHEN g.result IS NULL THEN 'ongoing' ELSE 'loss' END AS outcome
       FROM games g JOIN users wu ON wu.id = g.white_id JOIN users bu ON bu.id = g.black_id
       LEFT JOIN tournaments t ON t.id = g.tournament_id
+      LEFT JOIN LATERAL (
+        SELECT delta FROM rating_history
+        WHERE game_id = g.id AND user_id = $1
+        ORDER BY created_at DESC LIMIT 1
+      ) rh ON TRUE
+      LEFT JOIN profiles op ON op.user_id = CASE WHEN g.white_id = $1 THEN g.black_id ELSE g.white_id END
       WHERE ${clauses.join(' AND ')} ORDER BY g.started_at DESC
       LIMIT $${params.length - 1} OFFSET $${params.length}`, params);
     return result.rows;

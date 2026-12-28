@@ -4,6 +4,7 @@ import { Chess, type Square } from 'chess.js';
 import { useQuery } from '@tanstack/react-query';
 import type { PlatformStatus } from '@shared/contracts';
 import { api } from '../lib/api';
+import { summarizeMode } from '../lib/platformMode';
 import { ChessBoard } from '../features/chess/ChessBoard';
 import { Icon } from '../components/Icon';
 import { CompetitionRules } from '../components/Competition';
@@ -80,9 +81,9 @@ export function LandingPage() {
           </div>
           <div className="alert" style={{ marginTop: '1.5rem' }}>
             <strong>Current platform mode:</strong>{' '}
-            {status.data?.mode === 'test' ? 'Internal test credits only.'
-              : status.data?.realMoneyEnabled ? 'Authorised real-money mode.'
-                : 'Free chess. Real-money competitions are disabled.'}{' '}
+            {summarizeMode(status.data).realMoney
+              ? 'Authorised real-money mode.'
+              : summarizeMode(status.data).key === 'test' ? 'Internal test credits only.' : 'Free chess. Real-money competitions are disabled.'}{' '}
             <Link to="/legal#compliance">Read why</Link>.
           </div>
         </div>

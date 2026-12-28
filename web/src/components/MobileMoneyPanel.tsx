@@ -31,7 +31,7 @@ function amountHint(value: string): string | null {
   return parseAmountCents(value) === null ? 'Enter an amount between $1.00 and $100,000.00 USD.' : null;
 }
 
-export function MobileMoneyPanel(){
+export function MobileMoneyPanel({ mode = 'both' }: { mode?: 'both' | 'deposit' | 'withdraw' }){
   const toast=useToast(); const client=useQueryClient();
   const config=useQuery({queryKey:['manual-mobile-money-config'],queryFn:()=>api<RailConfig>('/payments/manual-mobile-money/config')});
   const profile=useQuery({queryKey:['mobile-money-profile'],queryFn:()=>api<Profile>('/me/mobile-money')});
@@ -83,14 +83,14 @@ export function MobileMoneyPanel(){
   const contactReady=Boolean(form.legalName.trim()&&form.phone.trim());
   const depositBlocker=!ready?'Manual mobile money is disabled by the operator.'
     :freeMode?'Wallet requests are blocked while the platform is in Free mode.'
-    :!moneyEligible?<>Money requests are blocked until compliance and verification checks pass. <Link to="/settings#verification">Review verification</Link>.</>
+    :!moneyEligible?<>Money requests are blocked until compliance checks pass. <Link to="/settings#account">Review account status</Link>.</>
     :!contactReady?'Add your legal name and mobile number above.'
     :!form.depositAmount?'Enter an amount of at least $1.00 USD.'
     :!form.receiptCode?'Enter the receipt transaction reference.'
     :null;
   const withdrawBlocker=!ready?'Manual mobile money is disabled by the operator.'
     :freeMode?'Wallet requests are blocked while the platform is in Free mode.'
-    :!moneyEligible?<>Money requests are blocked until compliance and verification checks pass. <Link to="/settings#verification">Review verification</Link>.</>
+    :!moneyEligible?<>Money requests are blocked until compliance checks pass. <Link to="/settings#account">Review account status</Link>.</>
     :!contactReady?'Add your legal name and mobile number above.'
     :!form.withdrawAmount?'Enter an amount of at least $1.00 USD.'
     :!preview.data?'Checking your balance and the payout summary…'
@@ -117,8 +117,8 @@ export function MobileMoneyPanel(){
     )}
 
     {ready && <>
-      {freeMode&&<div className="alert alert-warning small">The manual rail is configured, but deposit and payout requests remain compliance-blocked while the platform is in Free mode. No real-money request will be accepted. <Link to="/settings#verification">Review ID and age verification</Link>.</div>}
-      {config.data?.mode==='real'&&eligibility.data&&!eligibility.data.moneyMatches.allowed&&<div className="alert alert-warning small">Your account needs verification before money requests. <Link to="/settings#verification">View verification status</Link>.</div>}
+      {freeMode&&<div className="alert alert-warning small">The manual rail is configured, but deposit and payout requests remain compliance-blocked while the platform is in Free mode. No real-money request will be accepted. <Link to="/settings#account">Review account status</Link>.</div>}
+      {config.data?.mode==='real'&&eligibility.data&&!eligibility.data.moneyMatches.allowed&&<div className="alert alert-warning small">Your account is not approved for money requests yet. <Link to="/settings#account">View account status</Link>.</div>}
 
       {/* Legal name and mobile number are required by both directions, so they are
           shown above both columns instead of under Withdraw, where they silently
@@ -131,8 +131,8 @@ export function MobileMoneyPanel(){
         </div>
       </fieldset>
 
-      <div className="grid-2">
-        <div className="stack">
+      <div className={mode === 'both' ? 'grid-2' : 'stack'}>
+        {mode !== 'withdraw' && <div className="stack">
           <h3>Deposit</h3>
           <p className="small soft">Send money to the operator number and submit the receipt reference. Do not enter a PIN. Wallet funds are credited after manual verification. {config.data?.depositNotice??'Verified within 10–30 minutes during active hours.'}</p>
           {showOperatorNumber
@@ -148,8 +148,8 @@ export function MobileMoneyPanel(){
           <label className="field"><span className="field-label">Transaction reference / approval code</span><input className="input" placeholder="PP261218.1530.A12345" value={form.receiptCode} onChange={e=>setForm(v=>({...v,receiptCode:e.target.value}))} maxLength={80} autoComplete="off"/></label>
           {depositBlocker&&<p className="small alert alert-warning" role="status">{depositBlocker}</p>}
           <button className="btn btn-primary" disabled={Boolean(depositBlocker)||busy} onClick={()=>void submitDeposit()}>{busy?'Submitting…':'Submit deposit for approval'}</button>
-        </div>
-        <div className="stack">
+        </div>}
+        {mode !== 'deposit' && <div className="stack">
           <h3>Withdraw</h3><p className="small soft">Payouts go to your saved number. {config.data?.withdrawalNotice??'Processed daily at 12:00 PM and 6:00 PM'}. Funds are reserved until paid or rejected. Test credits cannot be withdrawn.</p>
           <label className="field"><span className="field-label">Provider</span><select className="select" value={form.withdrawProvider} onChange={e=>setForm(v=>({...v,withdrawProvider:e.target.value as Provider}))}><option value="ecocash">EcoCash</option><option value="innbucks">InnBucks</option></select></label>
           <label className="field"><span className="field-label">Amount (USD)</span>
@@ -176,14 +176,14 @@ export function MobileMoneyPanel(){
           </label>}
           {withdrawBlocker&&<p className="small alert alert-warning" role="status">{withdrawBlocker}</p>}
           <button className="btn" disabled={Boolean(withdrawBlocker)||busy} onClick={()=>void submitWithdrawal()}>{busy?'Submitting…':'Request withdrawal'}</button>
-          {config.data?.mode==='test'&&<p className="tiny muted">Demo mode allows deposit requests for verification, but test credits have no cash value and cannot be paid out.</p>}
-        </div>
+          {config.data?.mode==='test'&&<p className="tiny muted">Demo mode allows deposit requests, but test credits have no cash value and cannot be paid out.</p>}
+        </div>}
       </div>
     </>}
 
-    <div className="grid-2" style={{marginTop:'1rem'}}>
-      <div><h3>Deposit requests</h3>{history.data?.deposits.length===0&&<p className="small muted">No deposit requests yet.</p>}{history.data?.deposits.map(row=><div className="alert spread" key={row.id}><span>{formatMoney(Number(row.amount_cents))} · {row.provider} · {row.approval_code}</span><span className={`pill ${row.status==='approved'?'pill-success':row.status==='rejected'?'pill-danger':'pill-accent'}`}>{row.status}</span></div>)}</div>
-      <div><h3>Withdrawal requests</h3>{history.data?.withdrawals.length===0&&<p className="small muted">No withdrawal requests yet.</p>}{history.data?.withdrawals.map(row=><div className="alert spread" key={row.id}><span>{formatMoney(Number(row.amount_cents))} · {row.provider} · {row.payout_reference}{row.status==='paid'&&row.approval_code?` · confirmation ${row.approval_code}`:''}</span><span className={`pill ${row.status==='paid'?'pill-success':row.status==='rejected'?'pill-danger':'pill-accent'}`}>{row.status}</span></div>)}</div>
+    <div className={mode === 'both' ? 'grid-2' : 'stack'} style={{marginTop:'1rem'}}>
+      {mode !== 'withdraw' && <div><h3>Deposit requests</h3>{history.data?.deposits.length===0&&<p className="small muted">No deposit requests yet.</p>}{history.data?.deposits.map(row=><div className="alert spread" key={row.id}><span>{formatMoney(Number(row.amount_cents))} · {row.provider} · {row.approval_code}</span><span className={`pill ${row.status==='approved'?'pill-success':row.status==='rejected'?'pill-danger':'pill-accent'}`}>{row.status}</span></div>)}</div>}
+      {mode !== 'deposit' && <div><h3>Withdrawal requests</h3>{history.data?.withdrawals.length===0&&<p className="small muted">No withdrawal requests yet.</p>}{history.data?.withdrawals.map(row=><div className="alert spread" key={row.id}><span>{formatMoney(Number(row.amount_cents))} · {row.provider} · {row.payout_reference}{row.status==='paid'&&row.approval_code?` · confirmation ${row.approval_code}`:''}</span><span className={`pill ${row.status==='paid'?'pill-success':row.status==='rejected'?'pill-danger':'pill-accent'}`}>{row.status}</span></div>)}</div>}
     </div>
   </section>;
 }

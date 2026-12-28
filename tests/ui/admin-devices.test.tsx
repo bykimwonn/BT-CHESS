@@ -39,7 +39,7 @@ function renderCard(options: { enrolled?: boolean; compact?: boolean; onManage?:
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ url, method, body });
     if (url === '/api/admin/passkeys' && method === 'GET') return json({ items: devices });
-    if (url === '/api/admin/passkeys/register/options') return json({ challenge: 'challenge-value', rp: { id: 'localhost', name: 'Rookstone Arena' } });
+    if (url === '/api/admin/passkeys/register/options') return json({ challenge: 'challenge-value', rp: { id: 'localhost', name: 'UniChess' } });
     if (url === '/api/admin/passkeys/register/verify') {
       const label = (body as { label?: string } | undefined)?.label;
       devices = [{ ...DEVICE, label: label ?? null }];

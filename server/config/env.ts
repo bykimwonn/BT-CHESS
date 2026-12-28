@@ -59,7 +59,7 @@ const smtpUser = (process.env.SMTP_USER ?? process.env.GMAIL_USER ?? '').trim();
 const smtpPass = process.env.SMTP_PASS ?? process.env.GMAIL_APP_PASSWORD ?? '';
 const emailFromExplicit = (process.env.EMAIL_FROM ?? '').trim();
 const emailFrom = emailFromExplicit
-  || (smtpUser ? `Rookstone Arena <${smtpUser}>` : 'Rookstone Arena <no-reply@example.invalid>');
+  || (smtpUser ? `UniChess <${smtpUser}>` : 'UniChess <no-reply@example.invalid>');
 const emailReplyTo = (process.env.EMAIL_REPLY_TO ?? '').trim();
 
 export type EmailProvider = 'gmail' | 'smtp' | 'resend' | 'none';
@@ -155,7 +155,7 @@ export const env = {
       // the encryption method is not published, so we accept the encrypted value.
       encryptedPassword: process.env.ECOCASH_EPG_ENCRYPTED_PASSWORD ?? '',
       // Instant Payments (customer PIN prompt) credentials. No customer PIN is
-      // ever collected or stored by Rookstone.
+      // ever collected or stored by UniChess.
       eipBaseUrl: process.env.ECOCASH_EIP_BASE_URL ?? 'https://developers.ecocash.co.zw/sandbox/payment/v1',
       eipUsername: process.env.ECOCASH_EIP_USERNAME ?? '',
       eipPassword: process.env.ECOCASH_EIP_PASSWORD ?? '',

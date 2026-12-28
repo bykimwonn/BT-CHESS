@@ -73,7 +73,7 @@ jobs:
           # A browser-ish UA and an explicit Accept keep CDN edges from answering
           # with a challenge page that still carries a 2xx status.
           curl -sSL --retry 3 --retry-delay 5 --max-time 1800 \
-            -A 'Mozilla/5.0 (compatible; rookstone-arena-import/1.0)' \
+            -A 'Mozilla/5.0 (compatible; unichess-import/1.0)' \
             -H 'Accept: application/octet-stream,*/*' \
             -D /tmp/dump.headers \
             -o /tmp/lichess_db_puzzle.csv.zst "$url"

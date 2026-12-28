@@ -129,6 +129,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.documentElement.dataset.theme = prefs.theme;
     document.documentElement.style.colorScheme = prefs.theme;
+    // Mobile browser chrome follows the app, not a fixed brand colour: an
+    // indigo toolbar above a white page reads as a rendering bug.
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', prefs.theme === 'light' ? '#f4f6fd' : '#0f1024');
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
   }, [prefs]);
 

@@ -18,7 +18,7 @@ const entry = path.join(root, 'dist-server', 'server', 'index.js');
 
 if (!existsSync(entry)) {
   console.error('');
-  console.error('Rookstone Arena cannot start: the compiled server is missing.');
+  console.error('UniChess cannot start: the compiled server is missing.');
   console.error(`Expected ${entry}`);
   console.error('');
   console.error('The build step must run before the start step:');
@@ -32,5 +32,5 @@ if (!existsSync(entry)) {
   process.exit(1);
 }
 
-console.info('[rookstone] Starting compiled server from dist-server/server/index.js');
+console.info('[unichess] Starting compiled server from dist-server/server/index.js');
 await import(pathToFileURL(entry).href);

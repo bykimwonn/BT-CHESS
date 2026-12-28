@@ -63,7 +63,7 @@ export function createHttpApp(ctx: AppContext, log: AppLogger, options: { serveW
       app.get('*', (_req, res) => res.sendFile(path.join(webRoot, 'index.html')));
     } else {
       app.get('/', (_req, res) => res.type('text/plain').send(
-        'Rookstone Arena API is running. Build the React client with `npm run build:web` or run `npm run dev`.'));
+        'UniChess API is running. Build the React client with `npm run build:web` or run `npm run dev`.'));
     }
   }
   app.use(apiErrorHandler);

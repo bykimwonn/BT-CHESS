@@ -92,12 +92,12 @@ export class EcoCashAdapter implements PaymentAdapter {
       referenceCode: `RS-${clientCorrelator.slice(0, 18)}`,
       tranType: 'MER',
       endUserId: msisdn,
-      remarks: 'Rookstone Arena wallet deposit',
+      remarks: 'UniChess wallet deposit',
       transactionOperationStatus: 'Charged',
       paymentAmount: {
         charginginformation: {
           amount: centsToDecimal(input.amountCents), currency: 'USD',
-          description: 'Rookstone Arena wallet deposit',
+          description: 'UniChess wallet deposit',
         },
         chargeMetaData: { channel: 'WEB' },
       },
@@ -251,7 +251,7 @@ export class EcoCashAdapter implements PaymentAdapter {
           endUserId: input.phone ? normalizeMsisdn(input.phone) : '',
           originalEcocashReference: input.providerReference,
           paymentAmount: {
-            charginginformation: { amount: centsToDecimal(input.amountCents), currency: 'USD', description: 'Rookstone refund' },
+            charginginformation: { amount: centsToDecimal(input.amountCents), currency: 'USD', description: 'UniChess refund' },
             chargeMetaData: { channel: 'WEB' },
           },
           merchantCode: c.merchantCode,

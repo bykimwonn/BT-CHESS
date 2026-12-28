@@ -31,7 +31,7 @@ services:
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3001}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3001}
       SMTP_URL: ${SMTP_URL:-}
-      EMAIL_FROM: ${EMAIL_FROM:-Rookstone Arena <no-reply@example.invalid>}
+      EMAIL_FROM: ${EMAIL_FROM:-UniChess <no-reply@example.invalid>}
       OPERATING_MODE: ${OPERATING_MODE:-free}
       TRUST_PROXY: "0"
       ALLOW_EMBEDDED_DB: "false"

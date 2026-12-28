@@ -70,7 +70,7 @@ export function decryptTotpSecret(payload: string): string {
 }
 
 export function otpauthUrl(secret: string, username: string): string {
-  const label = encodeURIComponent(`Rookstone Arena:${username}`);
-  const params = new URLSearchParams({ secret, issuer: 'Rookstone Arena', algorithm: 'SHA1', digits: String(DIGITS), period: String(PERIOD) });
+  const label = encodeURIComponent(`UniChess:${username}`);
+  const params = new URLSearchParams({ secret, issuer: 'UniChess', algorithm: 'SHA1', digits: String(DIGITS), period: String(PERIOD) });
   return `otpauth://totp/${label}?${params.toString()}`;
 }

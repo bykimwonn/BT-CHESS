@@ -78,7 +78,7 @@ export function MoveList({ game, replayPly, setReplayPly, displayFen }: MoveList
           <button className="btn btn-sm" onClick={() => void copy(game.pgn, 'PGN')}>
             <Icon name="copy" size={15} /> {copied === 'PGN' ? 'Copied' : 'Copy PGN'}
           </button>
-          <button className="btn btn-sm" onClick={() => downloadText(`rookstone-${game.id}.pgn`, game.pgn, 'application/x-chess-pgn')}>
+          <button className="btn btn-sm" onClick={() => downloadText(`unichess-${game.id}.pgn`, game.pgn, 'application/x-chess-pgn')}>
             <Icon name="download" size={15} /> Download
           </button>
           <button className="btn btn-sm" onClick={() => void copy(displayFen, 'FEN')}>Copy FEN</button>

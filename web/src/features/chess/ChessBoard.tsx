@@ -328,7 +328,7 @@ export function ChessBoard({
   };
 
   const boardOptions = useMemo(() => ({
-    id: `rookstone-${orientation}-${prefs.boardTheme}`,
+    id: `unichess-${orientation}-${prefs.boardTheme}`,
     position: safeFen,
     boardOrientation,
     pieces,

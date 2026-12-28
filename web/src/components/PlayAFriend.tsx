@@ -117,8 +117,8 @@ export function PlayAFriend({ compact = false }: { compact?: boolean }) {
 
   const shareText = useMemo(() => invite
     ? (stakeCents > 0
-      ? `Play me for ${formatStakeCents(stakeCents)} on Rookstone Arena — ${label(choice)}, pot ${formatStakeCents(stakeCents * 2)}: ${invite.url}`
-      : `Play me in ${label(choice)} on Rookstone Arena — free game, no stake: ${invite.url}`)
+      ? `Play me for ${formatStakeCents(stakeCents)} on UniChess — ${label(choice)}, pot ${formatStakeCents(stakeCents * 2)}: ${invite.url}`
+      : `Play me in ${label(choice)} on UniChess — free game, no stake: ${invite.url}`)
     : '', [invite, choice, stakeCents]);
 
   const customCents = Math.round(Number(customDollars) * 100);

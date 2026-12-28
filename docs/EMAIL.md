@@ -1,6 +1,6 @@
 # Email delivery (verification and password reset)
 
-Rookstone Arena sends three security messages:
+UniChess sends three security messages:
 
 | Message | Trigger | Lifespan |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ Pick one. For Vercel or other serverless hosting, use the Resend HTTPS API: it a
 ```bash
 EMAIL_PROVIDER=resend
 RESEND_API_KEY=re_...                 # store as a Vercel encrypted/sensitive environment variable
-EMAIL_FROM="Rookstone Arena <no-reply@your-verified-domain>"
+EMAIL_FROM="UniChess <no-reply@your-verified-domain>"
 EMAIL_REPLY_TO=support@yourdomain.co.zw # optional
 ```
 
@@ -31,7 +31,7 @@ Verify your sender domain in Resend and publish the DNS records Resend provides 
 EMAIL_PROVIDER=gmail
 SMTP_USER=your.address@gmail.com
 SMTP_PASS=abcd efgh ijkl mnop      # 16-character Google App Password
-EMAIL_FROM="Rookstone Arena <your.address@gmail.com>"
+EMAIL_FROM="UniChess <your.address@gmail.com>"
 ```
 
 `SMTP_HOST` defaults to `smtp.gmail.com`, `SMTP_PORT` to `465` and `SMTP_SECURE` to `true` when the provider is `gmail`.
@@ -40,7 +40,7 @@ EMAIL_FROM="Rookstone Arena <your.address@gmail.com>"
 
 1. Open <https://myaccount.google.com/security> and enable **2-Step Verification**.
 2. Open <https://myaccount.google.com/apppasswords>.
-3. Create an app password (name it "Rookstone Arena") and copy the 16 characters.
+3. Create an app password (name it "UniChess") and copy the 16 characters.
 4. Paste it as `SMTP_PASS`, spaces allowed. Revoke the password in the same screen if it leaks.
 5. Accounts enrolled in **Advanced Protection** cannot create App Passwords. Use Google Workspace SMTP relay or a transactional provider instead.
 
@@ -61,7 +61,7 @@ SMTP_SECURE=false          # 587 uses STARTTLS; 465 uses implicit TLS
 SMTP_REQUIRE_TLS=true      # optional, forces STARTTLS
 SMTP_USER=postmaster@yourdomain.co.zw
 SMTP_PASS=<password or API key>
-EMAIL_FROM="Rookstone Arena <no-reply@yourdomain.co.zw>"
+EMAIL_FROM="UniChess <no-reply@yourdomain.co.zw>"
 EMAIL_REPLY_TO=support@yourdomain.co.zw   # optional
 ```
 
@@ -69,7 +69,7 @@ EMAIL_REPLY_TO=support@yourdomain.co.zw   # optional
 
 ```bash
 SMTP_URL=smtps://USER:PASSWORD@smtp.example.com:465
-EMAIL_FROM="Rookstone Arena <no-reply@example.com>"
+EMAIL_FROM="UniChess <no-reply@example.com>"
 ```
 
 `SMTP_URL` is kept for hosts that inject a single DSN. URL-encode characters such as `@`, `:` and `#` in the password.

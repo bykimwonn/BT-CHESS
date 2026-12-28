@@ -63,7 +63,7 @@ describe('play a friend card', () => {
       if (url.includes('/api/challenges') && (init?.method ?? 'GET') === 'POST') {
         created += 1;
         lastBody = JSON.parse(String(init?.body ?? '{}'));
-        return json({ challenge, inviteUrl: 'https://rookstone.example/c/abcdefghijklmnopqrstuvwx' }, 201);
+        return json({ challenge, inviteUrl: 'https://unichess.example/c/abcdefghijklmnopqrstuvwx' }, 201);
       }
       return json({ items: [], unread: 0 });
     }));
@@ -91,7 +91,7 @@ describe('play a friend card', () => {
     expect(lastBody.stakeCents).toBe(0);
     expect(lastBody.kind).toBe('private');
     const link = await screen.findByLabelText('Invitation link') as HTMLInputElement;
-    expect(link.value).toBe('https://rookstone.example/c/abcdefghijklmnopqrstuvwx');
+    expect(link.value).toBe('https://unichess.example/c/abcdefghijklmnopqrstuvwx');
     expect(link.value).not.toMatch(/\/challenge\//);
 
     const whatsapp = screen.getByRole('link', { name: /Share on WhatsApp/i }) as HTMLAnchorElement;

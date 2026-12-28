@@ -8,6 +8,7 @@ import { useAuth } from './AuthProvider';
 import { useToast } from './ToastProvider';
 import { usePreferences } from './ThemeProvider';
 import { Icon } from '../components/Icon';
+import { BrandLogo } from '../components/BrandLogo';
 import { InstallAppButton } from '../components/InstallAppButton';
 import { AppErrorBoundary } from '../components/AppErrorBoundary';
 import { DeviceStatusBar } from '../components/DeviceStatusBar';
@@ -157,10 +158,7 @@ export function Layout() {
       <StatusBanner />
       <header className="site-header">
         <div className="container header-inner">
-          <Link to="/" className="brand" aria-label="Rookstone Arena home">
-            <img className="brand-mark" src="/app-icon.svg" width={38} height={38} alt="" aria-hidden="true" />
-            <span className="brand-text"><strong>Rookstone</strong><span>Arena</span></span>
-          </Link>
+          <BrandLogo to="/" />
           <nav className="main-nav" aria-label="Main navigation">
             {user?.role === 'admin' ? <NavLink to="/admin" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>Admin dashboard</NavLink> : <>
               {NAV.map((item) => <NavLink key={item.to} to={item.to}
@@ -256,7 +254,7 @@ export function Layout() {
       {user?.role !== 'admin' && <footer className="site-footer">
         <div className="container footer-grid">
           <div>
-            <Link to="/" className="brand"><img className="brand-mark" src="/app-icon.svg" width={34} height={34} alt="" aria-hidden="true" /><span className="brand-text"><strong>Rookstone</strong><span>Arena</span></span></Link>
+            <BrandLogo to="/" size="sm" />
             <p className="small muted" style={{ marginTop: '.75rem' }}>Original competitive chess with an authoritative server. No fake opponents, balances or engine evaluations.</p>
           </div>
           <div className="footer-links"><strong>Play</strong><Link to="/play">Lobby</Link><Link to="/competitions">Competitions</Link><Link to="/puzzles">Puzzles</Link><Link to="/train">Practice the engine</Link><Link to="/boards">Board studio</Link><Link to="/leaderboard">Leaderboard</Link></div>
@@ -265,7 +263,7 @@ export function Layout() {
           <div className="footer-links"><strong>Legal</strong><Link to="/legal#terms">Terms</Link><Link to="/legal#privacy">Privacy</Link><Link to="/legal#responsible">Responsible play</Link><Link to="/legal#compliance">Compliance</Link><Link to="/legal#licences">Licences</Link></div>
         </div>
         <div className="container small muted" style={{ marginTop: '1.5rem', borderTop: '1px solid var(--border)', paddingTop: '1rem' }}>
-          Rookstone Arena is a software implementation, not legal advice. Real-money competitions remain disabled until independently verified authorisation. Stockfish is GPL-3.0 licensed.
+          UniChess is a software implementation, not legal advice. Real-money competitions remain disabled until independently verified authorisation. Stockfish is GPL-3.0 licensed.
         </div>
       </footer>}
       {user?.mustChangePassword && <div className="modal-backdrop" role="presentation"><section className="modal card" role="dialog" aria-modal="true" aria-labelledby="temporary-password-title"><h2 id="temporary-password-title">Change your temporary password</h2><p className="small soft">Set a strong new password before using administrator, wallet, or game actions.</p><form className="stack" onSubmit={(event)=>{event.preventDefault();setPasswordError('');setPasswordBusy(true);void api('/auth/change-password',{method:'POST',body:{currentPassword:temporaryPassword,newPassword}}).then(async()=>{await refresh();navigate('/admin',{replace:true});}).catch((error:unknown)=>setPasswordError(error instanceof Error?error.message:'Password change failed')).finally(()=>setPasswordBusy(false));}}><label className="field"><span className="field-label">Temporary password</span><input className="input" type="password" required autoComplete="current-password" value={temporaryPassword} onChange={e=>setTemporaryPassword(e.target.value)} /></label><label className="field"><span className="field-label">New strong password</span><input className="input" type="password" required minLength={12} autoComplete="new-password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} /></label>{passwordError&&<p className="alert alert-danger">{passwordError}</p>}<button className="btn btn-primary" disabled={passwordBusy||!newPassword||newPassword===temporaryPassword}>{passwordBusy?'Updating…':'Change password and continue'}</button></form></section></div>}

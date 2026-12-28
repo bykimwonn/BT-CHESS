@@ -42,7 +42,7 @@ Password reset and email verification must work before real money is accepted. F
 EMAIL_PROVIDER=gmail
 SMTP_USER=your.address@gmail.com
 SMTP_PASS=<16-character App Password>
-EMAIL_FROM="Rookstone Arena <your.address@gmail.com>"
+EMAIL_FROM="UniChess <your.address@gmail.com>"
 ```
 
 Verify with `npm run email:test -- your.address@gmail.com`, then check the spam folder and the message headers.

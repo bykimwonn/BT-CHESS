@@ -19,21 +19,21 @@ const settings = (overrides: Partial<EmailSettings> = {}): EmailSettings => ({
   user: 'player@gmail.com',
   pass: 'abcd efgh ijkl mnop',
   apiKey: '',
-  from: 'Rookstone Arena <player@gmail.com>',
+  from: 'UniChess <player@gmail.com>',
   fromExplicit: true,
   replyTo: '',
   ...overrides,
 });
 
 test('Resend is configured with a server-side API key and valid sender without SMTP', () => {
-  const resend = settings({ provider: 'resend', apiKey: 're_test_key', host: '', user: '', pass: '', from: 'Rookstone Arena <no-reply@rookstone.example>' });
+  const resend = settings({ provider: 'resend', apiKey: 're_test_key', host: '', user: '', pass: '', from: 'UniChess <no-reply@unichess.example>' });
   assert.deepEqual(emailProblems(resend), []);
   const missingKey = emailProblems({ ...resend, apiKey: '' });
   assert.ok(missingKey.some((problem) => /RESEND_API_KEY/.test(problem)));
 });
 
 test('Resend sends through HTTPS without exposing its API key in the request body', async () => {
-  const resend = settings({ provider: 'resend', apiKey: 're_test_secret', host: '', user: '', pass: '', from: 'Rookstone Arena <no-reply@rookstone.example>' });
+  const resend = settings({ provider: 'resend', apiKey: 're_test_secret', host: '', user: '', pass: '', from: 'UniChess <no-reply@unichess.example>' });
   const mailer = new Mailer(silent, resend);
   const originalFetch = globalThis.fetch;
   let requestHeaders: HeadersInit | undefined;
@@ -65,14 +65,14 @@ test('Gmail with a normal account password is rejected with App Password guidanc
 });
 
 test('Gmail refuses a From address that differs from the authenticated user', () => {
-  const problems = emailProblems(settings({ from: 'Rookstone Arena <no-reply@rookstone.co.zw>' }));
+  const problems = emailProblems(settings({ from: 'UniChess <no-reply@unichess.co.zw>' }));
   assert.ok(problems.some((problem) => /rewrites the From address/.test(problem)));
 });
 
 test('placeholder sender domains are refused', () => {
   const problems = emailProblems(settings({
     provider: 'smtp', host: 'smtp.example.com', user: 'postmaster@yourdomain.co.zw',
-    pass: 'secret', from: 'Rookstone Arena <no-reply@example.invalid>',
+    pass: 'secret', from: 'UniChess <no-reply@example.invalid>',
   }));
   assert.ok(problems.some((problem) => /placeholder domain/.test(problem)));
 });
@@ -87,14 +87,14 @@ test('missing SMTP credentials are reported without leaking values', () => {
 test('an SMTP_URL configuration is accepted without host and user parts', () => {
   const problems = emailProblems(settings({
     provider: 'smtp', smtpUrl: 'smtps://user:pass@smtp.example.com:465',
-    host: '', user: '', pass: '', from: 'Rookstone Arena <no-reply@yourdomain.co.zw>',
+    host: '', user: '', pass: '', from: 'UniChess <no-reply@yourdomain.co.zw>',
   }));
   assert.deepEqual(problems, []);
   assert.ok(emailProblems(settings({ smtpUrl: 'http://insecure.example.com' })).some((p) => /smtp:\/\//.test(p)));
 });
 
 test('addresses are parsed and masked without exposing the mailbox', () => {
-  assert.deepEqual(parseAddress('Rookstone Arena <no-reply@example.com>'), { name: 'Rookstone Arena', address: 'no-reply@example.com' });
+  assert.deepEqual(parseAddress('UniChess <no-reply@example.com>'), { name: 'UniChess', address: 'no-reply@example.com' });
   assert.deepEqual(parseAddress('player@gmail.com'), { name: null, address: 'player@gmail.com' });
   const masked = maskEmail('player@gmail.com');
   assert.match(masked, /^pl•+@gmail\.com$/);
@@ -149,4 +149,17 @@ test('security email templates include text and HTML and escape user data', () =
   const probe = testEmail('2026-01-01T00:00:00.000Z', 'production');
   assert.match(probe.text, /delivery test/);
   assert.match(probe.html, /Email delivery is working/);
+});
+
+test('security email templates carry the UniChess brand and colours', () => {
+  const verify = verificationEmail('https://chess.example.co.zw/verify-email?token=abc');
+  assert.match(verify.subject, /UniChess/);
+  assert.match(verify.html, />UniChess</);
+  // Email clients do not read CSS variables, so the buttons are inlined tokens.
+  assert.match(verify.html, /background:#2563eb/);
+  assert.match(verify.html, /color:#1d4ed8/);
+  for (const mail of [verify, passwordResetEmail('https://chess.example.co.zw/rp?token=x'), testEmail('2026-01-01T00:00:00.000Z', 'production')]) {
+    assert.doesNotMatch(mail.html, /rookstone/i);
+    assert.doesNotMatch(mail.text, /rookstone/i);
+  }
 });

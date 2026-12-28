@@ -494,7 +494,7 @@ export function createApiRouter(ctx: AppContext): Router {
     if (!UUID_PATTERN.test(req.params.id)) throw notFound('Game not found');
     const id = z.string().uuid().parse(req.params.id);
     const snapshot = await ctx.games.getSnapshot(id);
-    res.type('application/x-chess-pgn').set('Content-Disposition', `attachment; filename="rookstone-${id}.pgn"`).send(snapshot.pgn);
+    res.type('application/x-chess-pgn').set('Content-Disposition', `attachment; filename="unichess-${id}.pgn"`).send(snapshot.pgn);
   }));
   router.get('/games/:id/analysis', authMiddleware, analysisLimiter, wrap(async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
@@ -833,7 +833,7 @@ export function createApiRouter(ctx: AppContext): Router {
       from: typeof req.query.from === 'string' ? req.query.from : undefined,
       to: typeof req.query.to === 'string' ? req.query.to : undefined,
     });
-    res.type('text/csv').set('Content-Disposition', 'attachment; filename="rookstone-statement.csv"').send(csv);
+    res.type('text/csv').set('Content-Disposition', 'attachment; filename="unichess-statement.csv"').send(csv);
   }));
   router.get('/wallet/receipt/:id', protectedRoute, wrap(async (req, res) => {
     res.json(await ctx.payments.receipt(user(req).id, z.string().uuid().parse(req.params.id)));
@@ -1074,7 +1074,7 @@ export function createApiRouter(ctx: AppContext): Router {
     if (!await ctx.auth.verifyCurrentPassword(actor.id, password)) throw unauthorized('Enter your current admin password to add a passkey');
     const existing = await db.query(`SELECT credential_id, transports FROM admin_passkeys WHERE user_id=$1`, [actor.id]);
     const options = await generateRegistrationOptions({
-      rpName: 'Rookstone Arena', rpID: passkeyRpId, userID: Buffer.from(actor.id), userName: actor.email,
+      rpName: 'UniChess', rpID: passkeyRpId, userID: Buffer.from(actor.id), userName: actor.email,
       userDisplayName: actor.displayName || actor.username, attestationType: 'none', timeout: 60_000,
       authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
       excludeCredentials: existing.rows.map((row) => ({ id: String(row.credential_id), transports: Array.isArray(row.transports) ? row.transports as string[] : [] })),

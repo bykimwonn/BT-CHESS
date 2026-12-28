@@ -161,8 +161,8 @@ export function AnalysisPage() {
   const legalMoves = useMemo(() => current.chess.moves({ verbose: true }).map((m) => m.from + m.to + (m.promotion ?? '')), [current.chess]);
   const pgn = useMemo(() => {
     const chess = replay(baseFen, moves, moves.length).chess;
-    chess.setHeader('Event', 'Rookstone Arena analysis');
-    chess.setHeader('Site', 'Rookstone Arena');
+    chess.setHeader('Event', 'UniChess analysis');
+    chess.setHeader('Site', 'UniChess');
     return chess.pgn();
   }, [baseFen, moves]);
 

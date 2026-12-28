@@ -272,7 +272,7 @@ export class GameService {
       const pgn = pgnWithHeaders(chess, {
         White: (await this.username(tx, game.white_id)), Black: (await this.username(tx, game.black_id)),
         Date: new Date(game.started_at).toISOString().slice(0, 10).replace(/-/g, '.'),
-        Event: 'Rookstone Arena rated game', Site: 'Rookstone Arena',
+        Event: 'UniChess rated game', Site: 'UniChess',
       });
       await tx.query(
         `INSERT INTO moves (game_id, ply, san, uci, fen_after, color, by_user_id, clock_ms, client_nonce)

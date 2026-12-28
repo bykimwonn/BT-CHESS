@@ -170,7 +170,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.log(colour.bold('\nRookstone Arena — go-live preflight'));
+  console.log(colour.bold('\nUniChess — go-live preflight'));
   console.log(colour.dim(`  origin ${env.publicOrigin} · mode ${env.operatingMode} · mail ${env.email.provider} · db ${env.dbDriver}\n`));
   for (const item of result.checks) render(item);
   if (liveFindings.length) {

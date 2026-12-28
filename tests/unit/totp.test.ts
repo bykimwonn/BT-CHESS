@@ -31,10 +31,11 @@ test('TOTP secrets are encrypted at rest with AES-GCM', () => {
   assert.throws(() => decryptTotpSecret(encrypted.replace(/\.[^.]+$/, '.tampered')));
 });
 
-test('otpauth URL contains the Rookstone issuer and TOTP parameters', () => {
+test('otpauth URL contains the UniChess issuer and TOTP parameters', () => {
   const url = otpauthUrl('JBSWY3DPEHPK3PXP', 'Alice');
   assert.match(url, /^otpauth:\/\/totp\//);
   assert.match(url, /secret=JBSWY3DPEHPK3PXP/);
-  assert.match(url, /issuer=Rookstone\+Arena/);
+  assert.match(url, /issuer=UniChess(?:&|$)/);
+  assert.match(url, /UniChess%3AAlice/);
   assert.match(url, /digits=6/);
 });

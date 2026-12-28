@@ -84,7 +84,7 @@ npm run email:test -- you@gmail.com
 
 The command prints the resolved transport, opens a real SMTP session (`verify()`), sends a message and exits non-zero on any failure. It refuses to claim success when SMTP is not configured.
 
-From the admin panel: **Providers → Email delivery → Send test email**. That path requires MFA, a documented reason and confirmation, and it is written to the audit log (including failures). Rate limited to 10 requests per 15 minutes per instance.
+From the admin panel: **Providers → Email delivery → Send test email**. That path requires production passkey approval, a documented reason and confirmation, and it is written to the audit log (including failures). Rate limited to 10 requests per 15 minutes per instance.
 
 `npm run preflight -- --smtp` runs the same handshake alongside every other go-live check without sending a message.
 

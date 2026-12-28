@@ -20,7 +20,7 @@ export const corsOptions: CorsOptions = {
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-MFA-Code', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Admin-Approval', 'Authorization'],
 };
 
 export function socketOriginCallback(origin: string | undefined, callback: (error: Error | null, allow?: boolean) => void): void {

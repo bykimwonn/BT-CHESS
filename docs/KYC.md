@@ -169,7 +169,7 @@ Rules:
 
 ## Operator visibility
 
-`GET /api/admin/kyc` (administrator + MFA in production) returns the provider state, the exact
+`GET /api/admin/kyc` (administrator; production mutations require action-bound passkey approval) returns the provider state, the exact
 webhook URL, missing variables, counts per status and the last 25 sessions with the normaliser's
 notes. `GET /api/admin/kyc/health` answers "can this deployment verify anyone right now, and if
 not why", and `POST /api/admin/kyc/reconcile` forces a polling pass. Both are rendered in

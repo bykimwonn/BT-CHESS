@@ -1,4 +1,6 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
+import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse, type AuthenticationResponseJSON, type RegistrationResponseJSON } from '@simplewebauthn/server';
+import { randomToken, sha256 } from '../services/ids.js';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { Chess, type Square } from 'chess.js';
@@ -65,7 +67,6 @@ const testCreditSchema = z.object({ amountCents: z.number().int().min(50).max(10
 const selfExcludeSchema = z.object({ confirm: z.literal(true), reason: z.string().trim().min(8).max(300) });
 const adminActionSchema = z.object({
   confirm: z.literal(true), reason: z.string().trim().min(8).max(500),
-  mfaCode: z.string().regex(/^\d{6}$/).optional(),
 });
 // ------------------------------------------------------- cash-agent vouchers
 const voucherIssueSchema = z.object({
@@ -154,21 +155,30 @@ export function createApiRouter(ctx: AppContext): Router {
     next();
   });
   const agentMiddleware = (req: Request, res: Response, next: NextFunction) => requireAgent(db, req, res, next);
-  const privileged = (req: Request, res: Response, next: NextFunction) => {
+  const privileged = (req: Request, _res: Response, next: NextFunction) => {
     void (async () => {
+      if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) || req.path.startsWith('/admin/passkeys/')) { next(); return; }
+      // Non-production integration/dev environments do not have hardware
+      // authenticators. Real deployments fail closed and require WebAuthn UV.
+      if (!env.isProduction) { next(); return; }
       const actor = user(req as AuthedRequest);
-      if (env.isProduction && !actor.mfaEnabled) {
-        throw forbidden('Set up multi-factor authentication before using administrator controls');
-      }
-      if (actor.mfaEnabled) {
-        const code = String(req.headers['x-mfa-code'] ?? (req.body as Record<string, unknown> | undefined)?.mfaCode ?? '');
-        if (!await ctx.auth.verifyMfaCode(actor.id, code)) throw unauthorized('A valid MFA code is required');
-      }
+      const token = String(req.headers['x-admin-approval'] ?? '');
+      if (!token) throw unauthorized('Approve this admin action with your registered passkey');
+      const intent = `${req.method}:${req.path}:${sha256(JSON.stringify(req.body ?? {}))}`;
+      const consumed = await db.query(
+        `DELETE FROM admin_passkey_approvals WHERE token_hash=$1 AND user_id=$2 AND intent=$3 AND expires_at>now() RETURNING token_hash`,
+        [sha256(token), actor.id, intent],
+      );
+      if (!consumed.rows.length) throw unauthorized('Passkey approval is missing, expired, or does not match this action');
       next();
     })().catch(next);
   };
+  const adminPasswordStepUp = (req: Request, res: Response, next: NextFunction) => {
+    if ((req as AuthedRequest).auth?.role !== 'admin') { next(); return; }
+    privileged(req, res, next);
+  };
   const protectedRoute = [authMiddleware, csrfMiddleware];
-  const adminRoute = [adminMiddleware, privileged, csrfMiddleware];
+  const adminRoute = [adminMiddleware, csrfMiddleware, privileged];
   const agentRoute = [agentMiddleware, csrfMiddleware];
 
   // ---------------------------------------------------------------- health
@@ -290,7 +300,7 @@ export function createApiRouter(ctx: AppContext): Router {
     await ctx.auth.consumeOneTimeToken(token, 'email_verify');
     res.json({ ok: true });
   }));
-  router.post('/auth/change-password', protectedRoute, wrap(async (req, res) => {
+  router.post('/auth/change-password', [...protectedRoute, adminPasswordStepUp], wrap(async (req, res) => {
     const { currentPassword, newPassword } = z.object({
       currentPassword: z.string().min(1), newPassword: passwordSchema,
     }).parse(req.body);
@@ -1008,19 +1018,97 @@ export function createApiRouter(ctx: AppContext): Router {
   }));
 
   // ------------------------------------------------------------ admin API
+  // Passkeys use platform user verification (biometric, device PIN, or the OS
+  // credential manager). The server never trusts a client-side "fingerprint ok" flag.
+  const passkeyRpId = new URL(env.publicOrigin).hostname;
+  router.get('/admin/passkeys', adminRoute, wrap(async (req, res) => {
+    const rows = await db.query(`SELECT credential_id, created_at, last_used_at, device_type, backed_up FROM admin_passkeys WHERE user_id=$1 ORDER BY created_at`, [user(req).id]);
+    res.json({ items: rows.rows.map((row) => ({ id: row.credential_id, createdAt: row.created_at, lastUsedAt: row.last_used_at, deviceType: row.device_type, backedUp: row.backed_up })) });
+  }));
+  router.post('/admin/passkeys/register/options', adminRoute, wrap(async (req, res) => {
+    const actor = user(req);
+    const password = z.string().min(1).max(256).parse(req.body?.password);
+    if (!await ctx.auth.verifyCurrentPassword(actor.id, password)) throw unauthorized('Enter your current admin password to add a passkey');
+    const existing = await db.query(`SELECT credential_id, transports FROM admin_passkeys WHERE user_id=$1`, [actor.id]);
+    const options = await generateRegistrationOptions({
+      rpName: 'Rookstone Arena', rpID: passkeyRpId, userID: Buffer.from(actor.id), userName: actor.email,
+      userDisplayName: actor.displayName || actor.username, attestationType: 'none', timeout: 60_000,
+      authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
+      excludeCredentials: existing.rows.map((row) => ({ id: String(row.credential_id), transports: Array.isArray(row.transports) ? row.transports as string[] : [] })),
+    });
+    await db.query(`DELETE FROM admin_passkey_challenges WHERE user_id=$1 AND purpose='registration'`, [actor.id]);
+    await db.query(`INSERT INTO admin_passkey_challenges(id,user_id,challenge,purpose,expires_at) VALUES($1,$2,$3,'registration',now()+interval '5 minutes')`, [uuid(), actor.id, options.challenge]);
+    res.json(options);
+  }));
+  router.post('/admin/passkeys/register/verify', adminRoute, wrap(async (req, res) => {
+    const actor = user(req);
+    const response = req.body?.response as RegistrationResponseJSON | undefined;
+    if (!response?.id) throw badRequest('Passkey registration response is missing');
+    const pending = await db.query(`SELECT id,challenge FROM admin_passkey_challenges WHERE user_id=$1 AND purpose='registration' AND expires_at>now() ORDER BY created_at DESC LIMIT 1`, [actor.id]);
+    if (!pending.rows.length) throw unauthorized('Passkey registration expired; start again');
+    const verification = await verifyRegistrationResponse({ response, expectedChallenge: String(pending.rows[0].challenge), expectedOrigin: env.publicOrigin, expectedRPID: passkeyRpId, requireUserVerification: true });
+    if (!verification.verified) throw unauthorized('Passkey registration could not be verified');
+    const info = verification.registrationInfo;
+    const credential = info.credential;
+    await db.query(`INSERT INTO admin_passkeys(credential_id,user_id,public_key,counter,transports,device_type,backed_up) VALUES($1,$2,$3,$4,$5::jsonb,$6,$7) ON CONFLICT(credential_id) DO NOTHING`, [credential.id, actor.id, Buffer.from(credential.publicKey).toString('base64url'), credential.counter, JSON.stringify(credential.transports ?? []), info.credentialDeviceType, info.credentialBackedUp]);
+    await db.query(`DELETE FROM admin_passkey_challenges WHERE id=$1`, [pending.rows[0].id]);
+    res.json({ ok: true });
+  }));
+  router.post('/admin/passkeys/approval/options', adminRoute, wrap(async (req, res) => {
+    const actor = user(req);
+    const intent = z.string().min(10).max(700).parse(req.body?.intent);
+    const credentials = await db.query(`SELECT credential_id, transports FROM admin_passkeys WHERE user_id=$1`, [actor.id]);
+    if (!credentials.rows.length) throw forbidden('Register an admin passkey before approving sensitive actions');
+    const options = await generateAuthenticationOptions({
+      rpID: passkeyRpId, timeout: 60_000, userVerification: 'required',
+      allowCredentials: credentials.rows.map((row) => ({ id: String(row.credential_id), transports: Array.isArray(row.transports) ? row.transports as string[] : [] })),
+    });
+    await db.query(`DELETE FROM admin_passkey_challenges WHERE user_id=$1 AND purpose='approval'`, [actor.id]);
+    await db.query(`INSERT INTO admin_passkey_challenges(id,user_id,challenge,purpose,intent,expires_at) VALUES($1,$2,$3,'approval',$4,now()+interval '3 minutes')`, [uuid(), actor.id, options.challenge, intent]);
+    res.json(options);
+  }));
+  router.post('/admin/passkeys/approval/verify', adminRoute, wrap(async (req, res) => {
+    const actor = user(req);
+    const response = req.body?.response as AuthenticationResponseJSON | undefined;
+    const intent = z.string().min(10).max(700).parse(req.body?.intent);
+    if (!response?.id) throw badRequest('Passkey assertion is missing');
+    const pending = await db.query(`SELECT id,challenge FROM admin_passkey_challenges WHERE user_id=$1 AND purpose='approval' AND intent=$2 AND expires_at>now() ORDER BY created_at DESC LIMIT 1`, [actor.id, intent]);
+    if (!pending.rows.length) throw unauthorized('Passkey approval expired; start again');
+    const matches = await db.query(`SELECT credential_id,public_key,counter,transports FROM admin_passkeys WHERE user_id=$1 AND credential_id=$2`, [actor.id, response.id]);
+    if (!matches.rows.length) throw unauthorized('This passkey is not registered to this admin');
+    const row = matches.rows[0];
+    const result = await verifyAuthenticationResponse({
+      response, expectedChallenge: String(pending.rows[0].challenge), expectedOrigin: env.publicOrigin, expectedRPID: passkeyRpId,
+      requireUserVerification: true,
+      credential: { id: String(row.credential_id), publicKey: new Uint8Array(Buffer.from(String(row.public_key), 'base64url')), counter: Number(row.counter), transports: Array.isArray(row.transports) ? row.transports as string[] : [] },
+    });
+    if (!result.verified || !result.authenticationInfo.userVerified) throw unauthorized('Device verification failed');
+    const updated = await db.query(`UPDATE admin_passkeys SET counter=$1,last_used_at=now() WHERE credential_id=$2 AND counter=$3 RETURNING credential_id`, [result.authenticationInfo.newCounter, row.credential_id, row.counter]);
+    if (!updated.rows.length) throw unauthorized('Passkey was already used; retry the approval');
+    const challengeUsed = await db.query(`DELETE FROM admin_passkey_challenges WHERE id=$1 RETURNING id`, [pending.rows[0].id]);
+    if (!challengeUsed.rows.length) throw unauthorized('Passkey challenge was already consumed');
+    const token = randomToken(32);
+    await db.query(`INSERT INTO admin_passkey_approvals(token_hash,user_id,intent,expires_at) VALUES($1,$2,$3,now()+interval '90 seconds')`, [sha256(token), actor.id, intent]);
+    res.json({ token });
+  }));
   router.get('/admin/overview', adminRoute, wrap(async (_req, res) => res.json(await ctx.admin.overview())));
   router.get('/admin/users', adminRoute, wrap(async (req, res) => res.json({ items: await ctx.admin.users({
     search: typeof req.query.search === 'string' ? req.query.search : undefined,
     status: typeof req.query.status === 'string' ? req.query.status : undefined,
     limit: intParam(req.query.limit, 50, 200), offset: intParam(req.query.offset, 0, 10_000),
   }) })));
+  router.post('/admin/users/:id/delete', adminRoute, wrap(async (req, res) => {
+    const input = adminActionSchema.parse(req.body);
+    await ctx.admin.deletePlayerAccount(user(req).id, z.string().uuid().parse(req.params.id), input.reason, input.confirm);
+    res.json({ ok: true, outcome: 'Account access removed and personal profile data anonymised; financial/audit records retained.' });
+  }));
   router.post('/admin/users/:id/status', adminRoute, wrap(async (req, res) => {
     const input = adminActionSchema.extend({ status: z.enum(['active', 'suspended', 'self_excluded']) }).parse(req.body);
     await ctx.admin.setUserStatus(user(req).id, req.params.id, input.status, input.reason, input.confirm);
     res.json({ ok: true });
   }));
   // Operator-recorded verification: the accountable alternative to an identity
-  // vendor. Confirmation, reason, evidence reference and MFA are enforced.
+  // vendor. Confirmation, reason and transaction-bound passkey approval are enforced.
   router.post('/admin/users/:id/verification', adminRoute, wrap(async (req, res) => {
     const input = adminActionSchema.extend({
       ageVerified: z.boolean().default(false),

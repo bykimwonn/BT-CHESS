@@ -13,7 +13,7 @@ Rookstone Arena is a production-oriented online chess competition application bu
 - Open, direct and private challenges; rating-aware matchmaking; hashed competition terms; atomic stake reservation; idempotent exactly-once settlement; draw/void refunds; configurable commission (default illustrative 5%).
 - Double-entry USD-cent ledger with immutable posted entries, database-enforced balanced journals, overdraft prevention, compensating corrections, wallet history, CSV statements and receipts.
 - Paynow, EcoCash and PesePay server adapters based on published documentation; signed/hash-verified callbacks, server-to-server status checks, sandbox/production separation, explicit disabled OneMoney adapter; no fake deposits or redirect-based success.
-- Secure auth: Argon2id, rotating sessions, CSRF, rate limits, optional TOTP MFA, RBAC, MFA/confirmation for privileged actions, email verification, password recovery, session revocation, security/audit logs.
+- Secure auth: Argon2id, rotating sessions, CSRF, rate limits, optional player TOTP, RBAC, production WebAuthn passkey/confirmation for privileged admin actions, email verification, password recovery, session revocation, security/audit logs.
 - Genuine GPL-3.0 Stockfish 19 Lite WASM UCI engine in browser and Node, with health checks, cancellation, concurrency limits, move-quality summaries and human-review-only fair-play signals.
 - **Practice board**: play the same Stockfish build at eight strengths (Skill Level, depth, think time and deliberate blunders at the lowest levels), with takeback, hints, a move review and PGN export. Practice is unrated, unstaked and never sent to the server.
 - **FIDE ratings**: every finished game is rated with the FIDE Rating Regulations (Handbook B.02) — K = 40 until 30 rated games, K = 20 below 2400, K = 10 once a published rating has reached 2400, K = 40 for juniors under 2300 until the year of their 18th birthday, a 400-point difference cap below 2650, a K × n ≤ 700 monthly ceiling, rounding to the nearest point with .5 away from zero, and a 1400 floor from a 1500 seed. The rating and its K-factor are recorded in `rating_history` for every game.
@@ -58,7 +58,7 @@ ADMIN_PASSWORD='a-strong-unique-password-123' \
 npm run bootstrap:admin
 ```
 
-Then sign in, enable MFA in Settings → Security, and use `/admin`.
+Then sign in with the admin’s verified email and password, open `/admin`, and register a device passkey in the Admin dashboard before production. The device may use fingerprint, face unlock or a PIN.
 
 ## Verification
 
@@ -171,7 +171,7 @@ All adapters are unconfigured until credentials and merchant approval are suppli
 - No real-money launch is authorised by this repository. Legal opinion, licence, provider approval, 18+ verification, AML/KYC, tax/withholding treatment and a signed activation manifest are outstanding. [docs/GO-LIVE.md](docs/GO-LIVE.md) lists every step and the exact blockers; `npm run preflight` reports the current state.
 - Real-money deposits need a payout path. Paynow and PesePay do not publish merchant payout APIs for this integration, so withdrawals require approved EcoCash EPG credentials or another approved disbursement provider.
 - SMTP must be configured for production email delivery (Gmail needs an App Password). The server never pretends an undelivered email was sent. See [docs/EMAIL.md](docs/EMAIL.md).
-- MFA is available for every account and required for privileged admin controls in production; enforce it for all administrators before launch.
+- Optional TOTP remains available to player accounts. Admins sign in with verified email/password; production admin mutations require an enrolled WebAuthn passkey.
 - Provider sandbox credentials must never be used in real-money mode. Sandbox credits are test credits only.
 - Engine similarity creates a review signal; it never triggers an automatic ban, confiscation or rating penalty.
 - Operator identity, support contact, privacy contact and jurisdiction placeholders must be replaced before public launch.

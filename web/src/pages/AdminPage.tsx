@@ -1,27 +1,24 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { startAuthentication, startRegistration, type PublicKeyCredentialRequestOptionsJSON, type PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatMoney } from '@shared/contracts';
 import { api, errorMessage, type ApiOptions } from '../lib/api';
-import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
 
-type Tab = 'overview' | 'users' | 'games' | 'disputes' | 'fairplay' | 'ledger' | 'mobile-money' | 'providers' | 'agents' | 'support' | 'security' | 'responsible' | 'compliance';
-const TABS: Tab[] = ['overview', 'users', 'games', 'disputes', 'fairplay', 'ledger', 'mobile-money', 'providers', 'agents', 'support', 'security', 'responsible', 'compliance'];
+type Tab = 'overview' | 'deposits' | 'withdrawals' | 'users' | 'settings' | 'games' | 'disputes' | 'fairplay' | 'ledger' | 'providers' | 'agents' | 'support' | 'security' | 'responsible' | 'compliance';
+const PRIMARY_TABS: Array<{ id: Tab; label: string }> = [{ id: 'overview', label: 'Overview' }, { id: 'deposits', label: 'Deposits' }, { id: 'withdrawals', label: 'Withdrawals' }, { id: 'users', label: 'Users' }, { id: 'settings', label: 'Settings' }];
+const TOOL_TABS: Array<{ id: Tab; label: string }> = [{ id: 'games', label: 'Games' }, { id: 'disputes', label: 'Disputes' }, { id: 'fairplay', label: 'Fair play' }, { id: 'ledger', label: 'Ledger' }, { id: 'providers', label: 'Providers' }, { id: 'agents', label: 'Cash agents' }, { id: 'support', label: 'Support' }, { id: 'security', label: 'Audit & security' }, { id: 'responsible', label: 'Player restrictions' }, { id: 'compliance', label: 'Compliance' }];
 
 /** Agent codes are letters and digits only, always upper case. */
 function agentCodeDraft(value: string): string { return value.replace(/[^A-Za-z0-9]/g, '').toUpperCase(); }
 
 export function AdminPage() {
-  const { mfaEnabled } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<Tab>('overview');
-  const [mfaCode, setMfaCode] = useState('');
-  const mfaRef = useRef(mfaCode);
-  mfaRef.current = mfaCode;
   const [reason, setReason] = useState('');
   // EcoCash/InnBucks confirmation code from the operator's own payout receipt.
   const [payoutCode, setPayoutCode] = useState('');
@@ -38,19 +35,41 @@ export function AdminPage() {
   const [agentForm, setAgentForm] = useState({ usernameOrEmail: '', code: '', name: '', location: '', voucherLimit: '1000', dailyDepositLimit: '5000', dailyPayoutLimit: '5000' });
   const [remitForm, setRemitForm] = useState<{ agentId: string; amount: string; reference: string } | null>(null);
   const [tellerCode, setTellerCode] = useState('');
-  const [operatorDetails,setOperatorDetails]=useState({operatorName:'Bongani Tshuma',operatorNumber:'+263776544035',supportPhone:'+263783291237',supportEmail:'bykimtann@gmail.com',depositNotice:'Verified within 10–30 minutes during active hours',withdrawalNotice:'Processed daily at 12:00 PM and 6:00 PM'});
+  const [passkeySetupPassword, setPasskeySetupPassword] = useState('');
+  const [adminPasswordDraft, setAdminPasswordDraft] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
+  const [operatorDetails,setOperatorDetails]=useState({operatorName:'',operatorNumber:'',supportPhone:'',supportEmail:'',depositNotice:'',withdrawalNotice:''});
 
-  const production = import.meta.env.PROD;
-  const mfaReady = mfaEnabled ? mfaCode.length === 6 : !production;
+  const adminReady = true;
+  const passkeys = useQuery({ queryKey: ['admin', 'passkeys'], queryFn: () => api<{ items: Array<Record<string, any>> }>('/admin/passkeys') });
   const adminApi = useCallback(async <T,>(path: string, options: ApiOptions = {}): Promise<T> => {
+    const method = (options.method ?? 'GET').toUpperCase();
     const headers = new Headers(options.headers);
-    if (mfaRef.current) headers.set('X-MFA-Code', mfaRef.current);
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !path.startsWith('/admin/passkeys/')) {
+      const bodyText = JSON.stringify(options.body ?? {});
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(bodyText));
+      const bodyHash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+      const intent = `${method}:${path.split('?')[0]}:${bodyHash}`;
+      const optionsJSON = await api<PublicKeyCredentialRequestOptionsJSON>('/admin/passkeys/approval/options', { method: 'POST', body: { intent } });
+      const response = await startAuthentication({ optionsJSON });
+      const approval = await api<{ token: string }>('/admin/passkeys/approval/verify', { method: 'POST', body: { intent, response } });
+      headers.set('X-Admin-Approval', approval.token);
+    }
     return api<T>(path, { ...options, headers });
   }, []);
+  const registerPasskey = async () => {
+    setBusy(true);
+    try {
+      const optionsJSON = await api<PublicKeyCredentialCreationOptionsJSON>('/admin/passkeys/register/options', { method: 'POST', body: { password: passkeySetupPassword } });
+      const response = await startRegistration({ optionsJSON });
+      await api('/admin/passkeys/register/verify', { method: 'POST', body: { response } });
+      setPasskeySetupPassword(''); await passkeys.refetch(); toast.success('Passkey ready', 'Device verification is now required to approve sensitive administrator actions.');
+    } catch (error) { toast.error('Could not register passkey', errorMessage(error)); }
+    finally { setBusy(false); }
+  };
   const invalidateAll = () => { void queryClient.invalidateQueries({ queryKey: ['admin'] }); };
 
   const action = useCallback(async (path: string, body: Record<string, unknown> = {}) => {
-    if (!mfaReady) { toast.error('MFA code required', 'Enter the six-digit administrator code before privileged actions.'); return; }
+
     if (!confirmed || reason.trim().length < 8) { toast.error('Confirmation required', 'Tick the confirmation box and provide a documented reason of at least 8 characters.'); return; }
     setBusy(true);
     try {
@@ -63,41 +82,41 @@ export function AdminPage() {
       return result;
     } catch (error) { toast.error('Action rejected', errorMessage(error)); }
     finally { setBusy(false); }
-  }, [adminApi, confirmed, reason, mfaReady, toast]);
+  }, [adminApi, confirmed, reason, adminReady, toast]);
 
-  const overview = useQuery({ queryKey: ['admin', 'overview', mfaReady], queryFn: () => adminApi<Record<string, any>>('/admin/overview'), enabled: mfaReady });
-  const system = useQuery({ queryKey: ['admin', 'system', mfaReady], queryFn: () => adminApi<Record<string, any>>('/admin/system-health'), enabled: mfaReady && tab === 'overview' });
-  const users = useQuery({ queryKey: ['admin', 'users', search, mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>(`/admin/users?search=${encodeURIComponent(search)}`), enabled: mfaReady && tab === 'users' });
-  const games = useQuery({ queryKey: ['admin', 'games', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/games'), enabled: mfaReady && (tab === 'games' || tab === 'fairplay') });
-  const disputes = useQuery({ queryKey: ['admin', 'disputes', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/disputes'), enabled: mfaReady && tab === 'disputes' });
-  const reviews = useQuery({ queryKey: ['admin', 'reviews', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/reviews'), enabled: mfaReady && tab === 'fairplay' });
-  const ledger = useQuery({ queryKey: ['admin', 'ledger', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/ledger?limit=200'), enabled: mfaReady && tab === 'ledger' });
-  const reconciliation = useQuery({ queryKey: ['admin', 'reconciliation', mfaReady], queryFn: () => adminApi<Record<string, any>>('/admin/reconciliation'), enabled: mfaReady && tab === 'ledger' });
-  const commissionReport = useQuery({ queryKey: ['admin', 'commission', mfaReady], queryFn: () => adminApi<Record<string, any>>('/admin/commission'), enabled: mfaReady && tab === 'ledger' });
-  const settlements = useQuery({ queryKey: ['admin', 'settlements', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/settlements'), enabled: mfaReady && tab === 'ledger' });
-  const deposits = useQuery({ queryKey: ['admin', 'deposits', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/deposits'), enabled: mfaReady && tab === 'providers' });
-  const withdrawals = useQuery({ queryKey: ['admin', 'withdrawals', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/withdrawals'), enabled: mfaReady && tab === 'providers' });
-  const mobileMoneyQueue = useQuery({queryKey:['admin','mobile-money',search,mfaReady],queryFn:()=>adminApi<{deposits:Array<Record<string,any>>;withdrawals:Array<Record<string,any>>}>(`/admin/mobile-money/queue?search=${encodeURIComponent(search)}`),enabled:mfaReady&&tab==='mobile-money'});
-  const mobileMoneySettings=useQuery({queryKey:['admin','mobile-money-settings',mfaReady],queryFn:()=>adminApi<typeof operatorDetails>('/admin/mobile-money/settings'),enabled:mfaReady&&tab==='mobile-money'});
+  const overview = useQuery({ queryKey: ['admin', 'overview'], queryFn: () => adminApi<Record<string, any>>('/admin/overview'), enabled: adminReady });
+  const system = useQuery({ queryKey: ['admin', 'system', adminReady], queryFn: () => adminApi<Record<string, any>>('/admin/system-health'), enabled: adminReady && tab === 'overview' });
+  const users = useQuery({ queryKey: ['admin', 'users', search], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>(`/admin/users?search=${encodeURIComponent(search)}`), enabled: adminReady && tab === 'users' });
+  const games = useQuery({ queryKey: ['admin', 'games', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/games'), enabled: adminReady && (tab === 'games' || tab === 'fairplay') });
+  const disputes = useQuery({ queryKey: ['admin', 'disputes', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/disputes'), enabled: adminReady && tab === 'disputes' });
+  const reviews = useQuery({ queryKey: ['admin', 'reviews', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/reviews'), enabled: adminReady && tab === 'fairplay' });
+  const ledger = useQuery({ queryKey: ['admin', 'ledger', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/ledger?limit=200'), enabled: adminReady && tab === 'ledger' });
+  const reconciliation = useQuery({ queryKey: ['admin', 'reconciliation', adminReady], queryFn: () => adminApi<Record<string, any>>('/admin/reconciliation'), enabled: adminReady && tab === 'ledger' });
+  const commissionReport = useQuery({ queryKey: ['admin', 'commission', adminReady], queryFn: () => adminApi<Record<string, any>>('/admin/commission'), enabled: adminReady && tab === 'ledger' });
+  const settlements = useQuery({ queryKey: ['admin', 'settlements', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/settlements'), enabled: adminReady && tab === 'ledger' });
+  const deposits = useQuery({ queryKey: ['admin', 'deposits', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/deposits'), enabled: adminReady && tab === 'providers' });
+  const withdrawals = useQuery({ queryKey: ['admin', 'withdrawals', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/withdrawals'), enabled: adminReady && tab === 'providers' });
+  const mobileMoneyQueue = useQuery({queryKey:['admin','mobile-money',search,adminReady],queryFn:()=>adminApi<{deposits:Array<Record<string,any>>;withdrawals:Array<Record<string,any>>}>(`/admin/mobile-money/queue?search=${encodeURIComponent(search)}`),enabled:adminReady&&['deposits','withdrawals','settings'].includes(tab)});
+  const mobileMoneySettings=useQuery({queryKey:['admin','mobile-money-settings',adminReady],queryFn:()=>adminApi<typeof operatorDetails>('/admin/mobile-money/settings'),enabled:adminReady&&['deposits','withdrawals','settings'].includes(tab)});
   useEffect(()=>{if(mobileMoneySettings.data)setOperatorDetails(mobileMoneySettings.data);},[mobileMoneySettings.data]);
-  const providerEvents = useQuery({ queryKey: ['admin', 'provider-events', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/provider-events'), enabled: mfaReady && tab === 'providers' });
-  const emailStatus = useQuery({ queryKey: ['admin', 'email', mfaReady], queryFn: () => adminApi<Record<string, any>>('/admin/email'), enabled: mfaReady && tab === 'providers' });
-  const cashAgents = useQuery({ queryKey: ['admin', 'cash-agents', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/cash-agents'), enabled: mfaReady && tab === 'agents' });
-  const cashVouchers = useQuery({ queryKey: ['admin', 'cash-vouchers', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/cash-vouchers?limit=200'), enabled: mfaReady && tab === 'agents' });
+  const providerEvents = useQuery({ queryKey: ['admin', 'provider-events', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/provider-events'), enabled: adminReady && tab === 'providers' });
+  const emailStatus = useQuery({ queryKey: ['admin', 'email', adminReady], queryFn: () => adminApi<Record<string, any>>('/admin/email'), enabled: adminReady && tab === 'providers' });
+  const cashAgents = useQuery({ queryKey: ['admin', 'cash-agents', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/cash-agents'), enabled: adminReady && tab === 'agents' });
+  const cashVouchers = useQuery({ queryKey: ['admin', 'cash-vouchers', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/cash-vouchers?limit=200'), enabled: adminReady && tab === 'agents' });
   const voucherFilter = agentCodeDraft(tellerCode).slice(-4);
   const visibleVouchers = (cashVouchers.data?.items ?? []).filter((row) => !voucherFilter || String(row.codeLast4) === voucherFilter);
-  const supportTickets = useQuery({ queryKey: ['admin', 'support', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/support'), enabled: mfaReady && tab === 'support' });
-  const securityEvents = useQuery({ queryKey: ['admin', 'security-events', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/security-events'), enabled: mfaReady && tab === 'security' });
-  const auditLogs = useQuery({ queryKey: ['admin', 'audit-logs', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/audit-logs'), enabled: mfaReady && tab === 'security' });
-  const adminActions = useQuery({ queryKey: ['admin', 'actions', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/actions'), enabled: mfaReady && tab === 'security' });
-  const restrictions = useQuery({ queryKey: ['admin', 'restrictions', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/responsible-play'), enabled: mfaReady && tab === 'responsible' });
-  const compliance = useQuery({ queryKey: ['admin', 'compliance', mfaReady], queryFn: () => adminApi<Record<string, any>>('/admin/compliance'), enabled: mfaReady && tab === 'compliance' });
-  const config = useQuery({ queryKey: ['admin', 'config', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/config'), enabled: mfaReady && tab === 'compliance' });
-  const kyc = useQuery({ queryKey: ['admin', 'kyc', mfaReady], queryFn: () => adminApi<Record<string, any>>('/admin/kyc'), enabled: mfaReady && tab === 'compliance' });
+  const supportTickets = useQuery({ queryKey: ['admin', 'support', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/support'), enabled: adminReady && tab === 'support' });
+  const securityEvents = useQuery({ queryKey: ['admin', 'security-events', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/security-events'), enabled: adminReady && tab === 'security' });
+  const auditLogs = useQuery({ queryKey: ['admin', 'audit-logs', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/audit-logs'), enabled: adminReady && tab === 'security' });
+  const adminActions = useQuery({ queryKey: ['admin', 'actions', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/actions'), enabled: adminReady && tab === 'security' });
+  const restrictions = useQuery({ queryKey: ['admin', 'restrictions', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/responsible-play'), enabled: adminReady && tab === 'responsible' });
+  const compliance = useQuery({ queryKey: ['admin', 'compliance', adminReady], queryFn: () => adminApi<Record<string, any>>('/admin/compliance'), enabled: adminReady && tab === 'compliance' });
+  const config = useQuery({ queryKey: ['admin', 'config', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/config'), enabled: adminReady && tab === 'compliance' });
+  const kyc = useQuery({ queryKey: ['admin', 'kyc', adminReady], queryFn: () => adminApi<Record<string, any>>('/admin/kyc'), enabled: adminReady && tab === 'compliance' });
   // Detection, not configuration: is the vendor reachable and holding a valid key?
-  const kycHealth = useQuery({ queryKey: ['admin', 'kyc-health', mfaReady], queryFn: () => adminApi<Record<string, any>>('/admin/kyc/health'), enabled: mfaReady && tab === 'compliance', refetchInterval: 120_000 });
-  const jurisdictions = useQuery({ queryKey: ['admin', 'jurisdictions', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/jurisdictions'), enabled: mfaReady && tab === 'compliance' });
-  const exchangeRates = useQuery({ queryKey: ['admin', 'rates', mfaReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/currencies/rates'), enabled: mfaReady && tab === 'compliance' });
+  const kycHealth = useQuery({ queryKey: ['admin', 'kyc-health', adminReady], queryFn: () => adminApi<Record<string, any>>('/admin/kyc/health'), enabled: adminReady && tab === 'compliance', refetchInterval: 120_000 });
+  const jurisdictions = useQuery({ queryKey: ['admin', 'jurisdictions', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/jurisdictions'), enabled: adminReady && tab === 'compliance' });
+  const exchangeRates = useQuery({ queryKey: ['admin', 'rates', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/currencies/rates'), enabled: adminReady && tab === 'compliance' });
   const [verifyDraft, setVerifyDraft] = useState<{ id: string; username: string; age: boolean; identity: boolean; jurisdiction: string; location: boolean; reference: string; reason: string; confirm: boolean } | null>(null);
   const [verifyBusy, setVerifyBusy] = useState(false);
   const submitVerification = async () => {
@@ -153,7 +172,7 @@ export function AdminPage() {
   const [rate, setRate] = useState({ fromCurrency: 'USD', toCurrency: 'EUR', rate: '0.92', effectiveAt: new Date().toISOString(), source: 'ECB reference', evidenceRef: '' });
 
   const sendTestEmail = async () => {
-    if (!mfaReady) { toast.error('MFA code required', 'Enter the six-digit administrator code before sending mail.'); return; }
+
     if (!confirmed || reason.trim().length < 8) { toast.error('Confirmation required', 'Tick the confirmation box and provide a documented reason of at least 8 characters.'); return; }
     if (!testEmailTo.trim()) { toast.error('Recipient required', 'Enter the mailbox that should receive the test message.'); return; }
     setBusy(true);
@@ -170,30 +189,24 @@ export function AdminPage() {
   };
 
   const inspect = async (id: string) => {
-    if (!mfaReady) { toast.error('MFA code required'); return; }
+
     try { setInspection(await adminApi<Record<string, unknown>>(`/admin/games/${id}`)); }
     catch (error) { toast.error('Could not inspect game', errorMessage(error)); }
   };
 
   return (
     <div className="container">
-      <PageHeader eyebrow="Operations" title="Admin dashboard" description="RBAC-protected operations with MFA, explicit confirmation, documented reasons and immutable audit logs. No action silently edits a posted ledger entry."
-        actions={<Link className="btn btn-sm" to="/settings#security"><Icon name="lock" size={15} /> MFA settings</Link>} />
+      <PageHeader eyebrow="ADMIN CONTROL ROOM" title="Administration" description="Manage deposits, withdrawals, accounts and platform settings. Every sensitive change is audited and confirmed with your registered device passkey." />
 
-      <section className="card" style={{ marginBottom: '1rem' }}>
-        <div className="row-wrap">
-          {mfaEnabled ? <label className="field" style={{ minWidth: 170 }}><span className="field-label">MFA code (required)</span><input className="input mono" inputMode="numeric" maxLength={6} value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} placeholder="123456" /></label>
-            : <div className="alert alert-warning" style={{ flex: 1 }}><strong>MFA not enabled.</strong> {production ? 'Production administrator controls are blocked. Enable MFA in Settings.' : 'Development mode permits controls without MFA; enable it before production.'}</div>}
-          <label className="field grow" style={{ minWidth: 220 }}><span className="field-label">Documented reason for high-impact actions</span><input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why is this action necessary?" /></label>
-          <label className="checkbox" style={{ marginTop: '1.2rem' }}><input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> I confirm this action</label>
-        </div>
-        {!mfaReady && <div className="alert alert-danger" style={{ marginTop: '.75rem' }}><strong>Privileged data is locked.</strong> Enter a valid six-digit MFA code or enable MFA outside development.</div>}
+      <section className="card admin-passkey-status" style={{ marginBottom: '1rem' }}>
+        <div className="admin-passkey-row"><div><strong>Administrator device approval</strong><p className="small muted" style={{ margin: '.3rem 0 0' }}>{passkeys.data?.items.length ? `${passkeys.data.items.length} passkey${passkeys.data.items.length === 1 ? '' : 's'} registered. Sensitive changes prompt your device to verify you.` : 'Register a passkey. Your device may use fingerprint, face unlock, or its PIN.'}</p></div><label className="field admin-passkey-password"><span className="field-label">Current password to add device</span><input className="input" type="password" autoComplete="current-password" value={passkeySetupPassword} onChange={(e) => setPasskeySetupPassword(e.target.value)} /></label><button className="btn btn-primary btn-sm" disabled={busy || !passkeySetupPassword} onClick={() => void registerPasskey()}><Icon name="lock" size={15} /> {passkeys.data?.items.length ? 'Add passkey' : 'Set up device approval'}</button></div>
       </section>
+      <section className="card admin-action-confirm" style={{ marginBottom: '1rem' }}>
+        <div className="grid-2"><label className="field"><span className="field-label">Reason for sensitive changes</span><input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Document why this admin action is needed" /></label><label className="checkbox" style={{ alignSelf: 'end' }}><input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> I reviewed and confirm the action</label></div>
+      </section>
+      <div className="admin-sections" role="tablist" aria-label="Administrator sections">{PRIMARY_TABS.map(({ id, label }) => <button key={id} className={`admin-section-tab ${tab === id ? 'active' : ''}`} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>)}<label className="admin-tools-select"><span className="sr-only">More administrator tools</span><select className="select" value={TOOL_TABS.some((item) => item.id === tab) ? tab : ''} onChange={(e) => { if (e.target.value) setTab(e.target.value as Tab); }}><option value="">More tools…</option>{TOOL_TABS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label></div>
 
-      <div className="tabs" role="tablist" aria-label="Admin sections">{TABS.map((value) => <button key={value} className={`tab ${tab === value ? 'active' : ''}`} role="tab" aria-selected={tab === value} onClick={() => setTab(value)}>{value}</button>)}</div>
-
-      {!mfaReady && <EmptyState title="Administrator data locked">Enter the required MFA code. No privileged data is displayed until authentication succeeds.</EmptyState>}
-      {mfaReady && tab === 'overview' && <div className="stack">
+      {adminReady && tab === 'overview' && <div className="stack">
         {overview.isLoading && <div className="card"><span className="loading" /> Loading authoritative counts…</div>}
         {overview.error && <ErrorState message={errorMessage(overview.error)} retry={() => void overview.refetch()} />}
         {overview.data && <div className="stat-grid">
@@ -205,7 +218,7 @@ export function AdminPage() {
         </div>
       </div>}
 
-      {mfaReady && tab === 'users' && <section className="card">
+      {adminReady && tab === 'users' && <section className="card">
         <div className="filter-bar"><input className="input" placeholder="Search username or email" aria-label="Search users" value={search} onChange={(e) => setSearch(e.target.value)} /><span className="small muted">{users.data?.items.length ?? 0} accounts</span></div>
         {users.error && <ErrorState message={errorMessage(users.error)} retry={() => void users.refetch()} />}
         <div className="table-wrap"><table className="table"><thead><tr><th>User</th><th>Role</th><th>Status</th><th>Rating</th><th>Record</th><th>Verification</th><th>Actions</th></tr></thead>
@@ -221,7 +234,8 @@ export function AdminPage() {
               </div>
             </td>
             <td><div className="row" style={{ gap: '.35rem', flexWrap: 'wrap' }}>
-              <button className="btn btn-sm" disabled={busy} onClick={() => void action(`/admin/users/${String(row.id)}/status`, { status: row.status === 'active' ? 'suspended' : 'active' })}>{row.status === 'active' ? 'Suspend' : 'Activate'}</button>
+              <button className="btn btn-sm" disabled={busy || row.status === 'deleted'} onClick={() => void action(`/admin/users/${String(row.id)}/status`, { status: row.status === 'active' ? 'suspended' : 'active' })}>{row.status === 'active' ? 'Suspend' : row.status === 'deleted' ? 'Removed' : 'Reactivate'}</button>
+              {row.role !== 'admin' && row.status !== 'deleted' && <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => { if (window.confirm(`Remove ${String(row.username)}? This anonymises their profile and locks sign-in. Existing financial and audit records remain; any balance or pending payment must be resolved first.`)) void action(`/admin/users/${String(row.id)}/delete`); }}>Remove account</button>}
               <button className="btn btn-sm" onClick={() => setVerifyDraft({ id: String(row.id), username: String(row.username), age: !row.age_verified, identity: !row.identity_verified, jurisdiction: String(row.eligibility_jurisdiction ?? row.country ?? ''), location: true, reference: '', reason: '', confirm: false })}>Record checks</button>
             </div></td></tr>)}</tbody></table></div>
         {verifyDraft && <section className="card" style={{ marginTop: '1rem', background: 'var(--surface-2)' }}>
@@ -241,7 +255,7 @@ export function AdminPage() {
         </section>}
       </section>}
 
-      {mfaReady && (tab === 'games' || tab === 'fairplay') && <div className="stack">
+      {adminReady && (tab === 'games' || tab === 'fairplay') && <div className="stack">
         <section className="card"><div className="card-header"><h2 className="card-title">Games</h2>
           <div className="row"><input className="input" placeholder="Game UUID to inspect" value={gameId} onChange={(e) => setGameId(e.target.value)} /><button className="btn btn-sm" onClick={() => void inspect(gameId)} disabled={!gameId}>Inspect</button></div></div>
           {games.error && <ErrorState message={errorMessage(games.error)} retry={() => void games.refetch()} />}
@@ -258,7 +272,7 @@ export function AdminPage() {
           </div>)}</div></section>}
       </div>}
 
-      {mfaReady && tab === 'disputes' && <section className="card"><div className="card-header"><h2 className="card-title">Disputes</h2><span className="pill">Human review required</span></div>
+      {adminReady && tab === 'disputes' && <section className="card"><div className="card-header"><h2 className="card-title">Disputes</h2><span className="pill">Human review required</span></div>
         {disputes.error && <ErrorState message={errorMessage(disputes.error)} retry={() => void disputes.refetch()} />}
         {disputes.data?.items.length === 0 && <EmptyState title="No disputes">No player has opened a dispute.</EmptyState>}
         <div className="stack">{disputes.data?.items.map((row) => <div className="alert" key={String(row.id)}>
@@ -271,7 +285,7 @@ export function AdminPage() {
         </div>)}</div>
       </section>}
 
-      {mfaReady && tab === 'ledger' && <div className="stack">
+      {adminReady && tab === 'ledger' && <div className="stack">
         <div className="grid-3">
           <section className="card"><h2 className="card-title">Commission</h2><pre className="mono small">{JSON.stringify(commissionReport.data ?? {}, null, 2)}</pre></section>
           <section className="card"><h2 className="card-title">Reconciliation</h2><pre className="mono small">{JSON.stringify(reconciliation.data ?? {}, null, 2)}</pre>
@@ -284,16 +298,17 @@ export function AdminPage() {
         </section>
       </div>}
 
-      {mfaReady && tab === 'mobile-money' && <div className="stack">
-        <section className="card"><h2 className="card-title">Operator Payment Details</h2><p className="card-subtitle">Saved immediately and shown to players without redeploying.</p><form className="grid-2" onSubmit={e=>{e.preventDefault();setBusy(true);void adminApi('/admin/mobile-money/settings',{method:'PUT',body:operatorDetails}).then(()=>{toast.success('Operator details saved');void queryClient.invalidateQueries({queryKey:['admin','mobile-money-settings']});void queryClient.invalidateQueries({queryKey:['manual-mobile-money-config']});}).catch(err=>toast.error('Could not save details',errorMessage(err))).finally(()=>setBusy(false));}}>{([['operatorName','Operator name'],['operatorNumber','EcoCash / InnBucks number'],['supportPhone','Contact phone'],['supportEmail','Support email'],['depositNotice','Deposit window notice'],['withdrawalNotice','Withdrawal window notice']] as const).map(([key,label])=><label className="field" key={key}><span className="field-label">{label} *</span><input className="input" required value={operatorDetails[key]} onChange={e=>setOperatorDetails(v=>({...v,[key]:e.target.value}))}/></label>)}<button className="btn btn-primary" disabled={busy}>Save operator details</button></form></section>
-        <section className="card"><div className="card-header"><div><h2 className="card-title">Manual Mobile Money Queue</h2><p className="card-subtitle">Verify external receipts/payouts before approving. Every decision is locked, journaled and audited.</p></div><span className="pill">{(mobileMoneyQueue.data?.deposits.length??0)+(mobileMoneyQueue.data?.withdrawals.length??0)} pending</span></div>
+      {adminReady && ['deposits', 'withdrawals', 'settings'].includes(tab) && <div className="stack">
+        {tab === 'settings' && <section className="card"><h2 className="card-title">Operator Payment Details</h2><p className="card-subtitle">Saved immediately and shown to players without redeploying.</p><form className="grid-2" onSubmit={e=>{e.preventDefault();setBusy(true);void adminApi('/admin/mobile-money/settings',{method:'PUT',body:operatorDetails}).then(()=>{toast.success('Operator details saved');void queryClient.invalidateQueries({queryKey:['admin','mobile-money-settings']});void queryClient.invalidateQueries({queryKey:['manual-mobile-money-config']});}).catch(err=>toast.error('Could not save details',errorMessage(err))).finally(()=>setBusy(false));}}>{([['operatorName','Operator name'],['operatorNumber','EcoCash / InnBucks number'],['supportPhone','Contact phone'],['supportEmail','Support email'],['depositNotice','Deposit window notice'],['withdrawalNotice','Withdrawal window notice']] as const).map(([key,label])=><label className="field" key={key}><span className="field-label">{label} *</span><input className="input" required value={operatorDetails[key]} onChange={e=>setOperatorDetails(v=>({...v,[key]:e.target.value}))}/></label>)}<button className="btn btn-primary" disabled={busy}>Save operator details</button></form></section>}
+        {tab === 'settings' && <section className="card"><h2 className="card-title">Administrator security</h2><p className="small muted">Sign in with your password and verified email. Add a device passkey above; the server requires it to authorize sensitive changes. Your device may prompt for fingerprint, face unlock, or a PIN.</p><form className="grid-2" onSubmit={(event) => { event.preventDefault(); if (adminPasswordDraft.newPassword !== adminPasswordDraft.confirmPassword) { toast.error('Passwords do not match'); return; } void adminApi('/auth/change-password', { method: 'POST', body: { currentPassword: adminPasswordDraft.currentPassword, newPassword: adminPasswordDraft.newPassword } }).then(() => { toast.success('Password changed', 'Please sign in again with the new password.'); setAdminPasswordDraft({ currentPassword: '', newPassword: '', confirmPassword: '' }); }).catch((error) => toast.error('Password change failed', errorMessage(error))); }}><label className="field"><span className="field-label">Current password</span><input className="input" type="password" autoComplete="current-password" required value={adminPasswordDraft.currentPassword} onChange={(e) => setAdminPasswordDraft({ ...adminPasswordDraft, currentPassword: e.target.value })} /></label><label className="field"><span className="field-label">New password</span><input className="input" type="password" autoComplete="new-password" minLength={12} required value={adminPasswordDraft.newPassword} onChange={(e) => setAdminPasswordDraft({ ...adminPasswordDraft, newPassword: e.target.value })} /></label><label className="field"><span className="field-label">Confirm new password</span><input className="input" type="password" autoComplete="new-password" required value={adminPasswordDraft.confirmPassword} onChange={(e) => setAdminPasswordDraft({ ...adminPasswordDraft, confirmPassword: e.target.value })} /></label><button className="btn btn-primary" disabled={!adminPasswordDraft.currentPassword || adminPasswordDraft.newPassword.length < 12}>Change password with passkey approval</button></form></section>}
+        {tab !== 'settings' && <section className="card"><div className="card-header"><div><h2 className="card-title">{tab === 'deposits' ? 'Deposit approvals' : 'Withdrawal approvals'}</h2><p className="card-subtitle">Verify external receipts/payouts before approving. Every decision is locked, journaled and audited.</p></div><span className="pill">{(mobileMoneyQueue.data?.deposits.length??0)+(mobileMoneyQueue.data?.withdrawals.length??0)} pending</span></div>
           <input className="input" placeholder="Search code, name, phone or username" aria-label="Search mobile money requests" value={search} onChange={e=>setSearch(e.target.value)} />
           {mobileMoneyQueue.error&&<ErrorState message={errorMessage(mobileMoneyQueue.error)} retry={()=>void mobileMoneyQueue.refetch()} />}
-          <h3>Deposits</h3><div className="table-wrap"><table className="table"><thead><tr><th>Player</th><th>Legal name</th><th>Phone</th><th>Provider</th><th>Amount</th><th>Approval code</th><th>Submitted</th><th>Actions</th></tr></thead><tbody>
+          {tab === 'deposits' && <><h3>Deposit requests</h3><div className="table-wrap"><table className="table"><thead><tr><th>Player</th><th>Legal name</th><th>Phone</th><th>Provider</th><th>Amount</th><th>Approval code</th><th>Submitted</th><th>Actions</th></tr></thead><tbody>
             {mobileMoneyQueue.data?.deposits.map(row=><tr key={String(row.id)}><td>@{String(row.username)}</td><td>{String(row.legal_name)}</td><td className="mono">{String(row.mobile_money_number)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td><button className="btn btn-sm" onClick={()=>void navigator.clipboard.writeText(String(row.approval_code))}>{String(row.approval_code)} · Copy</button></td><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="row-wrap"><button className="btn btn-sm btn-primary" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/deposits/${String(row.id)}/approve`)}>Approve</button><button className="btn btn-sm" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/deposits/${String(row.id)}/reject`)}>Reject</button></td></tr>)}
             {!mobileMoneyQueue.data?.deposits.length&&<tr><td colSpan={8} className="muted">No pending deposits.</td></tr>}
-          </tbody></table></div>
-          <h3>Payouts</h3>
+          </tbody></table></div></>}
+          {tab === 'withdrawals' && <><h3>Withdrawal requests</h3>
           <label className="field" style={{ maxWidth: 420 }}>
             <span className="field-label">Payout confirmation code (from your EcoCash / InnBucks receipt)</span>
             <input className="input" value={payoutCode} onChange={e=>setPayoutCode(e.target.value)} placeholder="e.g. PP261228.1420.C48219" maxLength={80} />
@@ -302,11 +317,11 @@ export function AdminPage() {
           <div className="table-wrap"><table className="table"><thead><tr><th>Player</th><th>Legal name</th><th>Phone</th><th>Provider</th><th>Amount</th><th>Payout reference</th><th>Requested</th><th>Actions</th></tr></thead><tbody>
             {mobileMoneyQueue.data?.withdrawals.map(row=><tr key={String(row.id)}><td>@{String(row.username)}</td><td>{String(row.legal_name)}</td><td className="mono">{String(row.mobile_money_number)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td><button className="btn btn-sm" onClick={()=>void navigator.clipboard.writeText(String(row.payout_reference))}>{String(row.payout_reference)} · Copy</button></td><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="row-wrap"><button className="btn btn-sm btn-primary" disabled={busy||!confirmed||reason.trim().length<8||payoutCode.trim().length<4} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/mark-paid`,{payoutCode:payoutCode.trim()})}>Mark Paid</button><button className="btn btn-sm" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/reject`)}>Reject</button></td></tr>)}
             {!mobileMoneyQueue.data?.withdrawals.length&&<tr><td colSpan={8} className="muted">No pending payouts.</td></tr>}
-          </tbody></table></div>
-        </section>
+          </tbody></table></div></>}
+        </section>}
       </div>}
 
-      {mfaReady && tab === 'providers' && <div className="split"><div className="stack">
+      {adminReady && tab === 'providers' && <div className="split"><div className="stack">
         <section className="card">
           <div className="card-header">
             <div><h2 className="card-title">Email delivery</h2>
@@ -326,7 +341,7 @@ export function AdminPage() {
                 <input className="input" type="email" value={testEmailTo} onChange={(e) => setTestEmailTo(e.target.value)} placeholder="you@gmail.com" /></label>
               <button className="btn btn-sm" style={{ marginTop: '1.2rem' }} disabled={busy || !confirmed || reason.trim().length < 8} onClick={() => void sendTestEmail()}>Send test email</button>
             </div>
-            <p className="tiny muted">Uses the MFA code, confirmation and reason above. Run <code>npm run email:test -- address</code> on the server for the same check from the command line.</p>
+            <p className="tiny muted">Uses explicit confirmation and a documented reason; sensitive changes require a registered passkey. Run <code>npm run email:test -- address</code> on the server for the same check from the command line.</p>
           </div>}
         </section>
         <section className="card"><h2 className="card-title">Deposits</h2><div className="table-wrap"><table className="table"><thead><tr><th>User</th><th>Provider</th><th>Amount</th><th>Status</th><th>Sandbox</th><th>Reference</th></tr></thead><tbody>{deposits.data?.items.map((row) => <tr key={String(row.id)}><td>{String(row.username)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td>{String(row.status)}</td><td>{row.sandbox ? 'yes' : 'no'}</td><td className="mono tiny">{String(row.provider_reference ?? '—')}</td></tr>)}</tbody></table></div></section>
@@ -334,7 +349,7 @@ export function AdminPage() {
         <section className="card"><h2 className="card-title">Provider events</h2><div className="table-wrap" style={{ maxHeight: 300, overflowY: 'auto' }}><table className="table"><thead><tr><th>Received</th><th>Provider</th><th>Signature</th><th>Event</th><th>Processed</th></tr></thead><tbody>{providerEvents.data?.items.map((row) => <tr key={String(row.id)}><td>{new Date(String(row.received_at)).toLocaleString()}</td><td>{String(row.provider)}</td><td>{row.signature_valid ? 'valid' : 'invalid'}</td><td className="mono tiny">{String(row.event_id).slice(0, 30)}</td><td>{row.processed_at ? 'yes' : 'no'}</td></tr>)}</tbody></table></div></section>
       </div></div>}
 
-      {mfaReady && tab === 'agents' && <div className="split"><div className="stack">
+      {adminReady && tab === 'agents' && <div className="split"><div className="stack">
         <section className="card">
           <div className="card-header"><div><h2 className="card-title">Cash agents</h2>
             <p className="card-subtitle">Teller codes, float custody and daily limits. Cash on hand is the negative balance of the agent's custody account.</p></div>
@@ -396,7 +411,7 @@ export function AdminPage() {
         <section className="card">
           <div className="card-header"><h2 className="card-title">Register a cash agent</h2></div>
           <div className="stack">
-            <p className="tiny muted" style={{ marginBottom: 0 }}>The account must already exist. Registering promotes it to the agent role and gives it a custody float account. Uses the MFA code, confirmation and reason above.</p>
+            <p className="tiny muted" style={{ marginBottom: 0 }}>The account must already exist. Registering promotes it to the agent role and gives it a custody float account. Uses explicit confirmation and a documented reason; sensitive changes require a registered passkey.</p>
             <label className="field"><span className="field-label">Username or email</span>
               <input className="input" value={agentForm.usernameOrEmail} onChange={(e) => setAgentForm({ ...agentForm, usernameOrEmail: e.target.value })} placeholder="TellerOne" /></label>
             <div className="row"><label className="field grow"><span className="field-label">Agent code</span>
@@ -423,7 +438,7 @@ export function AdminPage() {
         </section>
       </div></div>}
 
-      {mfaReady && tab === 'support' && <div className="stack">
+      {adminReady && tab === 'support' && <div className="stack">
         <section className="card">
           <div className="card-header"><div><h2 className="card-title">Support requests</h2><p className="card-subtitle">Each ticket carries the page, browser and measured latency captured at submission.</p></div>
             <button className="btn btn-sm" onClick={() => void supportTickets.refetch()}>Refresh</button></div>
@@ -445,13 +460,13 @@ export function AdminPage() {
           </table></div>
         </section>
       </div>}
-      {mfaReady && tab === 'security' && <div className="stack">
+      {adminReady && tab === 'security' && <div className="stack">
         <section className="card"><h2 className="card-title">Recent admin actions</h2><div className="table-wrap"><table className="table"><thead><tr><th>Date</th><th>Actor</th><th>Action</th><th>Target</th><th>Reason</th><th>Outcome</th></tr></thead><tbody>{adminActions.data?.items.map((row) => <tr key={String(row.id)}><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="mono tiny">{String(row.actor_id).slice(0, 8)}</td><td>{String(row.action)}</td><td>{String(row.target_id).slice(0, 12)}</td><td>{String(row.reason)}</td><td>{String(row.outcome)}</td></tr>)}</tbody></table></div></section>
         <div className="grid-2"><section className="card"><h2 className="card-title">Security events</h2><div style={{ maxHeight: 350, overflowY: 'auto' }}><pre className="mono tiny">{JSON.stringify(securityEvents.data?.items ?? [], null, 2)}</pre></div></section>
           <section className="card"><h2 className="card-title">Immutable audit events</h2><div style={{ maxHeight: 350, overflowY: 'auto' }}><pre className="mono tiny">{JSON.stringify(auditLogs.data?.items ?? [], null, 2)}</pre></div></section></div>
       </div>}
 
-      {mfaReady && tab === 'responsible' && <div className="split"><section className="card"><h2 className="card-title">Active restrictions</h2>
+      {adminReady && tab === 'responsible' && <div className="split"><section className="card"><h2 className="card-title">Active restrictions</h2>
         {restrictions.data?.items.length === 0 && <EmptyState title="No restrictions">No responsible-play restriction is active.</EmptyState>}
         <div className="stack">{restrictions.data?.items.map((row) => <div className="alert" key={String(row.id)}><strong>{String(row.username)}</strong> · {String(row.type).replaceAll('_', ' ')}<div className="tiny muted">Value {row.value_cents === null ? 'n/a' : formatMoney(Number(row.value_cents))} · active: {String(row.active)}</div></div>)}</div>
       </section><aside className="card"><h2 className="card-title">Set restriction</h2><div className="stack">
@@ -462,7 +477,7 @@ export function AdminPage() {
         <button className="btn btn-primary" disabled={busy} onClick={() => void action('/admin/responsible-play', { userId: restriction.userId, type: restriction.type, valueCents: Number(restriction.value), expiresAt: restriction.expiresAt ? new Date(restriction.expiresAt).toISOString() : null })}>Apply restriction</button>
       </div></aside></div>}
 
-      {mfaReady && tab === 'compliance' && <div className="split"><div className="stack">
+      {adminReady && tab === 'compliance' && <div className="split"><div className="stack">
         <section className="card" data-testid="kyc-health"><h2 className="card-title">Verification engine health</h2>
           {kycHealth.error && <ErrorState message={errorMessage(kycHealth.error)} retry={() => void kycHealth.refetch()} />}
           {kycHealth.data && (() => {

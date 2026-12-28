@@ -1,6 +1,6 @@
 # API summary
 
-All endpoints are under `/api`. Cookies are first-party and state-changing requests require the `X-CSRF-Token` header equal to the `rs_csrf` cookie and an allowed `Origin`. Admin endpoints additionally require `role=admin`; if the admin has MFA enabled, send `X-MFA-Code`.
+All endpoints are under `/api`. Cookies are first-party and state-changing requests require the `X-CSRF-Token` header equal to the `rs_csrf` cookie and an allowed `Origin`. Admin endpoints additionally require `role=admin`. In production, every state-changing admin request (including withdrawals, deposits, password changes and account removal) requires a fresh WebAuthn passkey approval bound to the exact method, route and body via `X-Admin-Approval`. Admin passkey setup requires the current password and verified admin email. A platform authenticator may use fingerprint, face unlock or device PIN according to the device/browser.
 
 ## Errors
 
@@ -138,7 +138,7 @@ Move payload:
 | POST | `/tournaments/:id/start` | Director/start first round and pair real entrants |
 | POST | `/tournaments/:id/pair` | Pair the next round after all games finish |
 | GET | `/admin/jurisdictions` | Server-side jurisdiction policies |
-| POST | `/admin/jurisdictions` | Audited policy update (MFA + confirm + reason) |
+| POST | `/admin/jurisdictions` | Audited policy update (WebAuthn passkey approval in production + confirm + reason) |
 | GET | `/admin/currencies/rates` | Explicit exchange-rate records |
 | POST | `/admin/currencies/rates` | Record an explicit rate with source/evidence |
 | GET | `/admin/currencies/quotes` | Stored conversion quotes (never balance-changing) |

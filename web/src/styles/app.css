@@ -1061,3 +1061,15 @@ html[data-theme='light'] .match-contract-staked .match-contract-amount { color: 
 
 /* Move verdict marks in the analysis move list (!! ★ ?? …), coloured by verdict. */
 .verdict-mark { margin-left: .25rem; font-weight: 800; font-size: .8em; }
+
+/* Admin is a focused control room, not the player navigation shell. */
+.admin-sections{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin:0 0 1rem;padding:.4rem;border:1px solid var(--border);border-radius:var(--radius-lg,1rem);background:var(--surface-2)}
+.admin-section-tab{appearance:none;border:1px solid transparent;border-radius:.7rem;background:transparent;color:var(--text);font:inherit;font-weight:700;padding:.7rem 1rem;cursor:pointer}
+.admin-section-tab:hover{background:var(--surface)}
+.admin-section-tab.active{background:var(--primary);color:var(--primary-contrast,#fff);box-shadow:0 4px 14px color-mix(in srgb,var(--primary) 25%,transparent)}
+.admin-tools-select{margin-left:auto;min-width:190px}
+.admin-tools-select .select{margin:0;background:var(--surface)}
+.admin-passkey-row{display:grid;grid-template-columns:minmax(220px,1fr) minmax(220px,300px) auto;align-items:end;gap:1rem}
+.admin-passkey-password{margin:0}
+.admin-sections+.stack,.admin-sections+.card{margin-top:.5rem}
+@media(max-width:680px){.admin-sections{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.admin-section-tab{padding:.65rem .45rem}.admin-tools-select{grid-column:1/-1;margin:0}.admin-passkey-row{grid-template-columns:1fr}.admin-action-confirm .grid-2{grid-template-columns:1fr}}

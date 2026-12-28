@@ -108,7 +108,7 @@ export class AuthService {
   async login(input: unknown, req: Request, res: Response) {
     const data = loginSchema.parse(input);
     const result = await this.db.query<Row>(
-      `SELECT id, password_hash, status, failed_logins, locked_until, mfa_enabled, mfa_secret FROM users WHERE lower(email) = lower($1)`,
+      `SELECT id, password_hash, status, failed_logins, locked_until, mfa_enabled, mfa_secret, role, email_verified FROM users WHERE lower(email) = lower($1)`,
       [data.email],
     );
     const row = result.rows[0];
@@ -117,6 +117,7 @@ export class AuthService {
       throw unauthorized('Invalid email or password');
     }
     if (row.status !== 'active') throw forbidden('This account is suspended or self-excluded');
+    if (String(row.role) === 'admin' && !row.email_verified) throw forbidden('Verify your administrator email before signing in');
     if (row.locked_until && new Date(String(row.locked_until)).getTime() > Date.now()) {
       throw unauthorized('Too many attempts. Try again later.');
     }
@@ -132,12 +133,12 @@ export class AuthService {
       await this.securityEvent(String(row.id), 'login_failed', req, { attempts: failed });
       throw unauthorized('Invalid email or password');
     }
-    if (Boolean(row.mfa_enabled)) {
+    // Administrator TOTP was replaced with transaction-bound WebAuthn device
+    // approval. Standard player accounts may still use their optional TOTP.
+    if (Boolean(row.mfa_enabled) && String(row.role) !== 'admin') {
       if (!data.mfaCode) throw new AppError(401, 'mfa_required', 'Enter the six-digit code from your authenticator app');
       try {
-        if (!verifyTotp(decryptTotpSecret(String(row.mfa_secret)), data.mfaCode)) {
-          throw new AppError(401, 'mfa_invalid', 'Invalid MFA code');
-        }
+        if (!verifyTotp(decryptTotpSecret(String(row.mfa_secret)), data.mfaCode)) throw new AppError(401, 'mfa_invalid', 'Invalid MFA code');
       } catch (error) {
         if (error instanceof AppError) throw error;
         throw new AppError(401, 'mfa_invalid', 'Invalid MFA code');
@@ -211,6 +212,12 @@ export class AuthService {
       [uuid(), userId, kind, sha256(sessionSecret() + token), new Date(Date.now() + 60 * 60_000).toISOString()],
     );
     return { token, email: String(result.rows[0].email) };
+  }
+
+  async verifyCurrentPassword(userId: string, password: string): Promise<boolean> {
+    const result = await this.db.query<Row>('SELECT password_hash FROM users WHERE id=$1 AND role=\'admin\' AND status=\'active\'', [userId]);
+    const hash = result.rows[0]?.password_hash;
+    return !!hash && verifyPassword(String(hash), password);
   }
 
   async requestMfaRecovery(email: string, password: string): Promise<void> {

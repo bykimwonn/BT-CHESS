@@ -80,7 +80,7 @@ Repeat per-provider production settings only for approved providers. Sandbox pro
 
 ## Age verification integration
 
-`POST /api/auth/age-verification` accepts `{ userId, providerReference, verified, signature }`. The signature must be an HMAC-SHA256 over the exact raw JSON payload using `AGE_VERIFICATION_WEBHOOK_SECRET`. The provider must perform real identity/age verification; the application does not treat a self-declared birth date as verification. `users.age_verified` can also be set by the hosted provider integration described in [KYC.md](KYC.md): the player completes the vendor's check, the vendor calls `POST /api/auth/kyc/webhook` with an HMAC-SHA256 signature over the raw body, and the server derives 18+ itself from the provider-verified date of birth (`KYC_AGE_THRESHOLD`). It can otherwise be set only through this signed integration or through the audited operator record (`POST /admin/users/:id/verification`, confirmation + reason + evidence reference + MFA, written to `admin_actions` and `audit_events`). No user-facing endpoint can set it, and a self-declared birth date is never accepted. Operator records are the fallback when no identity vendor is connected; they describe a check the operator personally performed and are the operator's accountability record, not a substitute for a provider integration once one is connected.
+`POST /api/auth/age-verification` accepts `{ userId, providerReference, verified, signature }`. The signature must be an HMAC-SHA256 over the exact raw JSON payload using `AGE_VERIFICATION_WEBHOOK_SECRET`. The provider must perform real identity/age verification; the application does not treat a self-declared birth date as verification. `users.age_verified` can also be set by the hosted provider integration described in [KYC.md](KYC.md): the player completes the vendor's check, the vendor calls `POST /api/auth/kyc/webhook` with an HMAC-SHA256 signature over the raw body, and the server derives 18+ itself from the provider-verified date of birth (`KYC_AGE_THRESHOLD`). It can otherwise be set only through this signed integration or through the audited operator record (`POST /admin/users/:id/verification`, confirmation + reason + evidence reference + WebAuthn passkey approval in production, written to `admin_actions` and `audit_events`). No user-facing endpoint can set it, and a self-declared birth date is never accepted. Operator records are the fallback when no identity vendor is connected; they describe a check the operator personally performed and are the operator's accountability record, not a substitute for a provider integration once one is connected.
 
 ## Tax and withholding
 
@@ -106,7 +106,7 @@ Do not enable production keys or accept real deposits until all of these are tru
 - [ ] Production PostgreSQL backup/restore tested.
 - [ ] SMTP, rate limits, CSP, TLS, session cookie flags and monitoring verified.
 - [ ] Sandbox webhook, refund, reversal, chargeback, dispute, settlement and restart tests passed.
-- [ ] Administrator MFA enabled for every admin.
+- [ ] Every admin has registered a device passkey; verify production action-bound passkey prompts work.
 - [ ] Responsible-play limits and self-exclusion tested.
 - [ ] Finance reconciliation and commission account verified.
 
@@ -115,7 +115,7 @@ If any box is unchecked, keep `OPERATING_MODE=free` or `test`.
 
 ## Jurisdiction policies and international release
 
-Migration `002_international_modes.sql` creates server-side `jurisdiction_policies` for `*`, `ZZ` (undisclosed), `ZW`, `US` and `GB`. Free play is allowed by default; real money is disabled for every seeded jurisdiction. Administrators can update policies only with MFA, explicit confirmation, a documented reason and immutable audit records.
+Migration `002_international_modes.sql` creates server-side `jurisdiction_policies` for `*`, `ZZ` (undisclosed), `ZW`, `US` and `GB`. Free play is allowed by default; real money is disabled for every seeded jurisdiction. Administrators can update policies only with a production passkey approval, explicit confirmation, a documented reason and immutable audit records.
 
 A player's country of residence is voluntary and used only for free-play/test policy and optional flag display. Real-money eligibility requires `eligibility_jurisdiction`, `eligibility_verified_at`, `location_verified_at`, `identity_verified`, `age_verified` and `email_verified`, plus a policy that permits `real` competitions and an approved provider. A selected country or IP address cannot override this.
 

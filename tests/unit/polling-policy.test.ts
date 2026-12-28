@@ -43,6 +43,8 @@ test('presence keeps the opponent honest while hidden, then stops when decided',
   assert.equal(presenceDelay({ status: 'active', hidden: false }), PRESENCE_ACTIVE_MS);
   // A player who switched apps is not disconnected; the opponent still sees them.
   assert.equal(presenceDelay({ status: 'active', hidden: true }), PRESENCE_HIDDEN_MS);
+  // A hidden tab still beats, because silence is adjudicated as abandonment.
+  assert.ok(PRESENCE_HIDDEN_MS >= 30_000, 'hidden presence is a keep-alive, not a second poll loop');
   assert.equal(presenceDelay({ status: null, hidden: false }), PRESENCE_ACTIVE_MS);
   assert.equal(presenceDelay({ status: 'finished', hidden: false }), null);
   assert.equal(presenceDelay({ status: 'aborted', hidden: true }), null);

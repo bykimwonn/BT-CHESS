@@ -26,6 +26,7 @@
     "preflight": "tsx scripts/preflight.ts",
     "email:test": "tsx scripts/email-test.ts",
     "compliance:draft": "tsx scripts/compliance-draft.ts",
+    "puzzles:import": "tsx scripts/import-lichess-puzzles.ts",
     "compliance:sign": "tsx scripts/sign-activation.ts",
     "bootstrap:admin": "tsx scripts/bootstrap-admin.ts",
     "reconcile": "tsx scripts/reconcile.ts",

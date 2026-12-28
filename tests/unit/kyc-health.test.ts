@@ -141,12 +141,16 @@ test('the vendor spelling of the webhook secret is accepted', async () => {
   try {
     for (const key of keys) delete process.env[key];
     Object.assign(process.env, { KYC_PROVIDER: 'didit', DIDIT_API_KEY: 'sk_live_example', KYC_WORKFLOW_ID: 'wf-1' });
-    assert.equal(kycSettings().configured, false, 'no signing secret yet');
-    assert.match(kycSettings().missing.join(','), /KYC_WEBHOOK_SECRET/);
+    // Sessions must start with the API key and workflow alone: a webhook secret
+    // only decides whether approvals arrive by push or by the polling fallback.
+    assert.equal(kycSettings().configured, true, 'sessions do not need the signing secret');
+    assert.equal(kycSettings().webhookConfigured, false);
+    assert.doesNotMatch(kycSettings().missing.join(','), /KYC_WEBHOOK_SECRET/);
     process.env.DIDIT_WEBHOOK_SECRET = 'whsec_example';
     const settings = kycSettings();
     assert.equal(settings.webhookSecret, 'whsec_example');
-    assert.equal(settings.configured, true, 'the vendor spelling completes the configuration');
+    assert.equal(settings.webhookConfigured, true, 'the vendor spelling is accepted');
+    assert.equal(settings.configured, true);
     assert.equal(settings.provider, 'didit');
     assert.equal(settings.sessionUrl, 'https://verification.didit.me/v3/session/');
   } finally {

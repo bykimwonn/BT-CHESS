@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { startAuthentication, startRegistration, type PublicKeyCredentialRequestOptionsJSON, type PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
+import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatMoney, type PlatformStatus } from '@shared/contracts';
 import { api, errorMessage, type ApiOptions } from '../lib/api';
 import { useToast } from '../app/ToastProvider';
+import { useAuth } from '../app/AuthProvider';
+import { AdminDevicesCard } from '../components/AdminDevices';
+import { CommissionCard, ReconciliationCard, SystemHealthCard } from '../components/AdminSystemCards';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
 
@@ -18,6 +21,7 @@ function agentCodeDraft(value: string): string { return value.replace(/[^A-Za-z0
 export function AdminPage() {
   const toast = useToast();
   const queryClient = useQueryClient();
+  const { user: currentUser } = useAuth();
   const [tab, setTab] = useState<Tab>('overview');
   const [reason, setReason] = useState('');
   // EcoCash/InnBucks confirmation code from the operator's own payout receipt.
@@ -35,7 +39,6 @@ export function AdminPage() {
   const [agentForm, setAgentForm] = useState({ usernameOrEmail: '', code: '', name: '', location: '', voucherLimit: '1000', dailyDepositLimit: '5000', dailyPayoutLimit: '5000' });
   const [remitForm, setRemitForm] = useState<{ agentId: string; amount: string; reference: string } | null>(null);
   const [tellerCode, setTellerCode] = useState('');
-  const [passkeySetupPassword, setPasskeySetupPassword] = useState('');
   const [adminPasswordDraft, setAdminPasswordDraft] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [operatorDetails,setOperatorDetails]=useState({operatorName:'',operatorNumber:'',supportPhone:'',supportEmail:'',depositNotice:'',withdrawalNotice:''});
 
@@ -43,7 +46,6 @@ export function AdminPage() {
   // One server flag decides whether any age/identity-provider surface exists.
   const platform = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000, enabled: adminReady });
   const kycEnabled = platform.data?.kycEnabled === true;
-  const passkeys = useQuery({ queryKey: ['admin', 'passkeys'], queryFn: () => api<{ items: Array<Record<string, any>> }>('/admin/passkeys') });
   const adminApi = useCallback(async <T,>(path: string, options: ApiOptions = {}): Promise<T> => {
     const method = (options.method ?? 'GET').toUpperCase();
     const headers = new Headers(options.headers);
@@ -59,16 +61,6 @@ export function AdminPage() {
     }
     return api<T>(path, { ...options, headers });
   }, []);
-  const registerPasskey = async () => {
-    setBusy(true);
-    try {
-      const optionsJSON = await api<PublicKeyCredentialCreationOptionsJSON>('/admin/passkeys/register/options', { method: 'POST', body: { password: passkeySetupPassword } });
-      const response = await startRegistration({ optionsJSON });
-      await api('/admin/passkeys/register/verify', { method: 'POST', body: { response } });
-      setPasskeySetupPassword(''); await passkeys.refetch(); toast.success('Passkey ready', 'Device verification is now required to approve sensitive administrator actions.');
-    } catch (error) { toast.error('Could not register passkey', errorMessage(error)); }
-    finally { setBusy(false); }
-  };
   const invalidateAll = () => { void queryClient.invalidateQueries({ queryKey: ['admin'] }); };
 
   const action = useCallback(async (path: string, body: Record<string, unknown> = {}) => {
@@ -107,6 +99,16 @@ export function AdminPage() {
   const cashAgents = useQuery({ queryKey: ['admin', 'cash-agents', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/cash-agents'), enabled: adminReady && tab === 'agents' });
   const cashVouchers = useQuery({ queryKey: ['admin', 'cash-vouchers', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/cash-vouchers?limit=200'), enabled: adminReady && tab === 'agents' });
   const voucherFilter = agentCodeDraft(tellerCode).slice(-4);
+  // The approval buttons stay disabled until the audit trail is complete, and
+  // the page says which part is still missing instead of leaving a dead button.
+  const approvalLocked = !confirmed || reason.trim().length < 8;
+  const approvalHint = !confirmed
+    ? 'Tick “I reviewed and confirm the action” above to unlock approvals.'
+    : reason.trim().length < 8
+      ? 'Add a reason of at least 8 characters above to unlock approvals.'
+      : '';
+  const ownRequest = (row: Record<string, any>) => Boolean(currentUser && String(row.user_id) === currentUser.id);
+
   const visibleVouchers = (cashVouchers.data?.items ?? []).filter((row) => !voucherFilter || String(row.codeLast4) === voucherFilter);
   const supportTickets = useQuery({ queryKey: ['admin', 'support', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/support'), enabled: adminReady && tab === 'support' });
   const securityEvents = useQuery({ queryKey: ['admin', 'security-events', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/security-events'), enabled: adminReady && tab === 'security' });
@@ -201,9 +203,9 @@ export function AdminPage() {
     <div className="container">
       <PageHeader eyebrow="ADMIN CONTROL ROOM" title="Administration" description="Manage deposits, withdrawals, accounts and platform settings. Every sensitive change is audited and confirmed with your registered device passkey." />
 
-      <section className="card admin-passkey-status" style={{ marginBottom: '1rem' }}>
-        <div className="admin-passkey-row"><div><strong>Administrator device approval</strong><p className="small muted" style={{ margin: '.3rem 0 0' }}>{passkeys.data?.items.length ? `${passkeys.data.items.length} passkey${passkeys.data.items.length === 1 ? '' : 's'} registered. Sensitive changes prompt your device to verify you.` : 'Register a passkey. Your device may use fingerprint, face unlock, or its PIN.'}</p></div><label className="field admin-passkey-password"><span className="field-label">Current password to add device</span><input className="input" type="password" autoComplete="current-password" value={passkeySetupPassword} onChange={(e) => setPasskeySetupPassword(e.target.value)} /></label><button className="btn btn-primary btn-sm" disabled={busy || !passkeySetupPassword} onClick={() => void registerPasskey()}><Icon name="lock" size={15} /> {passkeys.data?.items.length ? 'Add passkey' : 'Set up device approval'}</button></div>
-      </section>
+      <div style={{ marginBottom: '1rem' }}>
+        <AdminDevicesCard compact adminApi={adminApi} onManage={() => { setTab('settings'); setTimeout(() => document.getElementById('admin-devices')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60); }} />
+      </div>
       <section className="card admin-action-confirm" style={{ marginBottom: '1rem' }}>
         <div className="grid-2"><label className="field"><span className="field-label">Reason for sensitive changes</span><input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Document why this admin action is needed" /></label><label className="checkbox" style={{ alignSelf: 'end' }}><input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> I reviewed and confirm the action</label></div>
       </section>
@@ -216,8 +218,8 @@ export function AdminPage() {
           {['users', 'activeGames', 'finishedGames', 'openDisputes', 'pendingSettlements', 'postedSettlements', 'pendingDeposits', 'pendingWithdrawals', 'openChallenges'].map((key) => <div className="card" key={key}><div className="stat-label">{key.replace(/([A-Z])/g, ' $1')}</div><div className="stat-value">{Number(overview.data[key] ?? 0)}</div></div>)}
         </div>}
         <div className="grid-2">
-          <section className="card"><h2 className="card-title">Ledger reconciliation</h2><pre className="mono small" style={{ overflowX: 'auto' }}>{JSON.stringify(overview.data?.reconciliation ?? {}, null, 2)}</pre></section>
-          <section className="card"><h2 className="card-title">System health</h2><pre className="mono small" style={{ overflowX: 'auto' }}>{JSON.stringify(system.data ?? {}, null, 2)}</pre></section>
+          <ReconciliationCard data={overview.data?.reconciliation} loading={overview.isLoading} />
+          <SystemHealthCard data={system.data} loading={system.isLoading} />
         </div>
       </div>}
 
@@ -289,12 +291,12 @@ export function AdminPage() {
       </section>}
 
       {adminReady && tab === 'ledger' && <div className="stack">
-        <div className="grid-3">
-          <section className="card"><h2 className="card-title">Commission</h2><pre className="mono small">{JSON.stringify(commissionReport.data ?? {}, null, 2)}</pre></section>
-          <section className="card"><h2 className="card-title">Reconciliation</h2><pre className="mono small">{JSON.stringify(reconciliation.data ?? {}, null, 2)}</pre>
-            <button className="btn btn-sm" disabled={busy} onClick={() => void action('/admin/settlements/reconcile')}>Reconcile pending settlements</button></section>
-          <section className="card"><h2 className="card-title">Settlements</h2><div className="small">{settlements.data?.items.length ?? 0} records</div></section>
+        <div className="grid-2">
+          <CommissionCard data={commissionReport.data} loading={commissionReport.isLoading} />
+          <ReconciliationCard data={reconciliation.data} loading={reconciliation.isLoading} />
         </div>
+        <section className="card"><div className="card-header"><div><h2 className="card-title">Pending settlements</h2><p className="card-subtitle">Games whose payout has not been posted yet. Reconciling retries each one exactly once.</p></div><span className="pill pill-muted">{settlements.data?.items.length ?? 0} records</span></div>
+          <button className="btn btn-sm" disabled={busy} onClick={() => void action('/admin/settlements/reconcile')}>Reconcile pending settlements</button></section>
         <section className="card"><div className="card-header"><h2 className="card-title">Immutable ledger journal</h2><span className="pill">{ledger.data?.items.length ?? 0} lines</span></div>
           <div className="table-wrap" style={{ maxHeight: 500, overflowY: 'auto' }}><table className="table"><thead><tr><th>Date</th><th>Type</th><th>Reference</th><th>Account</th><th>Purpose</th><th className="text-right">Delta</th></tr></thead>
             <tbody>{ledger.data?.items.map((row, index) => <tr key={`${String(row.id)}-${index}`}><td>{new Date(String(row.created_at)).toLocaleString()}</td><td>{String(row.type)}</td><td className="mono tiny">{String(row.reference)}</td><td>{String(row.owner_type)}</td><td>{String(row.purpose)}</td><td className={`text-right mono ${Number(row.amount_cents) >= 0 ? 'positive' : 'negative'}`}>{Number(row.amount_cents) >= 0 ? '+' : ''}{formatMoney(Number(row.amount_cents))}</td></tr>)}</tbody></table></div>
@@ -303,12 +305,14 @@ export function AdminPage() {
 
       {adminReady && ['deposits', 'withdrawals', 'settings'].includes(tab) && <div className="stack">
         {tab === 'settings' && <section className="card"><h2 className="card-title">Operator Payment Details</h2><p className="card-subtitle">Saved immediately and shown to players without redeploying.</p><form className="grid-2" onSubmit={e=>{e.preventDefault();setBusy(true);void adminApi('/admin/mobile-money/settings',{method:'PUT',body:operatorDetails}).then(()=>{toast.success('Operator details saved');void queryClient.invalidateQueries({queryKey:['admin','mobile-money-settings']});void queryClient.invalidateQueries({queryKey:['manual-mobile-money-config']});}).catch(err=>toast.error('Could not save details',errorMessage(err))).finally(()=>setBusy(false));}}>{([['operatorName','Operator name'],['operatorNumber','EcoCash / InnBucks number'],['supportPhone','Contact phone'],['supportEmail','Support email'],['depositNotice','Deposit window notice'],['withdrawalNotice','Withdrawal window notice']] as const).map(([key,label])=><label className="field" key={key}><span className="field-label">{label} *</span><input className="input" required value={operatorDetails[key]} onChange={e=>setOperatorDetails(v=>({...v,[key]:e.target.value}))}/></label>)}<button className="btn btn-primary" disabled={busy}>Save operator details</button></form></section>}
-        {tab === 'settings' && <section className="card"><h2 className="card-title">Administrator security</h2><p className="small muted">Sign in with your password and verified email. Add a device passkey above; the server requires it to authorize sensitive changes. Your device may prompt for fingerprint, face unlock, or a PIN.</p><form className="grid-2" onSubmit={(event) => { event.preventDefault(); if (adminPasswordDraft.newPassword !== adminPasswordDraft.confirmPassword) { toast.error('Passwords do not match'); return; } void adminApi('/auth/change-password', { method: 'POST', body: { currentPassword: adminPasswordDraft.currentPassword, newPassword: adminPasswordDraft.newPassword } }).then(() => { toast.success('Password changed', 'Please sign in again with the new password.'); setAdminPasswordDraft({ currentPassword: '', newPassword: '', confirmPassword: '' }); }).catch((error) => toast.error('Password change failed', errorMessage(error))); }}><label className="field"><span className="field-label">Current password</span><input className="input" type="password" autoComplete="current-password" required value={adminPasswordDraft.currentPassword} onChange={(e) => setAdminPasswordDraft({ ...adminPasswordDraft, currentPassword: e.target.value })} /></label><label className="field"><span className="field-label">New password</span><input className="input" type="password" autoComplete="new-password" minLength={12} required value={adminPasswordDraft.newPassword} onChange={(e) => setAdminPasswordDraft({ ...adminPasswordDraft, newPassword: e.target.value })} /></label><label className="field"><span className="field-label">Confirm new password</span><input className="input" type="password" autoComplete="new-password" required value={adminPasswordDraft.confirmPassword} onChange={(e) => setAdminPasswordDraft({ ...adminPasswordDraft, confirmPassword: e.target.value })} /></label><button className="btn btn-primary" disabled={!adminPasswordDraft.currentPassword || adminPasswordDraft.newPassword.length < 12}>Change password with passkey approval</button></form></section>}
-        {tab !== 'settings' && <section className="card"><div className="card-header"><div><h2 className="card-title">{tab === 'deposits' ? 'Deposit approvals' : 'Withdrawal approvals'}</h2><p className="card-subtitle">Verify external receipts/payouts before approving. Every decision is locked, journaled and audited.</p></div><span className="pill">{(mobileMoneyQueue.data?.deposits.length??0)+(mobileMoneyQueue.data?.withdrawals.length??0)} pending</span></div>
+        {tab === 'settings' && <AdminDevicesCard adminApi={adminApi} />}
+        {tab === 'settings' && <section className="card"><h2 className="card-title">Administrator security</h2><p className="small muted">Sign in with your password and verified email. Sensitive changes also require a registered device — manage those above.</p><form className="grid-2" onSubmit={(event) => { event.preventDefault(); if (adminPasswordDraft.newPassword !== adminPasswordDraft.confirmPassword) { toast.error('Passwords do not match'); return; } void adminApi('/auth/change-password', { method: 'POST', body: { currentPassword: adminPasswordDraft.currentPassword, newPassword: adminPasswordDraft.newPassword } }).then(() => { toast.success('Password changed', 'Please sign in again with the new password.'); setAdminPasswordDraft({ currentPassword: '', newPassword: '', confirmPassword: '' }); }).catch((error) => toast.error('Password change failed', errorMessage(error))); }}><label className="field"><span className="field-label">Current password</span><input className="input" type="password" autoComplete="current-password" required value={adminPasswordDraft.currentPassword} onChange={(e) => setAdminPasswordDraft({ ...adminPasswordDraft, currentPassword: e.target.value })} /></label><label className="field"><span className="field-label">New password</span><input className="input" type="password" autoComplete="new-password" minLength={12} required value={adminPasswordDraft.newPassword} onChange={(e) => setAdminPasswordDraft({ ...adminPasswordDraft, newPassword: e.target.value })} /></label><label className="field"><span className="field-label">Confirm new password</span><input className="input" type="password" autoComplete="new-password" required value={adminPasswordDraft.confirmPassword} onChange={(e) => setAdminPasswordDraft({ ...adminPasswordDraft, confirmPassword: e.target.value })} /></label><button className="btn btn-primary" disabled={!adminPasswordDraft.currentPassword || adminPasswordDraft.newPassword.length < 12}>Change password with passkey approval</button></form></section>}
+        {tab !== 'settings' && <section className="card"><div className="card-header"><div><h2 className="card-title">{tab === 'deposits' ? 'Deposit approvals' : 'Withdrawal approvals'}</h2><p className="card-subtitle">Verify external receipts/payouts before approving. Every decision is locked, journaled and audited.</p></div><span className="pill">{tab === 'deposits' ? (mobileMoneyQueue.data?.deposits.length ?? 0) : (mobileMoneyQueue.data?.withdrawals.length ?? 0)} pending</span></div>
           <input className="input" placeholder="Search code, name, phone or username" aria-label="Search mobile money requests" value={search} onChange={e=>setSearch(e.target.value)} />
+          {approvalLocked && <p className="admin-lock-hint tiny" data-testid="approval-lock-hint"><Icon name="lock" size={13} /> {approvalHint}</p>}
           {mobileMoneyQueue.error&&<ErrorState message={errorMessage(mobileMoneyQueue.error)} retry={()=>void mobileMoneyQueue.refetch()} />}
           {tab === 'deposits' && <><h3>Deposit requests</h3><div className="table-wrap"><table className="table"><thead><tr><th>Player</th><th>Legal name</th><th>Phone</th><th>Provider</th><th>Amount</th><th>Approval code</th><th>Submitted</th><th>Actions</th></tr></thead><tbody>
-            {mobileMoneyQueue.data?.deposits.map(row=><tr key={String(row.id)}><td>@{String(row.username)}</td><td>{String(row.legal_name)}</td><td className="mono">{String(row.mobile_money_number)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td><button className="btn btn-sm" onClick={()=>void navigator.clipboard.writeText(String(row.approval_code))}>{String(row.approval_code)} · Copy</button></td><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="row-wrap"><button className="btn btn-sm btn-primary" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/deposits/${String(row.id)}/approve`)}>Approve</button><button className="btn btn-sm" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/deposits/${String(row.id)}/reject`)}>Reject</button></td></tr>)}
+            {mobileMoneyQueue.data?.deposits.map(row=><tr key={String(row.id)}><td>@{String(row.username)}</td><td>{String(row.legal_name)}</td><td className="mono">{String(row.mobile_money_number)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td><button className="btn btn-sm" onClick={()=>void navigator.clipboard.writeText(String(row.approval_code))}>{String(row.approval_code)} · Copy</button></td><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="row-wrap">{ownRequest(row) ? <span className="tiny muted" data-testid="own-request">Your own request — a second administrator must review it.</span> : <><button className="btn btn-sm btn-primary" disabled={busy||approvalLocked} title={approvalLocked?approvalHint:''} onClick={()=>void action(`/admin/deposits/${String(row.id)}/approve`)}>Approve</button><button className="btn btn-sm" disabled={busy||approvalLocked} title={approvalLocked?approvalHint:''} onClick={()=>void action(`/admin/deposits/${String(row.id)}/reject`)}>Reject</button></>}</td></tr>)}
             {!mobileMoneyQueue.data?.deposits.length&&<tr><td colSpan={8} className="muted">No pending deposits.</td></tr>}
           </tbody></table></div></>}
           {tab === 'withdrawals' && <><h3>Withdrawal requests</h3>
@@ -318,7 +322,7 @@ export function AdminPage() {
             <span className="field-hint">Send the money from your own EcoCash/InnBucks app first, then record the code the provider gave you. The player sees it against their payout and can match it to their SMS.</span>
           </label>
           <div className="table-wrap"><table className="table"><thead><tr><th>Player</th><th>Legal name</th><th>Phone</th><th>Provider</th><th>Amount</th><th>Payout reference</th><th>Requested</th><th>Actions</th></tr></thead><tbody>
-            {mobileMoneyQueue.data?.withdrawals.map(row=><tr key={String(row.id)}><td>@{String(row.username)}</td><td>{String(row.legal_name)}</td><td className="mono">{String(row.mobile_money_number)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td><button className="btn btn-sm" onClick={()=>void navigator.clipboard.writeText(String(row.payout_reference))}>{String(row.payout_reference)} · Copy</button></td><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="row-wrap"><button className="btn btn-sm btn-primary" disabled={busy||!confirmed||reason.trim().length<8||payoutCode.trim().length<4} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/mark-paid`,{payoutCode:payoutCode.trim()})}>Mark Paid</button><button className="btn btn-sm" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/reject`)}>Reject</button></td></tr>)}
+            {mobileMoneyQueue.data?.withdrawals.map(row=><tr key={String(row.id)}><td>@{String(row.username)}</td><td>{String(row.legal_name)}</td><td className="mono">{String(row.mobile_money_number)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td><button className="btn btn-sm" onClick={()=>void navigator.clipboard.writeText(String(row.payout_reference))}>{String(row.payout_reference)} · Copy</button></td><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="row-wrap">{ownRequest(row) ? <span className="tiny muted" data-testid="own-request">Your own payout — a second administrator must review it.</span> : <><button className="btn btn-sm btn-primary" disabled={busy||approvalLocked||payoutCode.trim().length<4} title={approvalLocked?approvalHint:payoutCode.trim().length<4?'Record the payout confirmation code above first.':''} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/mark-paid`,{payoutCode:payoutCode.trim()})}>Mark paid</button><button className="btn btn-sm" disabled={busy||approvalLocked} title={approvalLocked?approvalHint:''} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/reject`)}>Reject</button></>}</td></tr>)}
             {!mobileMoneyQueue.data?.withdrawals.length&&<tr><td colSpan={8} className="muted">No pending payouts.</td></tr>}
           </tbody></table></div></>}
         </section>}

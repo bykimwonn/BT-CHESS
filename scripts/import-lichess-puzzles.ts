@@ -182,8 +182,30 @@ async function main(): Promise<void> {
 
   // One connection, small batches: this is a one-off maintenance task and must
   // not compete with players for the pooler's connection budget.
-  const pool = new pg.Pool({ connectionString: databaseUrl, max: 1 });
-  const client = await pool.connect();
+  //
+  // TLS is not optional here. The Supabase pooler refuses unencrypted sessions,
+  // and the first version of this script connected in plaintext and died with a
+  // bare exit code. The rule now: remote hosts always get TLS; the URL's own
+  // sslmode wins when it is explicit, and only a local socket is exempt. A
+  // maintenance script should never be the thing that downgrades the transport.
+  const parsedUrl = (() => { try { return new URL(databaseUrl); } catch { return null; } })();
+  const host = parsedUrl?.hostname ?? '';
+  const sslmode = parsedUrl?.searchParams.get('sslmode') ?? null;
+  const localHost = host === '' || host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  const ssl = sslmode === 'disable' || localHost
+    ? undefined
+    : { rejectUnauthorized: /^(require|verify-ca|verify-full)$/.test(sslmode ?? '') };
+  if (ssl) console.log(`TLS: on${sslmode ? ` (sslmode=${sslmode})` : ' (defaulted; add ?sslmode=require to pin the CA)'}`);
+  const pool = new pg.Pool({ connectionString: databaseUrl, max: 1, ssl, connectionTimeoutMillis: 15_000 });
+  let client;
+  try {
+    client = await pool.connect();
+  } catch (error) {
+    console.error(`Could not connect to ${safeTarget(databaseUrl)}: ${error instanceof Error ? error.message : String(error)}`);
+    console.error('Check that DATABASE_URL is the Supabase session-pooler URL (host aws-0-<region>.pooler.supabase.com, port 5432), that the password is current, and that the project is not paused.');
+    await pool.end().catch(() => undefined);
+    throw error;
+  }
   let inserted = 0;
   let duplicates = 0;
   try {

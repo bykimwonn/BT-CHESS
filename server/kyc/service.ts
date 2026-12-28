@@ -7,6 +7,7 @@ import { uuid } from '../services/ids.js';
 import { env } from '../config/env.js';
 import { kycSettings, type KycSettings } from './config.js';
 import { deepFind, normalizeProviderDecision, verifyWebhookSignature, type ProviderDecision } from './decision.js';
+import { providerFailureReason } from './detail.js';
 import {
   canPollProvider,
   decisionUrl,
@@ -102,7 +103,11 @@ export class KycService {
 
   /** Return URL the provider sends the browser back to. */
   returnUrl(): string {
-    return `${env.publicOrigin.replace(/\/+$/, '')}/settings?kyc=return#verification`;
+    // No fragment: a `#` in a callback URL is stripped by browsers and rejected
+    // outright by some vendor validators, which turns a working flow into an
+    // opaque 400. The tab is selected with a query parameter instead, which the
+    // Settings page honours.
+    return `${env.publicOrigin.replace(/\/+$/, '')}/settings?kyc=return&tab=verification`;
   }
 
   private async requireConfigured(): Promise<KycSettings> {
@@ -164,9 +169,11 @@ export class KycService {
     }
 
     if (!response.ok) {
-      const detail = await response.text().catch(() => '');
-      await this.markFailed(sessionId, `provider_http_${response.status}`);
-      this.log.warn({ status: response.status, provider: settings.provider, body: detail.slice(0, 400) }, 'kyc provider rejected session request');
+      const body = await response.text().catch(() => '');
+      // The vendor's own sentence is the diagnosis ("workflow_id: Invalid pk"),
+      // so it is stored with the status instead of being logged and lost.
+      await this.markFailed(sessionId, providerFailureReason(response.status, body));
+      this.log.warn({ status: response.status, provider: settings.provider, body: body.slice(0, 400) }, 'kyc provider rejected session request');
       throw unavailable('The verification provider rejected the request. Ask the operator to check the provider configuration.');
     }
 

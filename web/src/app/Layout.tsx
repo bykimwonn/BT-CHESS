@@ -88,10 +88,10 @@ export function Layout() {
   const [passwordError, setPasswordError] = useState('');
   const [passwordBusy, setPasswordBusy] = useState(false);
   const adminSetupAllowed = user?.role === 'admin' && !mfaEnabled && location.pathname === '/settings';
-  const adminRouteBlocked = user?.role === 'admin' && !location.pathname.startsWith('/admin') && !adminSetupAllowed;
+  const adminRouteBlocked = user?.role === 'admin' && (!mfaEnabled ? !adminSetupAllowed : !location.pathname.startsWith('/admin'));
   useEffect(() => {
     setMobileOpen(false); setUserMenu(false); window.scrollTo({ top: 0, behavior: 'auto' });
-    if (adminRouteBlocked) navigate('/admin', { replace: true });
+    if (adminRouteBlocked) navigate(user?.role === 'admin' && !mfaEnabled ? '/settings' : '/admin', { replace: true });
   }, [location.pathname, location.hash, adminRouteBlocked, navigate]);
 
   return (

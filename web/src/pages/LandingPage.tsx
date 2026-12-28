@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Chess, type Square } from 'chess.js';
 import { useQuery } from '@tanstack/react-query';
@@ -8,6 +8,7 @@ import { ChessBoard } from '../features/chess/ChessBoard';
 import { Icon } from '../components/Icon';
 import { CompetitionRules } from '../components/Competition';
 import { ModeChoiceCards } from '../components/ModeChoiceCards';
+import { useAuth } from '../app/AuthProvider';
 
 const DEMO_FEN = 'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
 
@@ -21,6 +22,12 @@ const FEATURES = [
 ];
 
 export function LandingPage() {
+  const { user } = useAuth();
+  const [lastGameId, setLastGameId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!user) { setLastGameId(null); return; }
+    try { setLastGameId(localStorage.getItem(`rookstone:last-game:${user.id}`)); } catch { setLastGameId(null); }
+  }, [user?.id]);
   const [fen, setFen] = useState(DEMO_FEN);
   const [history, setHistory] = useState<string[]>([]);
   const [message, setMessage] = useState('Try a legal move on this position.');
@@ -49,6 +56,7 @@ export function LandingPage() {
             <Link className="btn btn-primary" to="/play?mode=stakes"><Icon name="trophy" size={17} /> Play for Stakes</Link>
             <Link className="btn" to="/play?mode=free"><Icon name="play" size={17} /> Play Free</Link>
             <Link className="btn btn-ghost" to="/analysis"><Icon name="analysis" size={17} /> Analysis board</Link>
+            {user && lastGameId && <Link className="btn btn-sm" to={`/game/${encodeURIComponent(lastGameId)}`}><Icon name="board" size={16} /> Resume last game</Link>
           </div>
           <div className="hero-proof">
             <span><Icon name="check" size={15} /> No simulated opponents</span>

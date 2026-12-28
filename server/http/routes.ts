@@ -226,6 +226,16 @@ export function createApiRouter(ctx: AppContext): Router {
     res.json({ ...session, mfaEnabled: (await db.query<{ mfa_enabled: boolean }>(
       'SELECT mfa_enabled FROM users WHERE id = $1', [session.user.id])).rows[0]?.mfa_enabled ?? false });
   }));
+  router.post('/auth/mfa/recovery/request', authLimiter, wrap(async (req, res) => {
+    const input = z.object({ email: emailSchema, password: z.string().min(1).max(128) }).parse(req.body);
+    await ctx.auth.requestMfaRecovery(input.email, input.password);
+    res.json({ ok: true });
+  }));
+  router.post('/auth/mfa/recovery/consume', authLimiter, wrap(async (req, res) => {
+    const input = z.object({ token: z.string().min(20).max(200) }).parse(req.body);
+    await ctx.auth.consumeMfaRecovery(input.token);
+    res.json({ ok: true });
+  }));
   router.post('/auth/forgot', authLimiter, wrap(async (req, res) => {
     const { email } = z.object({ email: emailSchema }).parse(req.body);
     res.json(await ctx.auth.forgotPassword(email));

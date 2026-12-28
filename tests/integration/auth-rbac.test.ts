@@ -92,6 +92,41 @@ test('TOTP MFA setup, enable, login challenge and disable are enforced', async (
   assert.equal(disabled.status, 200);
 });
 
+test('email-based authenticator recovery is single-use and requires MFA reenrollment for admin access', async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const admin = await createAdmin(harness.ctx, 'RecoveryAdmin', 'recovery-admin@example.com');
+  const setup = await harness.ctx.auth.setupMfa(admin.id);
+  const { totpCode } = await import('../../server/auth/totp.js');
+  await harness.ctx.auth.enableMfa(admin.id, totpCode(setup.secret));
+  let resetLink = '';
+  harness.ctx.mailer.sendContent = async (_to: string, content: { text: string }) => {
+    resetLink = content.text.split('\n').find((line) => line.includes('mode=mfa-reset')) ?? '';
+    return { delivered: true, reason: undefined } as never;
+  };
+  const client = harness.client();
+  const request = await client.post('/api/auth/mfa/recovery/request', { email: admin.email, password: admin.password });
+  assert.equal(request.status, 200);
+  assert.match(resetLink, /mode=mfa-reset&token=/);
+  const recoveryToken = new URL(resetLink).searchParams.get('token');
+  assert.ok(recoveryToken);
+  const consumed = await client.post('/api/auth/mfa/recovery/consume', { token: recoveryToken });
+  assert.equal(consumed.status, 200);
+  const replay = await client.post('/api/auth/mfa/recovery/consume', { token: recoveryToken });
+  assert.equal(replay.status, 400);
+  const account = await harness.ctx.db.query<{ mfa_enabled: boolean; mfa_secret: string | null }>(
+    'SELECT mfa_enabled,mfa_secret FROM users WHERE id=$1', [admin.id],
+  );
+  assert.equal(account.rows[0]?.mfa_enabled, false);
+  assert.equal(account.rows[0]?.mfa_secret, null);
+  const fresh = harness.client();
+  const login = await fresh.post('/api/auth/login', { email: admin.email, password: admin.password });
+  assert.equal(login.status, 200);
+  assert.equal(login.body.user.role, 'admin');
+  const setupAgain = await fresh.post('/api/auth/mfa/setup', {});
+  assert.equal(setupAgain.status, 200, 'administrator can enroll a new device after email recovery');
+});
+
 test('password recovery uses a single-use expiring token and revokes sessions', async (t) => {
   const harness = await createHarness();
   t.after(() => harness.close());

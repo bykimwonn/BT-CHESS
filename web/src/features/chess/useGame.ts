@@ -17,6 +17,11 @@ export function useGame(gameId: string) {
   const serverOffset = useRef(0);
   const pollInFlight = useRef(false);
 
+  useEffect(() => {
+    if (!user || !gameId) return;
+    try { localStorage.setItem(`rookstone:last-game:${user.id}`, gameId); } catch { /* storage may be disabled */ }
+  }, [gameId, user?.id]);
+
   const refresh = useCallback(async () => {
     if (pollInFlight.current) return null;
     pollInFlight.current = true;

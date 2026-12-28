@@ -35,7 +35,7 @@ Build outputs:
 
 Forcing a rebuild: `ROOKSTONE_FORCE_BUILD=1 npm ci`.
 
-Startup automatically runs checksummed migrations, recovers idle clocks, performs a Stockfish UCI health check, settles any unfinished funded games, and starts maintenance timers. Verify `/api/status` reports `ledgerBaseCurrency: "USD"` and the intended mode after deployment.
+Startup automatically runs checksummed migrations, recovers idle clocks, performs a Stockfish UCI health check, settles any unfinished funded games, and starts maintenance timers. Verify `/api/status` reports `ledgerBaseCurrency: "USD"` and the intended mode after deployment. The Vercel function runtime does not run migrations; apply `server/db/migrations/009_mfa_recovery_tokens.sql` to the production database before deploying the authenticator-recovery UI/API to a Vercel-backed environment. Render's Node startup applies it automatically.
 
 ## Environment
 

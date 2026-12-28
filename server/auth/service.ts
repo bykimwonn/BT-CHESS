@@ -9,7 +9,7 @@ import { sessionSecret } from '../services/secrets.js';
 import type { LedgerService } from '../finance/ledger.js';
 import type { Mailer } from '../services/mailer.js';
 import type { AppLogger } from '../services/logger.js';
-import { newSignInEmail, passwordResetEmail, verificationEmail } from '../services/email-templates.js';
+import { mfaRecoveryEmail, newSignInEmail, passwordResetEmail, verificationEmail } from '../services/email-templates.js';
 import { hashPassword, verifyPassword } from './password.js';
 import { generateTotpSecret, verifyTotp, encryptTotpSecret, decryptTotpSecret, otpauthUrl } from './totp.js';
 import { createSession, findSession, ipHashFromRequest, parseCookies, revokeSession, type AuthUser } from './session.js';
@@ -201,6 +201,48 @@ export class AuthService {
       [uuid(), userId, kind, sha256(sessionSecret() + token), new Date(Date.now() + 60 * 60_000).toISOString()],
     );
     return { token, email: String(result.rows[0].email) };
+  }
+
+  async requestMfaRecovery(email: string, password: string): Promise<void> {
+    const parsed = emailSchema.safeParse(email);
+    if (!parsed.success) return;
+    const result = await this.db.query<Row>(
+      'SELECT id, email, password_hash, mfa_enabled, email_verified, status FROM users WHERE lower(email)=lower($1)',
+      [parsed.data],
+    );
+    const account = result.rows[0];
+    if (!account || account.status !== 'active' || !account.email_verified || !account.mfa_enabled
+      || !await verifyPassword(String(account.password_hash), password)) return;
+    const token = randomToken(32);
+    const expiresAt = new Date(Date.now() + 15 * 60_000).toISOString();
+    await this.db.transaction(async (tx) => {
+      await tx.query('UPDATE mfa_recovery_tokens SET used_at=now() WHERE user_id=$1 AND used_at IS NULL', [account.id]);
+      await tx.query(
+        'INSERT INTO mfa_recovery_tokens (id,user_id,token_hash,expires_at) VALUES ($1,$2,$3,$4)',
+        [uuid(), account.id, sha256(sessionSecret() + token), expiresAt],
+      );
+    });
+    await this.mailer.sendContent(
+      String(account.email),
+      mfaRecoveryEmail(`${env.publicOrigin}/auth?mode=mfa-reset&token=${encodeURIComponent(token)}`),
+    );
+  }
+
+  async consumeMfaRecovery(token: string): Promise<void> {
+    const tokenHash = sha256(sessionSecret() + token);
+    await this.db.transaction(async (tx) => {
+      const result = await tx.query<Row>(
+        'SELECT id,user_id,expires_at,used_at FROM mfa_recovery_tokens WHERE token_hash=$1 FOR UPDATE', [tokenHash],
+      );
+      const row = result.rows[0];
+      if (!row || row.used_at || new Date(String(row.expires_at)).getTime() <= Date.now()) {
+        throw badRequest('This authenticator recovery link is invalid or expired');
+      }
+      await tx.query('UPDATE mfa_recovery_tokens SET used_at=now() WHERE id=$1', [row.id]);
+      await tx.query('UPDATE users SET mfa_enabled=FALSE,mfa_secret=NULL,updated_at=now() WHERE id=$1', [row.user_id]);
+      await tx.query('UPDATE auth_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [row.user_id]);
+      await audit(tx, 'auth.mfa_recovery_completed', 'user', String(row.user_id), {}, { type: 'user', id: String(row.user_id) });
+    });
   }
 
   async forgotPassword(email: string): Promise<{ delivered: boolean; devResetToken?: string; reason?: string }> {

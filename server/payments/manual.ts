@@ -7,34 +7,277 @@ import { LedgerService } from '../finance/ledger.js';
 import { audit, notify } from '../services/audit.js';
 import { badRequest, conflict, forbidden, notFound, unavailable } from '../services/errors.js';
 import { uuid } from '../services/ids.js';
-import { formatMoney } from '../../shared/contracts.js';
+import { formatMoney, type OperatorProviders, type PayoutFeeRuleView, type PayoutProvider, type PayoutQuoteView } from '../../shared/contracts.js';
+import {
+  computePayout, isFreeTierRates, paidFallbackRule, providerCeilingCents, ruleForAmount,
+} from './payoutFees.js';
 
-type MobileProvider = 'ecocash' | 'innbucks';
+type MobileProvider = PayoutProvider;
 interface RequestInput { provider: MobileProvider; legalName: string; mobileMoneyNumber: string; amountCents: number; approvalCode?: string; confirmed?: boolean }
-/** What the player is told before they agree to a payout. Every figure is computed here, never in the browser. */
-export interface WithdrawalPreview { provider: MobileProvider; requestedCents: number; amountCents: number; feeCents: number; netCents: number; availableCents: number; remainingCents: number; cappedByBalance: boolean; payoutWindowHours: number; notice: string }
+interface OperatorProfile { operatorName: string; operatorNumber: string }
+interface StoredOperatorDetails {
+  operatorName?: string;
+  operatorNumber?: string;
+  providers?: Partial<Record<MobileProvider, Partial<OperatorProfile>>>;
+  supportPhone?: string;
+  supportEmail?: string;
+  depositNotice?: string;
+  withdrawalNotice?: string;
+}
+/**
+ * What the player is told before they agree to a payout. Every figure is
+ * computed here, never in the browser: `amountCents` leaves the wallet,
+ * `netCents` is what the operator must send, and the difference is the
+ * provider fee plus IMTT that the player effectively pays.
+ */
+export interface WithdrawalPreview {
+  provider: MobileProvider;
+  requestedCents: number;
+  amountCents: number;
+  feeCents: number;
+  netCents: number;
+  availableCents: number;
+  remainingCents: number;
+  cappedByBalance: boolean;
+  payoutWindowHours: number;
+  notice: string;
+  providerFeeBps: number;
+  imttBps: number;
+  bufferCents: number;
+  effectiveBps: number;
+  isFreeTier: boolean;
+  freeTierExhausted: boolean;
+  minCents: number;
+  maxCents: number;
+}
+const PROVIDER_LABEL: Record<MobileProvider, string> = { ecocash: 'EcoCash', innbucks: 'InnBucks' };
 const phoneValid = /^\+2637\d{8}$/;
 const providerValid = (value: unknown): value is MobileProvider => value === 'ecocash' || value === 'innbucks';
+
+function rowToRule(row: Row): PayoutFeeRuleView {
+  return {
+    id: String(row.id),
+    provider: String(row.provider) as MobileProvider,
+    minCents: Number(row.min_cents),
+    maxCents: Number(row.max_cents),
+    providerFeeBps: Number(row.provider_fee_bps),
+    imttBps: Number(row.imtt_bps),
+    bufferCents: Number(row.buffer_cents),
+    active: row.active !== false,
+    updatedAt: new Date(String(row.updated_at)).toISOString(),
+  };
+}
 
 export class ManualMobileMoneyService {
   constructor(private readonly db: Database, private readonly ledger: LedgerService, private readonly compliance: ComplianceState,
     private readonly eligibility: EligibilityService, private readonly auth: AuthService) {}
 
   enabled(): boolean { return env.mobileMoneyManualEnabled; }
-  async operatorDetails(): Promise<Record<string, unknown>> {
+
+  async operatorDetails(): Promise<StoredOperatorDetails> {
     const result = await this.db.query<Row>("SELECT value FROM platform_config WHERE key='mobile_money_operator_details'");
-    return (result.rows[0]?.value ?? {}) as Record<string, unknown>;
+    return (result.rows[0]?.value ?? {}) as StoredOperatorDetails;
+  }
+
+  /** Supplier defaults, used until an administrator overrides them. */
+  private defaultsByProvider(): OperatorProviders {
+    return {
+      ecocash: { operatorName: env.mobileMoneyOperatorName, operatorNumber: env.mobileMoneyOperatorNumber },
+      innbucks: { operatorName: env.mobileMoneyInnBucksOperatorName, operatorNumber: env.mobileMoneyInnBucksOperatorNumber },
+    };
+  }
+
+  /**
+   * The deposit identity for each provider. EcoCash and InnBucks are separate
+   * wallets with separate numbers, so a player must never be told to send to the
+   * wrong one. Precedence: stored per-provider value → legacy single value (which
+   * has always been the EcoCash number) → environment default.
+   */
+  async providerDetails(): Promise<OperatorProviders> {
+    const stored = await this.operatorDetails();
+    const defaults = this.defaultsByProvider();
+    const legacy = {
+      operatorName: typeof stored.operatorName === 'string' ? stored.operatorName.trim() : '',
+      operatorNumber: typeof stored.operatorNumber === 'string' ? stored.operatorNumber.trim() : '',
+    };
+    const pick = (provider: MobileProvider, fallback: OperatorProfile): OperatorProfile => {
+      const entry = stored.providers?.[provider] ?? {};
+      const name = typeof entry.operatorName === 'string' ? entry.operatorName.trim() : '';
+      const number = typeof entry.operatorNumber === 'string' ? entry.operatorNumber.trim() : '';
+      return { operatorName: name || fallback.operatorName, operatorNumber: number || fallback.operatorNumber };
+    };
+    return {
+      ecocash: pick('ecocash', {
+        operatorName: legacy.operatorName || defaults.ecocash.operatorName,
+        operatorNumber: legacy.operatorNumber || defaults.ecocash.operatorNumber,
+      }),
+      innbucks: pick('innbucks', defaults.innbucks),
+    };
   }
 
   async publicConfig(): Promise<Record<string, unknown>> {
     const details = await this.operatorDetails();
-    return { enabled: this.enabled(), operatorName: details.operatorName ?? process.env.MOBILE_MONEY_OPERATOR_NAME ?? 'Bongani Tshuma', operatorNumber: details.operatorNumber ?? env.mobileMoneyOperatorNumber, supportPhone: details.supportPhone ?? process.env.MOBILE_MONEY_SUPPORT_PHONE ?? '+263783291237', supportEmail: details.supportEmail ?? process.env.MOBILE_MONEY_SUPPORT_EMAIL ?? 'bykimtann@gmail.com', depositNotice: details.depositNotice ?? process.env.MOBILE_MONEY_DEPOSIT_NOTICE ?? 'Verified within 10–30 minutes during active hours', withdrawalNotice: details.withdrawalNotice ?? process.env.MOBILE_MONEY_WITHDRAWAL_NOTICE ?? 'Processed daily at 12:00 PM and 6:00 PM', approvalWindowHours: env.mobileMoneyApprovalWindowHours,
-      payoutWindowHours: env.mobileMoneyPayoutWindowHours, mode: this.compliance.testMode ? 'test' : this.compliance.realMoneyEnabled ? 'real' : 'free', realMoneyAllowed: this.compliance.realMoneyEnabled };
+    const providers = await this.providerDetails();
+    const rules = await this.loadRules(this.db);
+    const limits = (Object.keys(PROVIDER_LABEL) as MobileProvider[]).reduce<Record<string, { minCents: number; maxCents: number } | null>>((acc, provider) => {
+      acc[provider] = providerCeilingCents(rules.filter((rule) => rule.provider === provider));
+      return acc;
+    }, {});
+    return {
+      enabled: this.enabled(),
+      // Backwards compatible: the top-level pair has always been the EcoCash one.
+      operatorName: providers.ecocash.operatorName,
+      operatorNumber: providers.ecocash.operatorNumber,
+      providers,
+      supportPhone: details.supportPhone ?? process.env.MOBILE_MONEY_SUPPORT_PHONE ?? '+263783291237',
+      supportEmail: details.supportEmail ?? process.env.MOBILE_MONEY_SUPPORT_EMAIL ?? 'bykimtann@gmail.com',
+      depositNotice: details.depositNotice ?? process.env.MOBILE_MONEY_DEPOSIT_NOTICE ?? 'Verified within 10–30 minutes during active hours',
+      withdrawalNotice: details.withdrawalNotice ?? process.env.MOBILE_MONEY_WITHDRAWAL_NOTICE ?? 'Processed daily at 12:00 PM and 6:00 PM',
+      approvalWindowHours: env.mobileMoneyApprovalWindowHours,
+      payoutWindowHours: env.mobileMoneyPayoutWindowHours,
+      freeTierDailyCap: env.mobileMoneyFreeTierDailyCap,
+      limits,
+      mode: this.compliance.testMode ? 'test' : this.compliance.realMoneyEnabled ? 'real' : 'free',
+      realMoneyAllowed: this.compliance.realMoneyEnabled,
+    };
   }
 
-  async updateOperatorDetails(actorId: string, input: Record<string,string>): Promise<void> {
-    await this.db.query(`INSERT INTO platform_config (key,value,updated_by,updated_at,version) VALUES ('mobile_money_operator_details',$1::jsonb,$2,now(),1)
-      ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=now(),version=platform_config.version+1`, [JSON.stringify(input),actorId]);
+  async updateOperatorDetails(actorId: string, input: StoredOperatorDetails & { providers: OperatorProviders }): Promise<void> {
+    const providers: OperatorProviders = {
+      ecocash: { operatorName: input.providers.ecocash.operatorName, operatorNumber: input.providers.ecocash.operatorNumber },
+      innbucks: { operatorName: input.providers.innbucks.operatorName, operatorNumber: input.providers.innbucks.operatorNumber },
+    };
+    const value: StoredOperatorDetails = {
+      ...input,
+      providers,
+      // Kept in sync so older clients that read the single pair still see EcoCash.
+      operatorName: providers.ecocash.operatorName,
+      operatorNumber: providers.ecocash.operatorNumber,
+    };
+    await this.db.transaction(async (tx) => {
+      await tx.query(`INSERT INTO platform_config (key,value,updated_by,updated_at,version) VALUES ('mobile_money_operator_details',$1::jsonb,$2,now(),1)
+        ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=now(),version=platform_config.version+1`,
+        [JSON.stringify(value), actorId]);
+      await audit(tx, 'manual_money.settings_updated', 'platform_config', 'mobile_money_operator_details',
+        { providers, supportEmail: value.supportEmail, supportPhone: value.supportPhone }, { type: 'admin', id: actorId });
+    });
+  }
+
+  // ------------------------------------------------------- payout fee rules
+  private async loadRules(runner: Queryable, provider?: MobileProvider): Promise<PayoutFeeRuleView[]> {
+    const result = await runner.query<Row>(
+      `SELECT id,provider,min_cents,max_cents,provider_fee_bps,imtt_bps,buffer_cents,active,updated_at
+         FROM payout_fee_rules ${provider ? 'WHERE provider = $1' : ''}
+        ORDER BY provider, min_cents`,
+      provider ? [provider] : [],
+    );
+    return result.rows.map(rowToRule);
+  }
+
+  async feeRules(): Promise<{ items: PayoutFeeRuleView[]; freeTierDailyCap: number }> {
+    return { items: await this.loadRules(this.db), freeTierDailyCap: env.mobileMoneyFreeTierDailyCap };
+  }
+
+  async updatePayoutFeeRule(actorId: string, id: string, input: { providerFeeBps: number; imttBps: number; bufferCents: number }): Promise<PayoutFeeRuleView> {
+    return this.db.transaction(async (tx) => {
+      const existing = await tx.query<Row>('SELECT * FROM payout_fee_rules WHERE id=$1 FOR UPDATE', [id]);
+      const rule = existing.rows[0];
+      if (!rule) throw notFound('Payout fee band not found');
+      if (input.bufferCents >= Number(rule.min_cents)) {
+        throw badRequest(`The buffer must be smaller than this band's smallest payout (${formatMoney(Number(rule.min_cents))}); otherwise nothing would be sent.`);
+      }
+      const updated = await tx.query<Row>(
+        `UPDATE payout_fee_rules SET provider_fee_bps=$2, imtt_bps=$3, buffer_cents=$4, updated_at=now(), updated_by=$5
+          WHERE id=$1 RETURNING id,provider,min_cents,max_cents,provider_fee_bps,imtt_bps,buffer_cents,active,updated_at`,
+        [id, input.providerFeeBps, input.imttBps, input.bufferCents, actorId],
+      );
+      await audit(tx, 'payout_fee_rule.updated', 'payout_fee_rule', id, {
+        provider: String(rule.provider),
+        before: { providerFeeBps: Number(rule.provider_fee_bps), imttBps: Number(rule.imtt_bps), bufferCents: Number(rule.buffer_cents) },
+        after: input,
+      }, { type: 'admin', id: actorId });
+      return rowToRule(updated.rows[0]);
+    });
+  }
+
+  private async freeTierUsage(runner: Queryable, userId: string, provider: MobileProvider): Promise<number> {
+    const result = await runner.query<Row>(
+      `SELECT COUNT(*)::int AS used FROM withdrawal_requests
+        WHERE user_id=$1 AND provider=$2 AND is_free_tier AND created_at > now() - interval '24 hours'`,
+      [userId, provider],
+    );
+    return Number(result.rows[0]?.used ?? 0);
+  }
+
+  /**
+   * The one place a payout is priced. Free-tier payouts are limited per player
+   * per provider in a rolling 24 hours so a $20 payout cannot be split into four
+   * $5 sends; once the allowance is used the provider's standard band applies and
+   * the quote says so.
+   */
+  async payoutQuote(provider: MobileProvider, amountCents: number, options: { userId?: string; runner?: Queryable } = {}): Promise<PayoutQuoteView> {
+    if (!providerValid(provider)) throw badRequest('Choose EcoCash or InnBucks.');
+    if (!Number.isSafeInteger(amountCents) || amountCents < 1) throw badRequest('Enter an amount of at least USD 1.00.');
+    const label = PROVIDER_LABEL[provider];
+    const runner = options.runner ?? this.db;
+    const rules = await this.loadRules(runner, provider);
+    const ceiling = providerCeilingCents(rules);
+    if (!ceiling) throw unavailable(`No ${label} payout bands are configured; payouts are paused.`);
+    if (amountCents < ceiling.minCents) throw badRequest(`The smallest payout is ${formatMoney(ceiling.minCents)}.`);
+    if (amountCents > ceiling.maxCents) {
+      throw badRequest(`${label} payouts are limited to ${formatMoney(ceiling.maxCents)} per transfer. Lower the amount to continue.`);
+    }
+    const matched = ruleForAmount(rules, amountCents);
+    if (!matched) throw badRequest(`No ${label} payout band covers ${formatMoney(amountCents)}. Ask the operator to check the fee rules.`);
+
+    let applied = matched;
+    let isFreeTier = isFreeTierRates(matched);
+    let freeTierExhausted = false;
+    let freeTierRemaining: number | null = null;
+    const cap = env.mobileMoneyFreeTierDailyCap;
+    if (cap > 0 && isFreeTier) {
+      if (options.userId) {
+        const used = await this.freeTierUsage(runner, options.userId, provider);
+        freeTierRemaining = Math.max(0, cap - used);
+        if (used >= cap) {
+          const fallback = paidFallbackRule(rules);
+          if (fallback) {
+            applied = fallback;
+            isFreeTier = false;
+            freeTierExhausted = true;
+            freeTierRemaining = 0;
+          }
+        }
+      } else {
+        freeTierRemaining = cap;
+      }
+    }
+
+    const math = computePayout({
+      requestedCents: amountCents,
+      providerFeeBps: applied.providerFeeBps,
+      imttBps: applied.imttBps,
+      bufferCents: applied.bufferCents,
+    });
+    if (math.netSendCents < 1) {
+      throw badRequest(`That fee band would send nothing at ${formatMoney(amountCents)}. Choose a larger amount or ask the operator to review the buffer.`);
+    }
+    return {
+      provider,
+      ruleId: applied.id,
+      requestedCents: math.requestedCents,
+      netSendCents: math.netSendCents,
+      feeCents: math.feeCents,
+      providerFeeBps: math.providerFeeBps,
+      imttBps: math.imttBps,
+      bufferCents: math.bufferCents,
+      effectiveBps: math.effectiveBps,
+      isFreeTier,
+      freeTierExhausted,
+      freeTierRemaining,
+      minCents: ceiling.minCents,
+      maxCents: ceiling.maxCents,
+    };
   }
 
   private assertRequestAllowed(): boolean {
@@ -91,10 +334,10 @@ export class ManualMobileMoneyService {
 
   /**
    * The payout summary a player must see and agree to before the hold is placed.
-   * There is no commission on withdrawals — the platform fee applies to staked
-   * matches — so the figure that lands is the figure requested, and saying so
-   * explicitly is the point: the player is told what they will receive, what
-   * stays behind and how long the operator has, before anything is reserved.
+   * Withdrawals are now priced in bands: EcoCash is free up to $5 and 1.3% + 2%
+   * IMTT above it, InnBucks is 1% up to $5 and 3% + 2% IMTT above it, and the
+   * provider is paid out of what the operator sends, so the player sees exactly
+   * what lands before anything is reserved.
    */
   async withdrawalPreview(userId: string, input: { provider: MobileProvider; amountCents: number; legalName?: string; mobileMoneyNumber?: string }): Promise<WithdrawalPreview> {
     if (!providerValid(input.provider)) throw badRequest('Choose EcoCash or InnBucks.');
@@ -102,18 +345,28 @@ export class ManualMobileMoneyService {
     const wallet = await this.ledger.walletView(userId);
     const available = Number(wallet.availableCents ?? 0);
     const amount = Math.min(input.amountCents, available);
+    if (amount < 100) throw badRequest(`Your withdrawable balance is ${formatMoney(available)}; payouts start at USD 1.00.`);
     const details = await this.operatorDetails();
+    const quote = await this.payoutQuote(input.provider, amount, { userId });
     return {
       provider: input.provider,
       requestedCents: input.amountCents,
       amountCents: amount,
-      feeCents: 0,
-      netCents: amount,
+      feeCents: quote.feeCents,
+      netCents: quote.netSendCents,
       availableCents: available,
       remainingCents: Math.max(0, available - amount),
       cappedByBalance: input.amountCents > available,
       payoutWindowHours: env.mobileMoneyPayoutWindowHours,
       notice: String(details.withdrawalNotice ?? process.env.MOBILE_MONEY_WITHDRAWAL_NOTICE ?? 'Processed daily at 12:00 PM and 6:00 PM'),
+      providerFeeBps: quote.providerFeeBps,
+      imttBps: quote.imttBps,
+      bufferCents: quote.bufferCents,
+      effectiveBps: quote.effectiveBps,
+      isFreeTier: quote.isFreeTier,
+      freeTierExhausted: quote.freeTierExhausted,
+      minCents: quote.minCents,
+      maxCents: quote.maxCents,
     };
   }
 
@@ -133,26 +386,36 @@ export class ManualMobileMoneyService {
       if (!userRows.rows[0] || userRows.rows[0].status !== 'active') throw forbidden('Your account cannot request a withdrawal.');
       await tx.query(`UPDATE users SET legal_name=$2,mobile_money_number=$3,mobile_money_provider=$4,updated_at=now() WHERE id=$1`,
         [userId,data.legalName,data.mobileMoneyNumber,data.provider]);
+      // Re-price inside the transaction, after the player row is locked, so the
+      // free-tier count cannot race and the snapshot matches what is inserted.
+      const quote = await this.payoutQuote(data.provider, data.amountCents, { userId, runner: tx });
       const accounts = await this.ledger.ensureUserAccounts(tx,userId,currency);
       const hold = await this.ledger.postTransaction({
         type:'withdrawal_hold',currency,reference:payoutReference,idempotencyKey:`manual-withdrawal-hold:${id}`,
         description:`Manual mobile-money withdrawal hold (${data.provider})`,
         entries:[{accountId:accounts.availableId,amountCents:-data.amountCents},{accountId:accounts.reservedId,amountCents:data.amountCents}],
-        createdBy:userId,metadata:{manualMobileMoney:true,payoutReference,provider:data.provider},
+        createdBy:userId,metadata:{manualMobileMoney:true,payoutReference,provider:data.provider,netSendCents:quote.netSendCents,feeCents:quote.feeCents},
       },tx);
       await tx.query(`INSERT INTO withdrawal_requests
-        (id,user_id,provider,legal_name,mobile_money_number,amount_cents,payout_reference,approval_code,status,ledger_transaction_id)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$7,'pending',$8)`,
-        [id,userId,data.provider,data.legalName,data.mobileMoneyNumber,data.amountCents,payoutReference,hold.id]);
-      await audit(tx,'manual_withdrawal.requested','withdrawal_request',id,{provider:data.provider,amountCents:data.amountCents,payoutReference},{type:'user',id:userId});
-      return {id,payout_reference:payoutReference,provider:data.provider,amount_cents:data.amountCents,status:'pending'};
+        (id,user_id,provider,legal_name,mobile_money_number,amount_cents,payout_reference,approval_code,status,ledger_transaction_id,
+         net_send_cents,fee_cents,provider_fee_bps,imtt_bps,buffer_cents,is_free_tier,fee_rule_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$7,'pending',$8,$9,$10,$11,$12,$13,$14,$15)`,
+        [id,userId,data.provider,data.legalName,data.mobileMoneyNumber,data.amountCents,payoutReference,hold.id,
+          quote.netSendCents,quote.feeCents,quote.providerFeeBps,quote.imttBps,quote.bufferCents,quote.isFreeTier,quote.ruleId]);
+      await audit(tx,'manual_withdrawal.requested','withdrawal_request',id,{
+        provider:data.provider,amountCents:data.amountCents,payoutReference,
+        netSendCents:quote.netSendCents,feeCents:quote.feeCents,isFreeTier:quote.isFreeTier,
+        freeTierExhausted:quote.freeTierExhausted,providerFeeBps:quote.providerFeeBps,imttBps:quote.imttBps,
+      },{type:'user',id:userId});
+      return {id,payout_reference:payoutReference,provider:data.provider,amount_cents:data.amountCents,
+        net_send_cents:quote.netSendCents,fee_cents:quote.feeCents,is_free_tier:quote.isFreeTier,status:'pending'};
     });
   }
 
   async history(userId: string): Promise<{deposits:Row[];withdrawals:Row[]}> {
     const [deposits,withdrawals]=await Promise.all([
       this.db.query<Row>('SELECT id,provider,amount_cents,approval_code,status,test_mode,created_at,reviewed_at,review_reason FROM deposit_requests WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100',[userId]),
-      this.db.query<Row>('SELECT id,provider,amount_cents,payout_reference,status,test_mode,created_at,reviewed_at,review_reason FROM withdrawal_requests WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100',[userId]),
+      this.db.query<Row>('SELECT id,provider,amount_cents,net_send_cents,fee_cents,is_free_tier,payout_reference,status,test_mode,created_at,reviewed_at,review_reason FROM withdrawal_requests WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100',[userId]),
     ]);
     return {deposits:deposits.rows,withdrawals:withdrawals.rows};
   }
@@ -213,12 +476,15 @@ export class ManualMobileMoneyService {
       if(row.status!=='pending') throw conflict('This withdrawal request has already been reviewed.');
       const amount=Number(row.amount_cents), accounts=await this.ledger.ensureUserAccounts(tx,String(row.user_id),'USD');
       const external=await this.ledger.systemAccountId(tx,'USD','external');
+      // The wallet deduction is the full requested amount; the operator sends
+      // `net_send_cents` from their own wallet and the rest covers the provider
+      // fee and IMTT. The ledger sees the same outflow it always did.
       const journal=await this.ledger.postTransaction({type:'withdrawal_complete',currency:'USD',reference:`MMWP-${id}`,idempotencyKey:`manual-withdrawal-paid:${id}`,
         description:`Manually confirmed ${row.provider} payout`,entries:[{accountId:accounts.reservedId,amountCents:-amount},{accountId:external,amountCents:amount}],createdBy:actorId,
-        metadata:{manualMobileMoney:true,payoutReference:row.payout_reference,provider:row.provider}},tx);
+        metadata:{manualMobileMoney:true,payoutReference:row.payout_reference,provider:row.provider,netSendCents:Number(row.net_send_cents),feeCents:Number(row.fee_cents)}},tx);
       await tx.query(`UPDATE withdrawal_requests SET status='paid',reviewed_by=$2,review_reason=$3,reviewed_at=now(),ledger_transaction_id=$4,approval_code=$5 WHERE id=$1`,[id,actorId,reason,journal.id,code]);
-      await notify(tx,String(row.user_id),{type:'withdrawal_paid',title:'Mobile-money payout sent',body:`${formatMoney(amount)} was sent to ${String(row.provider)}. Confirmation code ${code}.`,link:'/wallet'});
-      await audit(tx,'manual_withdrawal.paid','withdrawal_request',id,{amountCents:amount,reason,payoutCode:code,payoutReference:row.payout_reference,ledgerTransactionId:journal.id},{type:'admin',id:actorId});
+      await notify(tx,String(row.user_id),{type:'withdrawal_paid',title:'Mobile-money payout sent',body:`${formatMoney(Number(row.net_send_cents))} was sent to ${String(row.provider)}. Confirmation code ${code}.`,link:'/wallet'});
+      await audit(tx,'manual_withdrawal.paid','withdrawal_request',id,{amountCents:amount,netSendCents:Number(row.net_send_cents),feeCents:Number(row.fee_cents),reason,payoutCode:code,payoutReference:row.payout_reference,ledgerTransactionId:journal.id},{type:'admin',id:actorId});
     });
   }
 

@@ -326,7 +326,9 @@ in the client requires a websocket to place a move or see an opponent.
 | Render | `DATABASE_URL` | Must match the existing database exactly |
 | Render | `SESSION_SECRET` | Must match Vercel, or every session is invalidated |
 | Render | `DEFAULT_ADMIN_PASSWORD` | Never committed |
-| Render | `MOBILE_MONEY_OPERATOR_NUMBER`, `MOBILE_MONEY_SUPPORT_PHONE`, `MOBILE_MONEY_SUPPORT_EMAIL` | Personal contact details; also required before manual rails can be enabled |
+| Render | `MOBILE_MONEY_OPERATOR_NUMBER`, `MOBILE_MONEY_OPERATOR_NAME`, `MOBILE_MONEY_SUPPORT_PHONE`, `MOBILE_MONEY_SUPPORT_EMAIL` | EcoCash receiving wallet and contact details; required before manual rails can be enabled |
+| Render | `MOBILE_MONEY_INNBUCKS_OPERATOR_NUMBER`, `MOBILE_MONEY_INNBUCKS_OPERATOR_NAME` | InnBucks is a separate wallet: players are shown this pair only when they pick InnBucks for a deposit. Defaults are the published numbers; both are editable in `/admin` → Settings |
+| Render | `MOBILE_MONEY_FREE_TIER_DAILY_CAP` | Free-band payouts per player per provider per rolling 24h (default `3`, `0` disables). Stops a $20 payout being split into four $5 sends |
 | Vercel | `EMAIL_PROVIDER=gmail`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`, `EMAIL_REPLY_TO` | Mail is sent by the Vercel function only; these already exist today and must stay |
 | Vercel | `VITE_API_URL` (optional) | Only when bypassing the proxy |
 | Vercel | `VITE_SOCKET_URL` (optional) | Only when a socket origin exists |

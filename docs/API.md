@@ -102,6 +102,33 @@ self-service check instead of a blocker list.
 `confirm: true`, a reason of at least 8 characters and a `providerReference` of at least 3 characters are mandatory; a two-letter `jurisdiction` is required to set jurisdiction and location verification. Every call writes `user.verification` to `admin_actions` (with `metadata.selfAttestation` when the actor verifies their own account), writes `eligibility.operator_verified` to `audit_events`, and notifies the account holder. `GET /api/me/international` reports the resulting per-step state under `verification`, so the client can show a checklist instead of a flat blocker list. Recording verification never turns on real money: `OPERATING_MODE`, `LEGAL_AUTHORISATION_VERIFIED` and provider approval still decide that.
 
 
+## Manual mobile-money rails (EcoCash / InnBucks)
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/payments/manual-mobile-money/config` | Public rail config: `providers.{ecocash,innbucks}` (`operatorName`, `operatorNumber`), legacy top-level `operatorName`/`operatorNumber` mirroring EcoCash, notices, `limits.{provider}.{minCents,maxCents}`, `freeTierDailyCap` |
+| GET | `/payments/manual-mobile-money/payout-quote?provider=ecocash&amountCents=2000` | Payout quote in integer cents |
+| POST | `/wallet/deposits/manual` | Deposit request (`provider`, `amountCents`, `approvalCode`, contact details); credited only after an administrator verifies the transfer |
+| GET | `/wallet/withdrawals/manual/preview?provider=…&amountCents=…` | Server-computed payout summary including `feeCents`/`netCents`, with `cappedByBalance` |
+| POST | `/wallet/withdrawals/manual` | Reserve the amount; `confirmed: true` is required and the request is re-priced under the row lock |
+| GET | `/admin/payout-fee-rules` | Every payout band plus `freeTierDailyCap` |
+| PUT | `/admin/payout-fee-rules/:id` | Update `providerFeeBps`, `imttBps`, `bufferCents` (audited, no redeploy) |
+
+A quote is `{requestedCents, netSendCents, feeCents, providerFeeBps, imttBps, bufferCents, effectiveBps, isFreeTier, freeTierExhausted, freeTierRemaining, minCents, maxCents, ruleId}`.
+
+Payout pricing is integer-only and always floors in the operator's favour:
+
+```
+netSendCents = floor(max(0, requestedCents - bufferCents) * 10000 / (10000 + providerFeeBps + imttBps))
+feeCents     = requestedCents - netSendCents
+```
+
+Bands live in `payout_fee_rules` (`provider`, `min_cents`, `max_cents`, `provider_fee_bps`, `imtt_bps`, `buffer_cents`, `active`) and are seeded with the published USD tariffs: EcoCash free to $5.00 then 1.30% + 2.00% IMTT; InnBucks 1% to $5.00 then 3.00% + 2.00% IMTT. When a tariff changes — for example the USD IMTT cut from 2.00% to 1.75% on 1 January 2027 — edit the band in `/admin`; nothing redeploys.
+
+Every `withdrawal_requests` row snapshots `net_send_cents`, `fee_cents`, `provider_fee_bps`, `imtt_bps`, `buffer_cents`, `is_free_tier` and `fee_rule_id`, with `CHECK (net_send_cents + fee_cents = amount_cents)`, so later rate edits never rewrite queued history. The 5% match fee is a separate ledger fee and is never mixed into a withdrawal.
+
+EcoCash payouts of $5.00 or less are fee-free, which would let a $20 payout become four $5.00 requests. `MOBILE_MONEY_FREE_TIER_DAILY_CAP` (default 3) limits free-band payouts per player per provider per rolling 24 hours; the fourth and later payouts are quoted on the standard band and flagged `freeTierExhausted`. `0` disables the cap.
+
 ## Socket.IO events
 
 Client → server: `game:join`, `game:leave`, `game:move`, `game:resign`, `game:draw-offer`, `game:draw-answer`, `game:claim-draw`, `game:chat`, `challenge:subscribe`.

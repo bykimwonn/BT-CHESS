@@ -55,11 +55,15 @@ test('a payout shows the player a server-computed summary to agree to, and the o
  await fundUser(harness.ctx,reg.user.id,5000);
 
  const details={legalName:'Payout Player',mobileMoneyNumber:'+263771234567',provider:'ecocash' as const};
- // The summary is computed by the server: no fee on withdrawals, so what is asked for is what lands.
+ // The summary is computed by the server and already carries the tariff, so the
+ // player agrees to the payout figure and not just to the amount leaving the wallet.
+ // $30.00 on EcoCash: 1.30% + 2.00% IMTT = 3.30% -> floor(3000 * 10000 / 10330) = 2904.
  const summary=await money.withdrawalPreview(reg.user.id,{provider:'ecocash',amountCents:3000});
  assert.equal(summary.amountCents,3000);
- assert.equal(summary.feeCents,0);
- assert.equal(summary.netCents,3000);
+ assert.equal(summary.feeCents,96);
+ assert.equal(summary.netCents,2904);
+ assert.equal(summary.isFreeTier,false);
+ assert.equal(summary.effectiveBps,330);
  assert.equal(summary.remainingCents,summary.availableCents-3000);
  assert.equal(summary.cappedByBalance,false);
  const capped=await money.withdrawalPreview(reg.user.id,{provider:'innbucks',amountCents:900_000});
@@ -87,9 +91,17 @@ test('a payout shows the player a server-computed summary to agree to, and the o
    /confirmation code/i,
  );
  await money.markWithdrawalPaid(admin.id,String(created.id),'sent from my ecocash app','PP261228.C48219');
- const paid=await harness.ctx.db.query('SELECT status,approval_code FROM withdrawal_requests WHERE id=$1',[created.id]);
+ const paid=await harness.ctx.db.query('SELECT status,approval_code,net_send_cents,fee_cents,provider_fee_bps,imtt_bps,buffer_cents,fee_rule_id,is_free_tier FROM withdrawal_requests WHERE id=$1',[created.id]);
  assert.equal(paid.rows[0].status,'paid');
  assert.equal(paid.rows[0].approval_code,'PP261228.C48219');
+ // The tariff is frozen on the row the moment the player agrees to it.
+ assert.equal(Number(paid.rows[0].net_send_cents),2904);
+ assert.equal(Number(paid.rows[0].fee_cents),96);
+ assert.equal(Number(paid.rows[0].provider_fee_bps),130);
+ assert.equal(Number(paid.rows[0].imtt_bps),200);
+ assert.equal(Number(paid.rows[0].buffer_cents),0);
+ assert.equal(paid.rows[0].is_free_tier,false);
+ assert.ok(paid.rows[0].fee_rule_id,'the band used is recorded for later disputes');
  const afterPay=await harness.ctx.ledger.walletView(reg.user.id);
  assert.equal(afterPay.reservedCents,0);
 

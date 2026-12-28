@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from '../../web/src/app/AuthProvider';
@@ -86,16 +86,26 @@ describe('premoves', () => {
       return json({ ok: true });
     }));
   });
-  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); window.localStorage.clear(); });
+  // Unmount before the layout stub is restored: react-chessboard measures the
+  // source square in a passive effect, and a teardown-time render without the
+  // stub throws "Square width not found" in whichever run loses the race.
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); window.localStorage.clear(); });
 
   it('queues a reply during the opponent turn and plays it when the turn arrives', async () => {
     await renderGame();
 
     // White is thinking: the black pawn may be picked up and sent to e5.
-    fireEvent.click(square('e7'));
-    fireEvent.click(square('e5'));
-
-    await waitFor(() => expect(screen.getByText(/Premove queued/i)).toBeTruthy());
+    // The two clicks are retried because the board only accepts input once the
+    // first snapshot has been applied, which under a loaded CI run lands after
+    // the container itself is on screen.
+    await waitFor(() => {
+      const from = square('e7');
+      const to = square('e5');
+      if (!from || !to) throw new Error('board squares are not rendered yet');
+      fireEvent.click(from);
+      fireEvent.click(to);
+      expect(screen.getByText(/Premove queued/i)).toBeTruthy();
+    });
     expect(moveBodies).toHaveLength(0);
 
     // White plays; the next poll turns the board over to black.

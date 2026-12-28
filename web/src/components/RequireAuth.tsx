@@ -7,6 +7,21 @@ export function RequireAuth({ children, admin = false, agent = false }: { childr
   const location = useLocation();
   if (loading) return <div className="container section"><span className="loading" /> Checking your session…</div>;
   if (!user) return <Navigate to={`/auth?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
+  // The server refuses protected calls until a temporary password is rotated,
+  // so mounting the page behind that dialog only produced a wall of 403s.
+  if (user.mustChangePassword) {
+    return (
+      <div className="container section">
+        <div className="card">
+          <h2 className="card-title">Change your temporary password</h2>
+          <p className="small soft" style={{ marginBottom: 0 }}>
+            Administrator and wallet actions stay locked until the temporary password from setup is replaced.
+            Use the dialog on screen to choose a new password.
+          </p>
+        </div>
+      </div>
+    );
+  }
   if (admin && user.role !== 'admin') {
     return (
       <div className="container section">

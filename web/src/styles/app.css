@@ -1066,7 +1066,7 @@ html[data-theme='light'] .match-contract-staked .match-contract-amount { color: 
 .admin-sections{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin:0 0 1rem;padding:.4rem;border:1px solid var(--border);border-radius:var(--radius-lg,1rem);background:var(--surface-2)}
 .admin-section-tab{appearance:none;border:1px solid transparent;border-radius:.7rem;background:transparent;color:var(--text);font:inherit;font-weight:700;padding:.7rem 1rem;cursor:pointer}
 .admin-section-tab:hover{background:var(--surface)}
-.admin-section-tab.active{background:var(--primary);color:var(--primary-contrast,#fff);box-shadow:0 4px 14px color-mix(in srgb,var(--primary) 25%,transparent)}
+.admin-section-tab.active{background:var(--accent);color:var(--accent-contrast);box-shadow:0 4px 14px color-mix(in srgb,var(--accent) 25%,transparent)}
 .admin-tools-select{margin-left:auto;min-width:190px}
 .admin-tools-select .select{margin:0;background:var(--surface)}
 .admin-passkey-row{display:grid;grid-template-columns:minmax(220px,1fr) minmax(220px,300px) auto;align-items:end;gap:1rem}
@@ -1143,4 +1143,45 @@ html[data-theme='light'] .match-contract-staked .match-contract-amount { color: 
 @media (max-width: 640px) {
   .tabs.settings-tabs { overflow-x: visible; gap: 0; }
   .tabs.settings-tabs .tab { flex: 1 1 0; min-width: 0; padding: .55rem .2rem; font-size: .76rem; text-align: center; white-space: normal; line-height: 1.15; }
+}
+
+/* ---------------------------------------------------------------- admin: device approval
+   A passkey is a durable secret, so the control room shows devices as rows to
+   recognise and manage rather than a password box that can only fail once the
+   authenticator is already enrolled. */
+.admin-devices .card-header { align-items: flex-start; gap: .75rem; flex-wrap: wrap; }
+.admin-devices .card-header > .row { flex-wrap: wrap; }
+.admin-device-list { list-style: none; margin: .75rem 0 0; padding: 0; display: grid; gap: .6rem; }
+.admin-device { border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); padding: .75rem .85rem; display: grid; gap: .6rem; }
+.admin-device-main { display: flex; gap: .6rem; align-items: flex-start; min-width: 0; }
+.admin-device-icon { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: .6rem; background: var(--surface); border: 1px solid var(--border); color: var(--text-muted); flex: none; }
+.admin-device-name { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; }
+.admin-device-meta { margin-top: .15rem; overflow-wrap: anywhere; }
+.admin-device-actions { display: flex; gap: .4rem; flex-wrap: wrap; }
+.admin-device-form { display: grid; gap: .5rem; border-top: 1px dashed var(--border); padding-top: .6rem; }
+.admin-device-form .field { margin: 0; }
+.admin-enrol { margin-top: .75rem; display: grid; gap: .5rem; }
+.admin-enrol-grid { display: grid; grid-template-columns: minmax(200px, 1fr) auto; gap: .75rem; align-items: end; }
+.admin-enrol-grid .field { margin: 0; }
+.admin-enrol-actions { display: flex; gap: .4rem; flex-wrap: wrap; }
+.admin-devices-compact .card-subtitle { max-width: 60ch; }
+@media (max-width: 680px) { .admin-enrol-grid { grid-template-columns: minmax(0, 1fr); } .admin-enrol-actions .btn { flex: 1 1 auto; } }
+
+/* Approval buttons wait for the audit trail; say which part is missing. */
+.admin-lock-hint { display: flex; align-items: center; gap: .35rem; margin: .5rem 0 0; color: var(--text-muted); }
+
+/* Health and reconciliation read as labelled rows instead of a JSON blob. */
+.stat-grid-2 { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.kv-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .45rem; }
+.kv-row { display: grid; grid-template-columns: minmax(110px, 34%) minmax(0, 1fr); gap: .5rem; align-items: baseline; padding: .45rem 0; border-bottom: 1px solid var(--border); }
+.kv-row:last-child { border-bottom: 0; }
+.kv-row dt { font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); font-weight: 700; }
+.kv-row dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 520px) { .kv-row { grid-template-columns: minmax(0, 1fr); gap: .15rem; } }
+
+/* Admin sections scroll as chips on a phone instead of a tall 2x3 grid. */
+@media (max-width: 680px) {
+  .admin-sections { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: .35rem; padding: .35rem; scrollbar-width: thin; }
+  .admin-section-tab { flex: 0 0 auto; white-space: nowrap; padding: .55rem .8rem; font-size: .85rem; }
+  .admin-tools-select { flex: 0 0 auto; margin-left: 0; min-width: 160px; }
 }

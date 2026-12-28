@@ -5,7 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 
-process.env.NODE_ENV = 'development';
+// Most suites run the development configuration. A file may opt into the
+// production branch (WebAuthn step-up, secure cookies) with TEST_NODE_ENV.
+process.env.NODE_ENV = process.env.TEST_NODE_ENV ?? 'development';
 process.env.SESSION_SECRET = process.env.SESSION_SECRET ?? 'rookstone-integration-test-secret-0123456789';
 process.env.PUBLIC_ORIGIN = 'http://localhost:5173';
 process.env.CORS_ORIGINS = 'http://localhost:5173';

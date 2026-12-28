@@ -15,7 +15,7 @@ import { env } from '../config/env.js';
 import type { AppContext } from '../services/context.js';
 import type { Row } from '../db/client.js';
 import { audit } from '../services/audit.js';
-import { AppError, badRequest, forbidden, notFound, unauthorized } from '../services/errors.js';
+import { AppError, badRequest, conflict, forbidden, notFound, unauthorized } from '../services/errors.js';
 import { uuid } from '../services/ids.js';
 import { CSRF_COOKIE, findSession, parseCookies, requireAdmin, requireAgent, requireAuth, requireCsrf, type AuthedRequest } from '../auth/session.js';
 import { validFen } from '../games/rules.js';
@@ -162,6 +162,14 @@ export function createApiRouter(ctx: AppContext): Router {
       // authenticators. Real deployments fail closed and require WebAuthn UV.
       if (!env.isProduction) { next(); return; }
       const actor = user(req as AuthedRequest);
+      // A freshly bootstrapped administrator has a temporary password and no
+      // device yet, so the step-up cannot be satisfied by definition. Rotating
+      // that temporary password is the one action allowed without a passkey;
+      // everything else, and any later rotation, still needs one.
+      if (req.path === '/auth/change-password' && (req as AuthedRequest).auth?.mustChangePassword) {
+        const owned = await db.query('SELECT 1 FROM admin_passkeys WHERE user_id=$1 LIMIT 1', [actor.id]);
+        if (!owned.rows.length) { next(); return; }
+      }
       const token = String(req.headers['x-admin-approval'] ?? '');
       if (!token) throw unauthorized('Approve this admin action with your registered passkey');
       const intent = `${req.method}:${req.path}:${sha256(JSON.stringify(req.body ?? {}))}`;
@@ -1044,9 +1052,21 @@ export function createApiRouter(ctx: AppContext): Router {
   // Passkeys use platform user verification (biometric, device PIN, or the OS
   // credential manager). The server never trusts a client-side "fingerprint ok" flag.
   const passkeyRpId = new URL(env.publicOrigin).hostname;
+  /** The device list the administrator can recognise and manage. */
+  const adminPasskeys = async (userId: string) => {
+    const rows = await db.query(`SELECT credential_id, label, created_at, last_used_at, device_type, backed_up FROM admin_passkeys WHERE user_id=$1 ORDER BY created_at`, [userId]);
+    return rows.rows.map((row) => ({
+      id: String(row.credential_id),
+      label: row.label ? String(row.label) : null,
+      // A short, non-secret tail so two unlabelled devices stay distinguishable.
+      fingerprint: String(row.credential_id).slice(-6),
+      createdAt: row.created_at, lastUsedAt: row.last_used_at,
+      deviceType: row.device_type ? String(row.device_type) : null,
+      backedUp: row.backed_up === true,
+    }));
+  };
   router.get('/admin/passkeys', adminRoute, wrap(async (req, res) => {
-    const rows = await db.query(`SELECT credential_id, created_at, last_used_at, device_type, backed_up FROM admin_passkeys WHERE user_id=$1 ORDER BY created_at`, [user(req).id]);
-    res.json({ items: rows.rows.map((row) => ({ id: row.credential_id, createdAt: row.created_at, lastUsedAt: row.last_used_at, deviceType: row.device_type, backedUp: row.backed_up })) });
+    res.json({ items: await adminPasskeys(String(user(req).id)) });
   }));
   router.post('/admin/passkeys/register/options', adminRoute, wrap(async (req, res) => {
     const actor = user(req);
@@ -1073,9 +1093,20 @@ export function createApiRouter(ctx: AppContext): Router {
     if (!verification.verified) throw unauthorized('Passkey registration could not be verified');
     const info = verification.registrationInfo;
     const credential = info.credential;
-    await db.query(`INSERT INTO admin_passkeys(credential_id,user_id,public_key,counter,transports,device_type,backed_up) VALUES($1,$2,$3,$4,$5::jsonb,$6,$7) ON CONFLICT(credential_id) DO NOTHING`, [credential.id, actor.id, Buffer.from(credential.publicKey).toString('base64url'), credential.counter, JSON.stringify(credential.transports ?? []), info.credentialDeviceType, info.credentialBackedUp]);
+    // Consume the challenge first: a duplicate en-screen attempt must not be
+    // replayable, and the browser refusing the authenticator is a normal state,
+    // not an error the administrator should have to decode.
     await db.query(`DELETE FROM admin_passkey_challenges WHERE id=$1`, [pending.rows[0].id]);
-    res.json({ ok: true });
+    const already = await db.query(`SELECT credential_id FROM admin_passkeys WHERE credential_id=$1`, [credential.id]);
+    if (already.rows.length) throw conflict('This device already has a passkey registered to your account. Approve actions with it, or remove it here before registering this device again.');
+    try {
+      await db.query(`INSERT INTO admin_passkeys(credential_id,user_id,public_key,counter,transports,device_type,backed_up) VALUES($1,$2,$3,$4,$5::jsonb,$6,$7)`, [credential.id, actor.id, Buffer.from(credential.publicKey).toString('base64url'), credential.counter, JSON.stringify(credential.transports ?? []), info.credentialDeviceType, info.credentialBackedUp]);
+    } catch (error) {
+      if ((error as { code?: string }).code === '23505') throw conflict('This device already has a passkey registered to your account.');
+      throw error;
+    }
+    await audit(db, 'admin_passkey.enrolled', 'admin_passkey', credential.id, { deviceType: info.credentialDeviceType, backedUp: info.credentialBackedUp }, { type: 'admin', id: actor.id });
+    res.json({ ok: true, items: await adminPasskeys(actor.id) });
   }));
   router.post('/admin/passkeys/approval/options', adminRoute, wrap(async (req, res) => {
     const actor = user(req);
@@ -1113,6 +1144,32 @@ export function createApiRouter(ctx: AppContext): Router {
     const token = randomToken(32);
     await db.query(`INSERT INTO admin_passkey_approvals(token_hash,user_id,intent,expires_at) VALUES($1,$2,$3,now()+interval '90 seconds')`, [sha256(token), actor.id, intent]);
     res.json({ token });
+  }));
+  // Renaming is cosmetic and audited; removing a device needs the current
+  // password because a stolen session must not be able to drop the second
+  // factor that protects every other administrative action.
+  router.post('/admin/passkeys/:credentialId/label', adminRoute, wrap(async (req, res) => {
+    const actor = user(req);
+    const credentialId = z.string().min(8).max(300).parse(req.params.credentialId);
+    const label = z.string().trim().min(1).max(60).parse(req.body?.label);
+    const updated = await db.query(`UPDATE admin_passkeys SET label=$1 WHERE credential_id=$2 AND user_id=$3 RETURNING credential_id`, [label, credentialId, actor.id]);
+    if (!updated.rows.length) throw notFound('That passkey is not registered to this admin');
+    await audit(db, 'admin_passkey.relabelled', 'admin_passkey', credentialId, { label }, { type: 'admin', id: actor.id });
+    res.json({ items: await adminPasskeys(actor.id) });
+  }));
+  router.post('/admin/passkeys/:credentialId/revoke', adminRoute, wrap(async (req, res) => {
+    const actor = user(req);
+    const credentialId = z.string().min(8).max(300).parse(req.params.credentialId);
+    const password = z.string().min(1).max(256).parse(req.body?.password);
+    if (!await ctx.auth.verifyCurrentPassword(actor.id, password)) throw unauthorized('Enter your current admin password to remove a device');
+    const removed = await db.query(`DELETE FROM admin_passkeys WHERE credential_id=$1 AND user_id=$2 RETURNING credential_id,label`, [credentialId, actor.id]);
+    if (!removed.rows.length) throw notFound('That passkey is not registered to this admin');
+    // Approval tokens are bound to the admin, not the credential, so a removal
+    // must not leave a usable 90-second approval behind.
+    await db.query(`DELETE FROM admin_passkey_approvals WHERE user_id=$1`, [actor.id]);
+    await audit(db, 'admin_passkey.revoked', 'admin_passkey', credentialId, { label: removed.rows[0].label ?? null }, { type: 'admin', id: actor.id });
+    const items = await adminPasskeys(actor.id);
+    res.json({ items, remaining: items.length });
   }));
   router.get('/admin/overview', adminRoute, wrap(async (_req, res) => res.json(await ctx.admin.overview())));
   router.get('/admin/users', adminRoute, wrap(async (req, res) => res.json({ items: await ctx.admin.users({

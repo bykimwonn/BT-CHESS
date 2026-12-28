@@ -58,7 +58,7 @@ ADMIN_PASSWORD='a-strong-unique-password-123' \
 npm run bootstrap:admin
 ```
 
-Then sign in with the admin’s verified email and password, open `/admin`, and register a device passkey in the Admin dashboard before production. The device may use fingerprint, face unlock or a PIN.
+Then sign in with the admin’s verified email and password and replace the temporary password when prompted. Open `/admin` and register a device passkey before production; the device may use fingerprint, face unlock or a PIN. Once a device is enrolled the setup form closes, the dashboard shows “Device approval on”, and **Manage devices** (Admin → Settings → Registered devices) is where devices are renamed or removed. A browser refuses to register the same authenticator twice — that is expected, and the page says so instead of showing the raw browser error.
 
 ## Verification
 

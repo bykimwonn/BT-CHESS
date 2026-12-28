@@ -117,10 +117,10 @@ export function GamePage() {
     try {
       await game.submitMove(from, to, promotion);
       setOptimistic(null);
-    } catch (error) {
-      // Rollback: the server rejected the move, so the optimistic frame is wrong.
+    } catch {
+      // Rollback: the server rejected the move. The board snaps back and the
+      // existing error line explains why — a toast on top of it was noise.
       setOptimistic(null);
-      toast.error('Move not accepted', errorMessage(error));
     }
   }, [game.snapshot?.fen, game.submitMove, toast]);
 
@@ -204,6 +204,13 @@ export function GamePage() {
   const s = game.snapshot;
   const replaying = game.replayPly !== null;
   const canMove = !game.isSpectator && game.isMyTurn && !replaying && s.status === 'active' && !game.pendingMove;
+  /**
+   * Premoves are offered exactly where Lichess offers them: you are a player in a
+   * running game, the board is not in replay, and it is the opponent's turn.
+   * Making a move of your own always wins over a queued premove.
+   */
+  const canPremove = !game.isSpectator && !!game.viewerColor && !game.isMyTurn && !replaying &&
+    s.status === 'active' && !game.premove;
   const boardFen = optimistic?.fen ?? game.replayFen ?? s.fen;
   const captures = capturedPieces(boardFen);
   const bottomColor = game.orientation;
@@ -259,8 +266,26 @@ export function GamePage() {
           )}
 
           <ChessBoard fen={boardFen} orientation={game.orientation} legalMoves={s.legalMoves} lastMove={lastMove}
-            onMove={canMove ? onMove : undefined} onIllegal={(message) => toast.info('Illegal move', message)}
-            disabled={!canMove} showCaption={false} />
+            onMove={canMove ? onMove : undefined}
+            disabled={game.isSpectator || replaying || s.status !== 'active' || game.pendingMove}
+            premoveColor={canPremove || game.premove ? game.viewerColor ?? undefined : undefined}
+            onPremove={canPremove ? game.queuePremove : undefined}
+            premove={game.premove}
+            onCancelPremove={game.clearPremove}
+            showCaption={false} />
+
+          {game.premove && (
+            <div className="premove-bar" role="status">
+              <span><Icon name="play" size={14} /> Premove queued: <strong className="mono">{game.premove.from}–{game.premove.to}</strong></span>
+              <button className="btn btn-ghost btn-sm" onClick={game.clearPremove}>Cancel</button>
+            </div>
+          )}
+          {!game.premove && game.premoveNotice && (
+            <div className="premove-bar subtle" role="status">
+              <span>{game.premoveNotice}</span>
+              <button className="btn btn-ghost btn-sm" onClick={game.clearPremoveNotice}>Dismiss</button>
+            </div>
+          )}
 
           <PlayerBar seat={seat(bottomColor)} color={bottomColor} clockMs={bottomColor === 'white' ? game.clocks.white : game.clocks.black}
             active={s.fen.split(' ')[1] === (bottomColor === 'white' ? 'w' : 'b')} status={s.status}

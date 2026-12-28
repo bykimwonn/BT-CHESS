@@ -15,6 +15,13 @@
 
 /** Fast enough that the opponent's move feels immediate. */
 export const BOARD_ACTIVE_MS = 1_200;
+/**
+ * A queued premove is the one moment where a second of latency is visible: the
+ * player has already chosen their reply and is only waiting for the opponent's
+ * move to land. This burst applies only while a premove sits in the queue, so it
+ * costs nothing during ordinary play.
+ */
+export const BOARD_PREMOVE_MS = 350;
 /** Waiting rooms, finished boards and error states: nothing is moving. */
 export const BOARD_IDLE_MS = 5_000;
 /** A hidden tab still notices the game advancing, cheaply. */
@@ -40,14 +47,17 @@ export interface PollState {
   /** `null` while the first snapshot is still in flight. */
   status: string | null;
   hidden: boolean;
+  /** A premove is waiting for the opponent's move: poll in a short burst. */
+  premove?: boolean;
 }
 
 /** A game has stopped moving once a decision is known; `null` means "not yet". */
 const decided = (status: string | null): boolean => status !== null && status !== 'active';
 
-export function boardDelay({ status, hidden }: PollState): number {
+export function boardDelay({ status, hidden, premove = false }: PollState): number {
   if (hidden) return BOARD_HIDDEN_MS;
-  return status === 'active' ? BOARD_ACTIVE_MS : BOARD_IDLE_MS;
+  if (status !== 'active') return BOARD_IDLE_MS;
+  return premove ? BOARD_PREMOVE_MS : BOARD_ACTIVE_MS;
 }
 
 /** `null` means stop polling entirely until something changes. */

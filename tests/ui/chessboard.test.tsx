@@ -5,6 +5,10 @@ import { ChessBoard } from '../../web/src/features/chess/ChessBoard';
 import { ThemeProvider } from '../../web/src/app/ThemeProvider';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+/** Black has just played 1.e4, so white is the side that may premove. */
+const BLACK_TO_MOVE_FEN = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1';
+
+const square = (id: string) => document.querySelector(`[data-square="${id}"]`) as HTMLElement;
 
 function renderBoard(props: Partial<React.ComponentProps<typeof ChessBoard>> = {}) {
   const onMove = vi.fn();
@@ -40,5 +44,82 @@ describe('ChessBoard', () => {
     expect(screen.getByRole('link', { name: /^Practice$/ })).toHaveAttribute('href', '/train');
     expect(screen.getByRole('link', { name: /^Analysis$/ })).toHaveAttribute('href', '/analysis');
     expect(screen.getByRole('link', { name: /Change look/i })).toHaveAttribute('href', '/boards');
+  });
+});
+
+/**
+ * Board conventions, matched to what chess.com and Lichess players already expect:
+ * tapping one of your own pieces changes the selection, and a move that cannot be
+ * played is answered on the board instead of with a message in the corner.
+ */
+describe('ChessBoard pointer behaviour', () => {
+  it('switches the selection when another of your pieces is tapped', () => {
+    const onIllegal = vi.fn();
+    const { onMove } = renderBoard({ onIllegal });
+
+    fireEvent.click(square('e2'));
+    fireEvent.click(square('g1'));       // own knight: a change of mind, not an error
+    expect(onIllegal).not.toHaveBeenCalled();
+    expect(onMove).not.toHaveBeenCalled();
+
+    fireEvent.click(square('f3'));       // the knight's move now plays
+    expect(onMove).toHaveBeenCalledWith('g1', 'f3');
+    expect(onIllegal).not.toHaveBeenCalled();
+  });
+
+  it('answers an impossible move with a silent square flash, not a message', () => {
+    const onIllegal = vi.fn();
+    const { onMove } = renderBoard({ onIllegal });
+
+    fireEvent.click(square('e2'));
+    fireEvent.click(square('e5'));       // two squares for a pawn, blocked and wrong
+
+    expect(onMove).not.toHaveBeenCalled();
+    expect(onIllegal).not.toHaveBeenCalled();
+    // The screen-reader-only line still says what happened (the board's own
+    // role="status" shares that role with the drag-and-drop library's own).
+    expect(screen.getByText(/not legal here/i)).toBeInTheDocument();
+  });
+
+  it('queues a premove for the opponent\'s turn and reports the squares', () => {
+    const onMove = vi.fn();
+    const onPremove = vi.fn();
+    render(
+      <MemoryRouter><ThemeProvider>
+        <ChessBoard fen={BLACK_TO_MOVE_FEN} onPremove={onPremove} premoveColor="white" />
+      </ThemeProvider></MemoryRouter>,
+    );
+
+    fireEvent.click(square('g1'));
+    fireEvent.click(square('f3'));
+    expect(onPremove).toHaveBeenCalledWith('g1', 'f3');
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it('lets a tap on the board cancel the queued premove', () => {
+    const onCancelPremove = vi.fn();
+    const onPremove = vi.fn();
+    render(
+      <MemoryRouter><ThemeProvider>
+        <ChessBoard fen={BLACK_TO_MOVE_FEN} onPremove={onPremove} premoveColor="white"
+          premove={{ from: 'g1', to: 'f3' }} onCancelPremove={onCancelPremove} />
+      </ThemeProvider></MemoryRouter>,
+    );
+
+    fireEvent.click(square('d5'));      // an empty square cancels, as on Lichess
+    expect(onCancelPremove).toHaveBeenCalled();
+  });
+
+  it('ignores premove attempts from the side that is not waiting', () => {
+    const onPremove = vi.fn();
+    render(
+      <MemoryRouter><ThemeProvider>
+        <ChessBoard fen={BLACK_TO_MOVE_FEN} onPremove={onPremove} premoveColor="white" />
+      </ThemeProvider></MemoryRouter>,
+    );
+
+    fireEvent.click(square('e7'));      // black pawn: not this player's piece
+    fireEvent.click(square('e5'));
+    expect(onPremove).not.toHaveBeenCalled();
   });
 });

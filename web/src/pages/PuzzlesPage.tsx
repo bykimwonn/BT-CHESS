@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Chess, type Square } from 'chess.js';
 import { api, errorMessage } from '../lib/api';
@@ -6,7 +6,6 @@ import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
 import { ChessBoard } from '../features/chess/ChessBoard';
 import { BoardToolbar, ErrorState } from '../components/PageHeader';
-import { Icon } from '../components/Icon';
 
 interface Puzzle { id: string; fen: string; theme: string; rating: number; source: string }
 
@@ -46,7 +45,7 @@ export function PuzzlesPage() {
   const [moves, setMoves] = useState<string[]>([]);
   /** Every move on the board, including the opponent's answers played by the server. */
   const [line, setLine] = useState<string[]>([]);
-  const [feedback, setFeedback] = useState<{ correct: boolean; delta: number; solution?: string[] } | null>(null);
+  const [feedback, setFeedback] = useState<{ correct: boolean; delta: number; solution?: string[]; note?: string } | null>(null);
   /** A move the server rejected. The board is rewound; the player tries again. */
   const [wrong, setWrong] = useState<string | null>(null);
   const [lineComplete, setLineComplete] = useState(false);
@@ -85,9 +84,9 @@ export function PuzzlesPage() {
   }, [active?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const legalMoves = useMemo(() => {
-    try { return new Chess(fen).moves({ verbose: true }).map((m) => m.from + m.to + (m.promotion ?? '')); }
+    try { return new Chess(fen || active?.fen || '').moves({ verbose: true }).map((m) => m.from + m.to + (m.promotion ?? '')); }
     catch { return []; }
-  }, [fen]);
+  }, [fen, active?.fen]);
 
   /**
    * One move, one verdict.
@@ -138,21 +137,6 @@ export function PuzzlesPage() {
     }
   };
 
-  const check = async () => {
-    if (!active || !user) { toast.error('Sign in required', 'Create an account to persist puzzle ratings.'); return; }
-    if (!moves.length) { toast.info('Make a move', 'Try a legal move before checking the solution.'); return; }
-    setBusy(true);
-    try {
-      const result = await api<{ correct: boolean; ratingDelta: number; solution?: string[] }>(`/puzzles/${active.id}/attempt`, {
-        method: 'POST', body: { moves },
-      });
-      setFeedback({ correct: result.correct, delta: result.ratingDelta, solution: result.solution });
-      void profile.refetch();
-      void puzzles.refetch();
-    } catch (error) { toast.error('Could not check puzzle', errorMessage(error)); }
-    finally { setBusy(false); }
-  };
-
   const reset = () => {
     if (!active) return;
     setFen(active.fen);
@@ -187,6 +171,44 @@ export function PuzzlesPage() {
     if (following && following.id !== currentId) { setActive(following); return; }
     toast.info('No other puzzle in this filter', 'Choose "All" or another theme to keep going.');
   }, [active?.id, puzzles.data, theme, toast]);
+
+  /**
+   * A solved puzzle records itself and moves on.
+   *
+   * There is no "check solution" step any more: every move was already verified
+   * against the stored line as it was played, so a completed line cannot be
+   * wrong. The attempt is posted for the rating change, the result is shown for a
+   * moment in the card, and the next puzzle takes the board automatically.
+   */
+  const solvedMoves = useRef<string[]>([]);
+  useEffect(() => { solvedMoves.current = moves; }, [moves]);
+
+  useEffect(() => {
+    if (!lineComplete || !active) return;
+    let cancelled = false;
+    let timer = 0;
+    const finish = async () => {
+      if (user) {
+        try {
+          const result = await api<{ correct: boolean; ratingDelta: number; solution?: string[] }>(
+            `/puzzles/${active.id}/attempt`, { method: 'POST', body: { moves: solvedMoves.current } });
+          if (cancelled) return;
+          setFeedback({ correct: result.correct, delta: result.ratingDelta, solution: result.solution });
+          void profile.refetch();
+          void puzzles.refetch();
+        } catch (error) {
+          if (!cancelled) setFeedback({ correct: true, delta: 0, note: errorMessage(error) });
+        }
+      } else {
+        setFeedback({ correct: true, delta: 0 });
+      }
+      if (cancelled) return;
+      timer = window.setTimeout(() => { if (!cancelled) void advance(); }, 1200);
+    };
+    void finish();
+    return () => { cancelled = true; window.clearTimeout(timer); };
+    // `advance` is stable per puzzle id; re-running on moves would restart the timer.
+  }, [lineComplete, active?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const heading = active ? `${THEME_LABEL[active.theme] ?? active.theme} · rated ${active.rating}` : null;
 
@@ -224,48 +246,29 @@ export function PuzzlesPage() {
                 </div>
                 <span className="pill">{moves.length} of your move{moves.length === 1 ? '' : 's'} played</span>
               </div>
-              <ChessBoard className="compact-board puzzle-board" fen={fen} legalMoves={legalMoves} onMove={(from, to, promotion) => void onMove(from, to, promotion)}
-                onIllegal={(message) => toast.info('Illegal move', message)}
-                disabled={!!feedback?.correct || lineComplete}
+              <ChessBoard className="compact-board puzzle-board" fen={fen || active.fen} legalMoves={legalMoves}
+                onMove={(from, to, promotion) => void onMove(from, to, promotion)}
+                disabled={lineComplete}
                 lastMove={line.length ? { from: line[line.length - 1]!.slice(0, 2), to: line[line.length - 1]!.slice(2, 4) } : null} />
-              {wrong && <p className="small" style={{ color: 'var(--danger, #b42318)', margin: '.6rem 0 0' }}>{wrong} Press Reset to try again.</p>}
-              {lineComplete && !feedback && <p className="small soft" style={{ margin: '.6rem 0 0' }}>Line complete — check the solution to record the attempt.</p>}
+              {wrong && <p className="puzzle-note" role="status">{wrong} Try another move.</p>}
+              {lineComplete && <p className="puzzle-note ok" role="status">
+                {feedback ? `${feedback.correct ? 'Solved' : 'Line complete'}${feedback.delta ? ` · ${feedback.delta > 0 ? '+' : ''}${feedback.delta}` : ''} — next puzzle loading…` : 'Solved — next puzzle loading…'}
+              </p>}
             </div>
             <div className="card">
               <div className="row-wrap">
-                <button className="btn btn-primary" onClick={() => void check()} disabled={busy || !user || !lineComplete}>
-                  {busy ? <span className="loading" /> : <Icon name="check" size={16} />} Check solution
-                </button>
-                <button className="btn" onClick={reset}>Reset</button>
-                <button className="btn" onClick={() => void advance()}>Next puzzle</button>
+                <button className="btn" onClick={reset} disabled={busy}>Reset</button>
+                <button className="btn btn-primary" onClick={() => void advance()}>Next puzzle</button>
+                <span className="small muted">A solved puzzle moves on by itself.</span>
               </div>
-              {feedback && <div className={`alert ${feedback.correct ? 'alert-success' : 'alert-danger'}`} style={{ marginTop: '.75rem' }}>
-                <strong>{feedback.correct ? 'Correct.' : 'Not the solution.'}</strong>
-                <div className="small">Puzzle rating change: {feedback.delta > 0 ? '+' : ''}{feedback.delta}. {feedback.solution && `Solution: ${feedback.solution.join(' ')}`}</div>
-              </div>}
-              {!user && <p className="small muted" style={{ marginBottom: 0, marginTop: '.75rem' }}>Sign in to record attempts and update your puzzle rating.</p>}
+              {!user && lineComplete && <p className="small muted" style={{ marginBottom: 0, marginTop: '.75rem' }}>Sign in to record attempts and update your puzzle rating.</p>}
             </div>
           </>}
         </div>
         <div className="sidebar">
           <section className="card">
-            <div className="card-header">
-              <h2 className="card-title">{theme ? `${THEME_LABEL[theme] ?? theme} set` : 'Puzzle set'}</h2>
-              <span className="pill">{puzzles.data?.items.length ?? 0} positions</span>
-            </div>
-            <div className="stack" style={{ gap: '.4rem' }}>
-              {puzzles.data?.items.map((puzzle) => (
-                <button className={`btn btn-sm ${puzzle.id === active?.id ? 'btn-primary' : ''}`} key={puzzle.id}
-                  aria-current={puzzle.id === active?.id}
-                  onClick={() => setActive(puzzle)}>
-                  {THEME_LABEL[puzzle.theme] ?? puzzle.theme} · {puzzle.rating}
-                </button>
-              ))}
-            </div>
-          </section>
-          <section className="card">
             <h2 className="card-title">How ratings work</h2>
-            <p className="small soft">Every move is checked against the stored solution as you play it, and the board answers for the opponent. Mate puzzles also require the mate. A completed line adds 8 rating points.</p>
+            <p className="small soft">Every move is checked against the stored solution as you play it, and the board answers for the opponent. Mate puzzles also require the mate. A completed line adds 8 rating points and the next puzzle follows automatically.</p>
             <p className="tiny muted" style={{ marginBottom: 0 }}>
               Positions from the Lichess open puzzle database are CC0 (public domain) and may be redistributed. Original compositions ship with this application.
             </p>

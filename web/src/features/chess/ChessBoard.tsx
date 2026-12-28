@@ -25,6 +25,11 @@ const HIGHLIGHT = 'rgba(255, 240, 120, .62)';
 const SELECTED = 'rgba(255, 240, 120, .82)';
 const MOVE_DOT = 'radial-gradient(circle, rgba(20, 60, 30, .33) 0 17%, transparent 19%)';
 const CAPTURE_RING = 'radial-gradient(circle, transparent 0 61%, rgba(20, 60, 30, .3) 63% 73%, transparent 75%)';
+/** A queued premove, drawn the way Lichess draws it: a quiet tint plus a rim. */
+const PREMOVE_TINT = 'rgba(120, 132, 255, .34)';
+const PREMOVE_RIM = 'inset 0 0 0 3px rgba(120, 132, 255, .8)';
+/** A refused move gets one short flash on the square, never a modal or a toast. */
+const REJECT_RIM = 'inset 0 0 0 4px rgba(210, 66, 66, .92)';
 
 function pieceName(piece: string | undefined, square: string): string {
   if (!piece) return square;
@@ -33,10 +38,68 @@ function pieceName(piece: string | undefined, square: string): string {
   return `${square} ${colour} ${names[piece.toLowerCase()] ?? 'piece'}`;
 }
 
+const colourOf = (piece: string | undefined): 'white' | 'black' | null =>
+  !piece ? null : (piece === piece.toUpperCase() ? 'white' : 'black');
+
+/** chess.js writes `{ type: 'p', color: 'w' }`; react-chessboard writes `'wP'`. */
+const colourOfType = (pieceType: string | undefined): 'white' | 'black' | null =>
+  !pieceType ? null : (pieceType[0] === 'w' ? 'white' : 'black');
+
+/**
+ * Is `from -> to` a move this piece *could* ever make, ignoring every other piece
+ * on the board?
+ *
+ * This is the premove rule chess.com and Lichess both use: a premove is placed
+ * against the piece's own geometry, because the opponent's next move is what
+ * decides whether it is legal. Any attempt to judge it against the current
+ * position would reject the most common premove of all — the recapture of a piece
+ * that is not attacked yet.
+ */
+function premoveShapeOk(piece: string, from: string, to: string, board: Chess): boolean {
+  const fromFile = from.charCodeAt(0) - 97;
+  const fromRank = Number(from[1]) - 1;
+  const toFile = to.charCodeAt(0) - 97;
+  const toRank = Number(to[1]) - 1;
+  const fileDelta = toFile - fromFile;
+  const rankDelta = toRank - fromRank;
+  const absFile = Math.abs(fileDelta);
+  const absRank = Math.abs(rankDelta);
+  const white = piece === piece.toUpperCase();
+  switch (piece.toLowerCase()) {
+    case 'p': {
+      const forward = white ? rankDelta : -rankDelta;
+      if (fileDelta === 0) return forward === 1 || forward === 2;
+      return absFile === 1 && forward === 1;
+    }
+    case 'n': return (absFile === 2 && absRank === 1) || (absFile === 1 && absRank === 2);
+    case 'b': return absFile === absRank && absFile > 0;
+    case 'r': return (fileDelta === 0) !== (rankDelta === 0);
+    case 'q': return (fileDelta === 0) !== (rankDelta === 0) || (absFile === absRank && absFile > 0);
+    case 'k': {
+      // Castling premoves are allowed when the rook is still on its home square,
+      // which is what Lichess requires; the castling rights themselves can change
+      // with the opponent's move, so they are checked at execution time.
+      if (absFile === 2 && rankDelta === 0) {
+        const rookSquare = `${fileDelta > 0 ? 'h' : 'a'}${from[1]}`;
+        const rook = board.get(rookSquare as Square);
+        return rook?.type === 'r' && colourOf(rook.color === 'w' ? 'R' : 'r') === colourOf(piece);
+      }
+      return absFile <= 1 && absRank <= 1 && (absFile + absRank) > 0;
+    }
+    default: return false;
+  }
+}
+
 export interface ChessBoardProps {
   fen: string;
   orientation?: 'white' | 'black';
   onMove?: (from: string, to: string, promotion?: string) => void | Promise<void>;
+  /**
+   * Only keyboard/manual entry calls this now. Pointer mistakes — a tap on the
+   * wrong square, a drop that would be illegal — are answered on the board itself
+   * with a short square flash, because a toast for every fumbled tap is noise
+   * (chess.com and Lichess both stay silent).
+   */
   onIllegal?: (reason: string) => void;
   disabled?: boolean;
   lastMove?: { from: string; to: string } | null;
@@ -46,18 +109,30 @@ export interface ChessBoardProps {
   className?: string;
   /** Hide the line of links under the board (used by the board studio, which has its own). */
   showCaption?: boolean;
+  /** A move queued for the opponent's turn. Drawn as a tint, never played locally. */
+  premove?: { from: string; to: string } | null;
+  /** Which colour may premove. Required for premoves to be offered at all. */
+  premoveColor?: 'white' | 'black';
+  onPremove?: (from: string, to: string, promotion?: string) => void;
+  onCancelPremove?: () => void;
 }
 
 export function ChessBoard({
   fen, orientation = 'white', onMove, onIllegal, disabled = false,
   lastMove, legalMoves, arrows = [], allowArrows = true, className = '', showCaption = true,
+  premove = null, premoveColor, onPremove, onCancelPremove,
 }: ChessBoardProps) {
   const prefs = usePreferences();
   const location = useLocation();
   const [selected, setSelected] = useState<string | null>(null);
   const [boardOrientation, setBoardOrientation] = useState<'white' | 'black'>(orientation);
-  const [pendingPromotion, setPendingPromotion] = useState<{ from: string; to: string } | null>(null);
+  const [pendingPromotion, setPendingPromotion] = useState<{ from: string; to: string; premove: boolean } | null>(null);
   const [keyboardMode, setKeyboardMode] = useState(false);
+  /** The square of a refused move; cleared after a beat so the flash is momentary. */
+  const [rejected, setRejected] = useState<string | null>(null);
+  /** Screen-reader-only status line: the accessible counterpart of the flash. */
+  const [notice, setNotice] = useState('');
+  const rejectTimer = useRef(0);
   // Piece SVGs are warmed here, only on routes that actually draw a board.
   // Preloading all twelve in index.html cost every other page a console warning.
   useEffect(() => {
@@ -75,13 +150,26 @@ export function ChessBoard({
   const focusRefs = useRef(new Map<string, HTMLButtonElement>());
   const promotionRef = useRef<HTMLButtonElement>(null);
 
+  // An empty or malformed FEN is a board that has not loaded yet, not a request
+  // for an empty board: react-chessboard draws nothing for `position: ''`, which
+  // showed up as a blank frame for a frame. Fall back to the starting position.
+  const safeFen = fen.includes('/') ? fen : 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
   const chess = useMemo(() => {
-    try { return new Chess(fen); } catch { return new Chess(); }
-  }, [fen]);
+    try { return new Chess(safeFen); } catch { return new Chess(); }
+  }, [safeFen]);
   const turn = chess.turn();
+  const turnColor: 'white' | 'black' = turn === 'w' ? 'white' : 'black';
   const localLegal = useMemo(() => chess.moves({ verbose: true }).map((m) => m.from + m.to + (m.promotion ?? '')), [chess]);
   const allowed = legalMoves?.length ? legalMoves : localLegal;
   const colors = BOARD_COLORS[prefs.boardTheme];
+  const premovesEnabled = !!onPremove && !!premoveColor && !disabled;
+  /** Whose pieces may be picked up: the side to move, plus the premove side. */
+  const pickupColors = useMemo(() => {
+    const set = new Set<'white' | 'black'>();
+    if (onMove) set.add(turnColor);
+    if (premovesEnabled && premoveColor) set.add(premoveColor);
+    return set;
+  }, [onMove, turnColor, premovesEnabled, premoveColor]);
 
   // Warm the selected piece set as soon as the board mounts/theme changes so
   // the first board position does not pop in while SVGs are fetched.
@@ -93,9 +181,17 @@ export function ChessBoard({
     }
   }, [prefs.pieceTheme]);
 
-  useEffect(() => { setSelected(null); setPendingPromotion(null); }, [fen]);
+  useEffect(() => { setSelected(null); setPendingPromotion(null); }, [safeFen]);
   useEffect(() => setBoardOrientation(orientation), [orientation]);
   useEffect(() => { if (pendingPromotion) promotionRef.current?.focus(); }, [pendingPromotion]);
+  useEffect(() => () => window.clearTimeout(rejectTimer.current), []);
+
+  const flashReject = (square: string, reason: string) => {
+    setRejected(square);
+    setNotice(reason);
+    window.clearTimeout(rejectTimer.current);
+    rejectTimer.current = window.setTimeout(() => setRejected(null), 420);
+  };
 
   const pieces: PieceRenderObject = useMemo(() => {
     if (prefs.pieceTheme === 'staunton') return defaultPieces;
@@ -125,6 +221,11 @@ export function ChessBoard({
       }
     }
     if (selected) styles[selected] = { ...(styles[selected] ?? {}), backgroundColor: SELECTED };
+    if (premove) {
+      styles[premove.from] = { ...(styles[premove.from] ?? {}), backgroundColor: PREMOVE_TINT };
+      styles[premove.to] = { ...(styles[premove.to] ?? {}), backgroundColor: PREMOVE_TINT, boxShadow: PREMOVE_RIM };
+    }
+    if (rejected) styles[rejected] = { ...(styles[rejected] ?? {}), boxShadow: REJECT_RIM };
     if (chess.isCheck()) {
       const king = chess.board().flat().find((p) => p?.type === 'k' && p.color === chess.turn());
       if (king) {
@@ -135,7 +236,7 @@ export function ChessBoard({
       }
     }
     return styles;
-  }, [lastMove, selected, allowed, chess, prefs.showLegalMoves]);
+  }, [lastMove, selected, allowed, chess, prefs.showLegalMoves, premove, rejected]);
 
   const isLegalPair = (from: string, to: string): boolean =>
     allowed.some((move) => move.startsWith(`${from}${to}`)) ||
@@ -144,40 +245,91 @@ export function ChessBoard({
   const needsPromotion = (from: string, to: string): boolean =>
     chess.get(from as Square)?.type === 'p' && (to.endsWith('8') || to.endsWith('1'));
 
-  const attemptMove = (from: string, to: string) => {
-    if (disabled || !onMove) return;
+  const attemptMove = (from: string, to: string): boolean => {
+    if (disabled || !onMove) return false;
     if (!isLegalPair(from, to)) {
-      onIllegal?.('That move is not legal in the current position.');
-      return;
+      flashReject(to, 'That move is not legal here.');
+      return false;
     }
     if (needsPromotion(from, to)) {
-      setPendingPromotion({ from, to });
-      return;
+      setPendingPromotion({ from, to, premove: false });
+      return true;
     }
     setSelected(null);
     void onMove(from, to);
+    return true;
+  };
+
+  /** Queue a premove for the opponent's turn, or refuse the shape outright. */
+  const attemptPremove = (from: string, to: string): boolean => {
+    if (!premovesEnabled || !onPremove || !premoveColor) return false;
+    const piece = chess.get(from as Square);
+    if (!piece || (piece.color === 'w' ? 'white' : 'black') !== premoveColor) return false;
+    if (!premoveShapeOk(piece.color === 'w' ? piece.type.toUpperCase() : piece.type, from, to, chess)) {
+      flashReject(to, 'That piece cannot reach that square.');
+      return false;
+    }
+    if (piece.type === 'p' && (to.endsWith('8') || to.endsWith('1'))) {
+      setPendingPromotion({ from, to, premove: true });
+      setSelected(null);
+      return true;
+    }
+    setSelected(null);
+    onPremove(from, to);
+    return true;
   };
 
   const finishPromotion = (promotion: string) => {
     if (!pendingPromotion) return;
-    void onMove?.(pendingPromotion.from, pendingPromotion.to, promotion);
+    if (pendingPromotion.premove) onPremove?.(pendingPromotion.from, pendingPromotion.to, promotion);
+    else void onMove?.(pendingPromotion.from, pendingPromotion.to, promotion);
     setPendingPromotion(null);
     setSelected(null);
   };
 
   const onSquareClick = ({ square, piece }: SquareHandlerArgs) => {
-    if (disabled || !onMove || keyboardMode) return;
+    if (disabled || keyboardMode) return;
+    if (!onMove && !premovesEnabled) return;
+
+    // A tap anywhere cancels a queued premove, exactly as Lichess behaves; the
+    // tap that starts a new premove replaces it instead.
+    if (premove && onCancelPremove && (!piece || square === premove.from)) {
+      onCancelPremove();
+      setSelected(null);
+      return;
+    }
+
+    const clicked = colourOfType(piece?.pieceType);
+
     if (!selected) {
-      if (piece?.pieceType) setSelected(square);
+      if (clicked && pickupColors.has(clicked)) { setSelected(square); setNotice(pieceName(piece?.pieceType?.slice(1), square)); }
       return;
     }
     if (selected === square) { setSelected(null); return; }
-    attemptMove(selected, square);
+
+    const held = chess.get(selected as Square);
+    // Tapping one of your own pieces switches the selection. It is never an
+    // error: chess.com and Lichess both treat it as "I changed my mind".
+    if (clicked && held && (held.color === 'w' ? 'white' : 'black') === clicked) {
+      setSelected(square);
+      return;
+    }
+
+    const heldColor: 'white' | 'black' | null = held ? (held.color === 'w' ? 'white' : 'black') : null;
+    if (heldColor && heldColor === turnColor && onMove) {
+      if (!attemptMove(selected, square)) setSelected(null);
+      return;
+    }
+    if (heldColor && heldColor === premoveColor) {
+      if (!attemptPremove(selected, square)) setSelected(null);
+      return;
+    }
+    setSelected(null);
   };
 
   const boardOptions = useMemo(() => ({
     id: `rookstone-${orientation}-${prefs.boardTheme}`,
-    position: fen,
+    position: safeFen,
     boardOrientation,
     pieces,
     boardStyle: { borderRadius: '4px', boxShadow: '0 18px 40px rgba(0,0,0,.28)', overflow: 'hidden' },
@@ -198,7 +350,7 @@ export function ChessBoard({
     },
     showAnimations: prefs.animations && !prefs.reducedMotion,
     animationDurationInMs: prefs.reducedMotion ? 0 : 180,
-    allowDragging: !disabled && !keyboardMode && !!onMove,
+    allowDragging: !disabled && !keyboardMode && (!!onMove || premovesEnabled),
     allowDragOffBoard: false,
     allowDrawingArrows: allowArrows && !disabled,
     arrows,
@@ -206,18 +358,20 @@ export function ChessBoard({
     clearArrowsOnPositionChange: true,
     canDragPiece: ({ piece }: { piece: { pieceType?: string } }) => {
       if (disabled || !piece.pieceType) return false;
-      const expected = turn === 'w' ? 'w' : 'b';
-      return piece.pieceType.startsWith(expected);
+      const colour = colourOfType(piece.pieceType);
+      return !!colour && pickupColors.has(colour);
     },
     onSquareClick,
     onPieceDrop: ({ sourceSquare, targetSquare }: PieceDropHandlerArgs) => {
-      if (!targetSquare || !onMove || disabled) return false;
-      if (!isLegalPair(sourceSquare, targetSquare)) { onIllegal?.('That move is not legal in the current position.'); return false; }
-      attemptMove(sourceSquare, targetSquare);
-      return true;
+      if (!targetSquare || disabled) return false;
+      const piece = chess.get(sourceSquare as Square);
+      const colour: 'white' | 'black' | null = piece ? (piece.color === 'w' ? 'white' : 'black') : null;
+      if (colour && colour === turnColor && onMove) return attemptMove(sourceSquare, targetSquare);
+      if (colour && colour === premoveColor) return attemptPremove(sourceSquare, targetSquare);
+      return false;
     },
-  }), [fen, boardOrientation, pieces, colors, squareStyles, prefs.showCoordinates, prefs.animations, prefs.reducedMotion, prefs.boardTheme,
-    disabled, keyboardMode, onMove, arrows, allowArrows, selected, turn]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [safeFen, boardOrientation, pieces, colors, squareStyles, prefs.showCoordinates, prefs.animations, prefs.reducedMotion, prefs.boardTheme,
+    disabled, keyboardMode, onMove, arrows, allowArrows, selected, turn, pickupColors, premoveColor, premovesEnabled, premove, onPremove, onCancelPremove]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const orderedSquares = useMemo(() => {
     const files = boardOrientation === 'white' ? FILES : [...FILES].reverse();
@@ -252,7 +406,10 @@ export function ChessBoard({
     const from = manualFrom.trim().toLowerCase();
     const to = manualTo.trim().toLowerCase();
     if (!/^[a-h][1-8]$/.test(from) || !/^[a-h][1-8]$/.test(to)) {
+      // Typed input is the one case that still asks for an explicit message:
+      // there is no square to flash.
       onIllegal?.('Enter squares such as e2 and e4.');
+      setNotice('Enter squares such as e2 and e4.');
       return;
     }
     attemptMove(from, to);
@@ -268,7 +425,7 @@ export function ChessBoard({
         {pendingPromotion && (
           <div className="promotion-overlay" role="presentation">
             <div className="promotion-dialog" role="dialog" aria-modal="true" aria-labelledby="promotion-title">
-              <strong id="promotion-title">Choose promotion</strong>
+              <strong id="promotion-title">{pendingPromotion.premove ? 'Promote the premove' : 'Choose promotion'}</strong>
               <div className="promotion-options">
                 {(['q', 'r', 'b', 'n'] as const).map((piece, index) => (
                   <button key={piece} ref={index === 0 ? promotionRef : undefined}
@@ -286,6 +443,10 @@ export function ChessBoard({
           </div>
         )}
       </div>
+
+      {/* Sighted players get a square flash; this line carries the same news to
+          screen readers without putting a toast in front of the board. */}
+      <p className="sr-only" role="status" aria-live="polite">{notice}</p>
 
       <div className="board-actions" aria-label="Board controls">
         <button className="btn btn-sm" onClick={() => setBoardOrientation((v) => v === 'white' ? 'black' : 'white')}>

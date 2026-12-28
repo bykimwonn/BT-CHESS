@@ -164,7 +164,7 @@ export function VerificationPanel({
 
       {!providerConfigured && remaining.length > 0 && (
         <div className="alert alert-warning">
-          <strong>Automatic identity verification is switched off on this deployment.</strong>{' '}
+          <strong>Automatic verification is not connected on this deployment.</strong>{' '}
           Nothing here blocks you from playing: free chess needs no identity check at all. You can declare your age
           below in a few seconds, and identity checks stay available for whenever a funded provider (or an operator)
           is connected.
@@ -193,11 +193,16 @@ export function VerificationPanel({
               </span>
             </button>
             {openRow === row.key && row.key === 'age' && !providerConfigured && !pending && !row.done && (
-              <div className="verify-answer" role="region" aria-label="Declare your date of birth">
+              <div className="verify-answer" role="region" aria-label="Age check (18+) instructions — declare your date of birth">
                 <p className="small soft" style={{ marginTop: 0 }}>
-                  Enter the date of birth you would declare as your own. The server checks it against the platform
-                  threshold and records it as an <strong>attestation</strong> — no document is inspected, no vendor is
-                  paid, and it never counts as identity verification for money features.
+                  There is no identity provider connected yet, so no document can be inspected here. Enter the date of
+                  birth you would declare as your own: the server checks it against the platform threshold and records it
+                  as an <strong>attestation</strong> — no vendor is paid, and it never counts as identity verification for
+                  money features.
+                </p>
+                <p className="small soft">
+                  Need a document check on record? <Link to="/support?topic=verification">Send a verification request</Link>{' '}
+                  and an operator will either run the check out of band or connect the provider.
                 </p>
                 <label className="field">
                   <span className="field-label">Date of birth</span>

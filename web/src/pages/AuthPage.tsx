@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, ApiError, errorMessage } from '../lib/api';
 import { firstFieldError, validateRegistration, type FieldErrors } from '../lib/registerValidation';
@@ -64,6 +64,25 @@ export function AuthPage() {
     delete next[field];
     return next;
   });
+
+  // Opening the link from an email should finish the job by itself: the player
+  // already clicked something, and asking them to click "Verify" again is the step
+  // where verification silently never happens. Guarded so a re-render cannot fire
+  // a second POST, and short tokens are reported without spending a rate-limit slot.
+  const verifiedOnceRef = useRef(false);
+  useEffect(() => {
+    if (mode !== 'verify' || !token || verifiedOnceRef.current) return;
+    verifiedOnceRef.current = true;
+    if (token.length < 20) {
+      setNotice('This link is invalid or has expired. Ask for a new verification email from Settings.');
+      return;
+    }
+    setBusy(true);
+    void api('/auth/verify-email', { method: 'POST', body: { token } })
+      .then(() => setNotice('Email verified. You can close this page or continue to Play.'))
+      .catch((error) => setNotice(errorMessage(error)))
+      .finally(() => setBusy(false));
+  }, [mode, token]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();

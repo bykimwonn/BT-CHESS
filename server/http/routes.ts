@@ -266,7 +266,12 @@ export function createApiRouter(ctx: AppContext): Router {
     res.json({ ok: true });
   }));
   router.post('/auth/verify-email', authLimiter, wrap(async (req, res) => {
-    const { token } = z.object({ token: z.string().min(20) }).parse(req.body);
+    const raw = (req.body as { token?: unknown } | null)?.token;
+    const token = typeof raw === 'string' ? raw.trim() : '';
+    // Mail clients wrap and truncate long links, so a short token is the common
+    // case, not a programming error. Answering with raw schema text ("String must
+    // contain at least 20 character(s)") told the player nothing.
+    if (token.length < 20) throw badRequest('This link is invalid or has expired');
     await ctx.auth.consumeOneTimeToken(token, 'email_verify');
     res.json({ ok: true });
   }));
@@ -520,39 +525,90 @@ export function createApiRouter(ctx: AppContext): Router {
   }
 
   // ------------------------------------------------------------- puzzles
-  router.get('/puzzles', wrap(async (_req, res) => {
-    const result = await db.query('SELECT id, fen, theme, rating, source FROM puzzles ORDER BY rating ASC LIMIT 20');
+  // Filters exist so the UI can offer a theme strip without downloading the set:
+  // `?theme=mateIn2&minRating=1000&maxRating=1400&limit=12`.
+  router.get('/puzzles', wrap(async (req, res) => {
+    const query = z.object({
+      theme: z.string().trim().min(1).max(40).optional(),
+      minRating: z.coerce.number().int().min(0).max(4000).optional(),
+      maxRating: z.coerce.number().int().min(0).max(4000).optional(),
+      limit: z.coerce.number().int().min(1).max(50).default(20),
+    }).parse(req.query);
+    const result = await db.query(
+      `SELECT id, fen, theme, rating, source FROM puzzles
+       WHERE ($1::text IS NULL OR theme = $1)
+         AND ($2::int IS NULL OR rating >= $2)
+         AND ($3::int IS NULL OR rating <= $3)
+       ORDER BY rating ASC, id ASC
+       LIMIT $4`,
+      [query.theme ?? null, query.minRating ?? null, query.maxRating ?? null, query.limit],
+    );
     res.json({ items: result.rows });
   }));
   // The next puzzle for this player: nearest to their puzzle rating, skipping
   // anything they already attempted. Signed out, it is a rating-ordered walk.
+  //
+  // `exclude` exists because "Next puzzle" used to return the same nearest
+  // position over and over for a signed-out visitor (rating 1200, nothing
+  // attempted). The band widens 150 -> 400 -> anything so a player who has solved
+  // every nearby puzzle still gets one instead of a dead end.
   router.get('/puzzles/next', wrap(async (req, res) => {
+    const params = z.object({
+      rating: z.coerce.number().int().min(0).max(4000).optional(),
+      exclude: z.string().trim().min(1).max(64).optional(),
+      theme: z.string().trim().min(1).max(40).optional(),
+    }).parse(req.query);
     const session = await findSession(db, req.headers).catch(() => null);
-    const ratingParam = Number(req.query.rating);
-    let rating = Number.isFinite(ratingParam) && ratingParam > 0 ? Math.round(ratingParam) : 1200;
-    if (session && !Number.isFinite(ratingParam)) {
+    let rating = params.rating ?? 1200;
+    if (session && params.rating === undefined) {
       const profile = await db.query<{ puzzle_rating: number }>(
         'SELECT puzzle_rating FROM profiles WHERE user_id = $1', [session.id]);
       rating = Number(profile.rows[0]?.puzzle_rating ?? rating);
     }
-    const result = await db.query(
-      `SELECT p.id, p.fen, p.theme, p.rating, p.source
-       FROM puzzles p
-       WHERE $1::uuid IS NULL
-          OR NOT EXISTS (SELECT 1 FROM puzzle_attempts a WHERE a.puzzle_id = p.id AND a.user_id = $1::uuid)
-       ORDER BY abs(p.rating - $2) ASC, p.rating ASC
-       LIMIT 1`,
-      [session?.id ?? null, rating],
-    );
-    res.json({ item: result.rows[0] ?? null, targetRating: rating });
+    const userId = session?.id ?? null;
+    const theme = params.theme ?? null;
+    const exclude = params.exclude ?? null;
+
+    const pick = async (band: number | null, skipAttempted: boolean) => {
+      const result = await db.query(
+        `SELECT p.id, p.fen, p.theme, p.rating, p.source
+         FROM puzzles p
+         WHERE ($1::int IS NULL OR abs(p.rating - $2) <= $1)
+           AND ($3::text IS NULL OR p.theme = $3)
+           AND ($4::text IS NULL OR p.id <> $4)
+           AND (NOT $5::boolean OR $6::uuid IS NULL
+                OR NOT EXISTS (SELECT 1 FROM puzzle_attempts a WHERE a.puzzle_id = p.id AND a.user_id = $6::uuid))
+         ORDER BY abs(p.rating - $2) ASC, random()
+         LIMIT 1`,
+        [band, rating, theme, exclude, skipAttempted, userId],
+      );
+      return result.rows[0] ?? null;
+    };
+
+    let item = null;
+    let band: number | null = 150;
+    for (const candidate of [150, 400, 100000]) {
+      band = candidate;
+      item = await pick(candidate, true);
+      if (item) break;
+    }
+    let repeated = false;
+    if (!item) {
+      // Every puzzle inside the theme has been attempted: offer a repeat rather
+      // than an empty board.
+      band = null;
+      item = await pick(null, false);
+      repeated = Boolean(item);
+    }
+    res.json({ item, targetRating: rating, band, repeated });
   }));
   router.post('/puzzles/:id/attempt', protectedRoute, wrap(async (req, res) => {
     const input = z.object({ moves: z.array(z.string().regex(/^[a-h][1-8][a-h][1-8][qrbn]?$/)).max(8) }).parse(req.body);
-    const result = await db.query<{ fen: string; solution: string[]; rating: number }>(
-      'SELECT fen, solution, rating FROM puzzles WHERE id = $1', [req.params.id]);
+    const result = await db.query<{ fen: string; solution: string[]; rating: number; theme: string }>(
+      'SELECT fen, solution, rating, theme FROM puzzles WHERE id = $1', [req.params.id]);
     const puzzle = result.rows[0];
     if (!puzzle) throw notFound('Puzzle not found');
-    const correct = verifyPuzzle(puzzle.fen, puzzle.solution, input.moves);
+    const correct = verifyPuzzle(puzzle.fen, puzzle.solution, input.moves, puzzle.theme);
     const delta = correct ? 8 : -5;
     await db.transaction(async (tx) => {
       await tx.query(
@@ -565,7 +621,16 @@ export function createApiRouter(ctx: AppContext): Router {
     res.json({ correct, ratingDelta: delta, solution: correct ? puzzle.solution : undefined });
   }));
 
-  function verifyPuzzle(fen: string, solution: string[], moves: string[]): boolean {
+  /**
+   * Exact-solution verification.
+   *
+   * Checkmate is required only for mate themes. Requiring it everywhere made
+   * every non-mate puzzle (forks, pins, endgames — the majority of a real puzzle
+   * set) impossible to solve: the moves matched and the answer was still marked
+   * wrong. Mate puzzles keep the strict rule, because for those the mate *is* the
+   * solution.
+   */
+  function verifyPuzzle(fen: string, solution: string[], moves: string[], theme = ''): boolean {
     if (moves.length !== solution.length) return false;
     const chess = new Chess();
     try { chess.load(fen); } catch { return false; }
@@ -574,7 +639,7 @@ export function createApiRouter(ctx: AppContext): Router {
       const move = chess.move({ from: moves[i].slice(0, 2) as Square, to: moves[i].slice(2, 4) as Square, promotion: moves[i][4] });
       if (!move) return false;
     }
-    return chess.isCheckmate();
+    return /^mateIn\d$/.test(theme) ? chess.isCheckmate() : true;
   }
 
   // -------------------------------------------------------------- account

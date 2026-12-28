@@ -526,8 +526,11 @@ export function AdminPage() {
                   : /callback/i.test(reason)
                     ? 'callback means the provider refused the return URL: allowlist the site URL in the provider dashboard.'
                     : 'The provider answered with the text above; compare it with the provider dashboard before changing anything else.';
+              const httpStatus = /provider_http_(\d{3})/.exec(reason)?.[1];
               return <div className="alert alert-warning small">
-                <strong>Last rejected request:</strong> <span className="mono tiny">{reason}</span>
+                <strong>Last rejected request:</strong>{' '}
+                {httpStatus && <span className="pill pill-danger">HTTP {httpStatus}</span>}{' '}
+                <span className="mono tiny">{reason}</span>
                 <div className="tiny muted" style={{ marginTop: '.25rem' }}>{hint}</div>
               </div>;
             })()}

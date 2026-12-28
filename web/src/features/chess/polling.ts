@@ -27,8 +27,14 @@ export const BOARD_HIDDEN_MS = 15_000;
 export const CHAT_ACTIVE_MS = 10_000;
 
 export const PRESENCE_ACTIVE_MS = 5_000;
-/** Hidden but still in a game: keep the opponent's "online" honest, less often. */
-export const PRESENCE_HIDDEN_MS = 15_000;
+/**
+ * Hidden but still in a game. Deliberately not zero: the server adjudicates a
+ * one-sided disconnect after ~90 s, so a silently paused heartbeat would cost a
+ * backgrounded player the game — a far worse outcome than the 12 requests/minute
+ * this saves. One beat a minute keeps the opponent's "online" honest and the
+ * abandonment rule satisfied, at 4x less traffic than the visible cadence.
+ */
+export const PRESENCE_HIDDEN_MS = 60_000;
 
 export interface PollState {
   /** `null` while the first snapshot is still in flight. */

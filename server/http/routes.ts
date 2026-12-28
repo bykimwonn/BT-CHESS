@@ -105,7 +105,11 @@ const manualDepositSchema = mobileMoneyProfileSchema.extend({
   amountCents: z.number().int().min(100).max(10_000_000),
   approvalCode: z.string().trim().min(3).max(80),
 });
-const manualWithdrawalSchema = mobileMoneyProfileSchema.extend({ amountCents: z.number().int().min(100).max(10_000_000) });
+const manualWithdrawalSchema = mobileMoneyProfileSchema.extend({
+  amountCents: z.number().int().min(100).max(10_000_000),
+  // The player must have seen the server-computed payout summary before the hold is placed.
+  confirmed: z.literal(true),
+});
 const manualReviewSchema = z.object({ confirm: z.literal(true), reason: z.string().trim().min(8).max(500) });
 
 export function createApiRouter(ctx: AppContext): Router {
@@ -811,6 +815,11 @@ export function createApiRouter(ctx: AppContext): Router {
     const result = await ctx.manualMoney.requestDeposit(user(req).id, input);
     res.status(201).json(result);
   }));
+  router.get('/wallet/withdrawals/manual/preview', protectedRoute, wrap(async (req, res) => {
+    const amountCents = intParam(req.query.amountCents, 0, 10_000_000);
+    const provider = z.enum(['ecocash', 'innbucks']).parse(String(req.query.provider ?? 'ecocash'));
+    res.json(await ctx.manualMoney.withdrawalPreview(user(req).id, { provider, amountCents }));
+  }));
   router.post('/wallet/withdrawals/manual', protectedRoute, financialLimiter, wrap(async (req, res) => {
     const input = manualWithdrawalSchema.parse(req.body);
     const result = await ctx.manualMoney.requestWithdrawal(user(req).id, input);
@@ -1070,8 +1079,11 @@ export function createApiRouter(ctx: AppContext): Router {
     res.json({ ok: true });
   }));
   router.post('/admin/withdrawals/:id/mark-paid', adminRoute, wrap(async (req, res) => {
-    const input = manualReviewSchema.parse(req.body);
-    await ctx.manualMoney.markWithdrawalPaid(user(req).id, z.string().uuid().parse(req.params.id), input.reason);
+    // The operator sends the money from their own EcoCash/InnBucks app — no merchant
+    // rail exists to push a payout — so they must record the provider's confirmation
+    // code, which the player can check against their own SMS.
+    const input = manualReviewSchema.extend({ payoutCode: z.string().trim().min(4).max(80) }).parse(req.body);
+    await ctx.manualMoney.markWithdrawalPaid(user(req).id, z.string().uuid().parse(req.params.id), input.reason, input.payoutCode);
     res.json({ ok: true });
   }));
   router.post('/admin/withdrawals/:id/reject', adminRoute, wrap(async (req, res) => {

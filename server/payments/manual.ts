@@ -10,7 +10,9 @@ import { uuid } from '../services/ids.js';
 import { formatMoney } from '../../shared/contracts.js';
 
 type MobileProvider = 'ecocash' | 'innbucks';
-interface RequestInput { provider: MobileProvider; legalName: string; mobileMoneyNumber: string; amountCents: number; approvalCode?: string }
+interface RequestInput { provider: MobileProvider; legalName: string; mobileMoneyNumber: string; amountCents: number; approvalCode?: string; confirmed?: boolean }
+/** What the player is told before they agree to a payout. Every figure is computed here, never in the browser. */
+export interface WithdrawalPreview { provider: MobileProvider; requestedCents: number; amountCents: number; feeCents: number; netCents: number; availableCents: number; remainingCents: number; cappedByBalance: boolean; payoutWindowHours: number; notice: string }
 const phoneValid = /^\+2637\d{8}$/;
 const providerValid = (value: unknown): value is MobileProvider => value === 'ecocash' || value === 'innbucks';
 
@@ -19,9 +21,13 @@ export class ManualMobileMoneyService {
     private readonly eligibility: EligibilityService, private readonly auth: AuthService) {}
 
   enabled(): boolean { return env.mobileMoneyManualEnabled; }
-  async publicConfig(): Promise<Record<string, unknown>> {
+  async operatorDetails(): Promise<Record<string, unknown>> {
     const result = await this.db.query<Row>("SELECT value FROM platform_config WHERE key='mobile_money_operator_details'");
-    const details = (result.rows[0]?.value ?? {}) as Record<string, unknown>;
+    return (result.rows[0]?.value ?? {}) as Record<string, unknown>;
+  }
+
+  async publicConfig(): Promise<Record<string, unknown>> {
+    const details = await this.operatorDetails();
     return { enabled: this.enabled(), operatorName: details.operatorName ?? process.env.MOBILE_MONEY_OPERATOR_NAME ?? 'Bongani Tshuma', operatorNumber: details.operatorNumber ?? env.mobileMoneyOperatorNumber, supportPhone: details.supportPhone ?? process.env.MOBILE_MONEY_SUPPORT_PHONE ?? '+263783291237', supportEmail: details.supportEmail ?? process.env.MOBILE_MONEY_SUPPORT_EMAIL ?? 'bykimtann@gmail.com', depositNotice: details.depositNotice ?? process.env.MOBILE_MONEY_DEPOSIT_NOTICE ?? 'Verified within 10–30 minutes during active hours', withdrawalNotice: details.withdrawalNotice ?? process.env.MOBILE_MONEY_WITHDRAWAL_NOTICE ?? 'Processed daily at 12:00 PM and 6:00 PM', approvalWindowHours: env.mobileMoneyApprovalWindowHours,
       payoutWindowHours: env.mobileMoneyPayoutWindowHours, mode: this.compliance.testMode ? 'test' : this.compliance.realMoneyEnabled ? 'real' : 'free', realMoneyAllowed: this.compliance.realMoneyEnabled };
   }
@@ -83,11 +89,42 @@ export class ManualMobileMoneyService {
     }
   }
 
+  /**
+   * The payout summary a player must see and agree to before the hold is placed.
+   * There is no commission on withdrawals — the platform fee applies to staked
+   * matches — so the figure that lands is the figure requested, and saying so
+   * explicitly is the point: the player is told what they will receive, what
+   * stays behind and how long the operator has, before anything is reserved.
+   */
+  async withdrawalPreview(userId: string, input: { provider: MobileProvider; amountCents: number; legalName?: string; mobileMoneyNumber?: string }): Promise<WithdrawalPreview> {
+    if (!providerValid(input.provider)) throw badRequest('Choose EcoCash or InnBucks.');
+    if (!Number.isSafeInteger(input.amountCents) || input.amountCents < 100) throw badRequest('Enter an amount of at least USD 1.00.');
+    const wallet = await this.ledger.walletView(userId);
+    const available = Number(wallet.availableCents ?? 0);
+    const amount = Math.min(input.amountCents, available);
+    const details = await this.operatorDetails();
+    return {
+      provider: input.provider,
+      requestedCents: input.amountCents,
+      amountCents: amount,
+      feeCents: 0,
+      netCents: amount,
+      availableCents: available,
+      remainingCents: Math.max(0, available - amount),
+      cappedByBalance: input.amountCents > available,
+      payoutWindowHours: env.mobileMoneyPayoutWindowHours,
+      notice: String(details.withdrawalNotice ?? process.env.MOBILE_MONEY_WITHDRAWAL_NOTICE ?? 'Processed daily at 12:00 PM and 6:00 PM'),
+    };
+  }
+
   async requestWithdrawal(userId: string, input: RequestInput): Promise<Row> {
     const testMode = this.assertRequestAllowed();
     if (testMode) throw forbidden('Demo/test credits have no cash value and cannot be withdrawn.');
     await this.eligibility.assertRealMoneyEligible(userId);
+    if (input.confirmed !== true) throw badRequest('Review the payout summary and confirm it before requesting a withdrawal.');
     const data = this.validate(input);
+    const preview = await this.withdrawalPreview(userId, data);
+    if (preview.amountCents < data.amountCents) throw badRequest(`Your withdrawable balance is ${formatMoney(preview.availableCents)}. Reduce the amount and confirm the new summary.`);
     const payoutReference = `MMO-${uuid().replaceAll('-','').slice(0,16).toUpperCase()}`;
     const id = uuid();
     const currency = 'USD';
@@ -166,7 +203,9 @@ export class ManualMobileMoneyService {
     });
   }
 
-  async markWithdrawalPaid(actorId:string,id:string,reason:string):Promise<void>{
+  async markWithdrawalPaid(actorId:string,id:string,reason:string,payoutCode:string):Promise<void>{
+    const code = String(payoutCode ?? '').trim();
+    if (code.length < 4) throw badRequest('Record the mobile-money confirmation code from the payout receipt (at least 4 characters).');
     if(!this.compliance.realMoneyEnabled) throw forbidden(`Manual payouts remain blocked: ${this.compliance.blockers.join('; ')}`);
     await this.db.transaction(async(tx)=>{
       const result=await tx.query<Row>('SELECT * FROM withdrawal_requests WHERE id=$1 FOR UPDATE',[id]); const row=result.rows[0];
@@ -177,9 +216,9 @@ export class ManualMobileMoneyService {
       const journal=await this.ledger.postTransaction({type:'withdrawal_complete',currency:'USD',reference:`MMWP-${id}`,idempotencyKey:`manual-withdrawal-paid:${id}`,
         description:`Manually confirmed ${row.provider} payout`,entries:[{accountId:accounts.reservedId,amountCents:-amount},{accountId:external,amountCents:amount}],createdBy:actorId,
         metadata:{manualMobileMoney:true,payoutReference:row.payout_reference,provider:row.provider}},tx);
-      await tx.query(`UPDATE withdrawal_requests SET status='paid',reviewed_by=$2,review_reason=$3,reviewed_at=now(),ledger_transaction_id=$4 WHERE id=$1`,[id,actorId,reason,journal.id]);
-      await notify(tx,String(row.user_id),{type:'withdrawal_paid',title:'Mobile-money payout sent',body:`${formatMoney(amount)} was sent to your saved mobile-money number.`,link:'/wallet'});
-      await audit(tx,'manual_withdrawal.paid','withdrawal_request',id,{amountCents:amount,reason,payoutReference:row.payout_reference,ledgerTransactionId:journal.id},{type:'admin',id:actorId});
+      await tx.query(`UPDATE withdrawal_requests SET status='paid',reviewed_by=$2,review_reason=$3,reviewed_at=now(),ledger_transaction_id=$4,approval_code=$5 WHERE id=$1`,[id,actorId,reason,journal.id,code]);
+      await notify(tx,String(row.user_id),{type:'withdrawal_paid',title:'Mobile-money payout sent',body:`${formatMoney(amount)} was sent to ${String(row.provider)}. Confirmation code ${code}.`,link:'/wallet'});
+      await audit(tx,'manual_withdrawal.paid','withdrawal_request',id,{amountCents:amount,reason,payoutCode:code,payoutReference:row.payout_reference,ledgerTransactionId:journal.id},{type:'admin',id:actorId});
     });
   }
 

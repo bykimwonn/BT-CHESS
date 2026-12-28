@@ -9,6 +9,8 @@ type Provider='ecocash'|'innbucks';
 interface Profile { legal_name:string; mobile_money_number:string; mobile_money_provider:Provider }
 interface RailConfig { enabled:boolean; operatorName:string; operatorNumber:string; supportPhone:string; supportEmail:string; depositNotice:string; withdrawalNotice:string; approvalWindowHours:number; payoutWindowHours:number; mode:'free'|'test'|'real'; realMoneyAllowed:boolean }
 interface RequestRow { id:string; provider:Provider; amount_cents:number; approval_code?:string; payout_reference?:string; status:string; created_at:string; test_mode?:boolean; review_reason?:string }
+/** Every figure here is computed by the server; the browser only displays it. */
+interface PayoutPreview { provider:Provider; requestedCents:number; amountCents:number; feeCents:number; netCents:number; availableCents:number; remainingCents:number; cappedByBalance:boolean; payoutWindowHours:number; notice:string }
 
 const MIN_AMOUNT_CENTS = 100;
 const MAX_AMOUNT_CENTS = 10_000_000;
@@ -37,7 +39,15 @@ export function MobileMoneyPanel(){
   const eligibility=useQuery({queryKey:['manual-money-eligibility'],queryFn:()=>api<{moneyMatches:{allowed:boolean;blockers:string[]}}>('/me/international')});
   const [form,setForm]=useState({legalName:'',phone:'',depositProvider:'ecocash' as Provider,withdrawProvider:'ecocash' as Provider,depositAmount:'',receiptCode:'',withdrawAmount:''});
   const [busy,setBusy]=useState(false);
+  const [agree,setAgree]=useState(false);
   useEffect(()=>{if(profile.data)setForm(v=>({...v,legalName:profile.data!.legal_name||'',phone:profile.data!.mobile_money_number||'',depositProvider:profile.data!.mobile_money_provider||'ecocash',withdrawProvider:profile.data!.mobile_money_provider||'ecocash'}));},[profile.data]);
+  const withdrawAmountCents=parseAmountCents(form.withdrawAmount);
+  const preview=useQuery({
+    queryKey:['withdrawal-preview',form.withdrawProvider,withdrawAmountCents],
+    queryFn:()=>api<PayoutPreview>(`/wallet/withdrawals/manual/preview?provider=${form.withdrawProvider}&amountCents=${withdrawAmountCents}`),
+    enabled:config.data?.enabled===true&&withdrawAmountCents!==null,
+  });
+  useEffect(()=>{setAgree(false);},[form.withdrawAmount,form.withdrawProvider,withdrawAmountCents]);
   const invalidate=()=>{void client.invalidateQueries({queryKey:['manual-mobile-money-history']});void client.invalidateQueries({queryKey:['wallet']});void client.invalidateQueries({queryKey:['mobile-money-profile']});};
   const copy=async(value:string)=>{try{await navigator.clipboard.writeText(value);toast.success('Copied');}catch{toast.error('Could not copy','Copy the number manually.');}};
 
@@ -57,7 +67,7 @@ export function MobileMoneyPanel(){
     if(amountCents===null){toast.error('Invalid amount','Enter an amount between $1.00 and $100,000.00 USD.');return;}
     setBusy(true);
     try{
-      await api('/wallet/withdrawals/manual',{method:'POST',body:{legalName:form.legalName,mobileMoneyNumber:form.phone,provider:form.withdrawProvider,amountCents}});
+      await api('/wallet/withdrawals/manual',{method:'POST',body:{legalName:form.legalName,mobileMoneyNumber:form.phone,provider:form.withdrawProvider,amountCents,confirmed:true}});
       toast.success('Withdrawal request submitted','The amount is reserved in your wallet while an administrator processes the payout.');
       setForm(v=>({...v,withdrawAmount:''}));invalidate();
     }catch(e){toast.error('Withdrawal request failed',errorMessage(e));}
@@ -83,6 +93,8 @@ export function MobileMoneyPanel(){
     :!moneyEligible?<>Money requests are blocked until compliance and verification checks pass. <Link to="/settings#verification">Review verification</Link>.</>
     :!contactReady?'Add your legal name and mobile number above.'
     :!form.withdrawAmount?'Enter an amount of at least $1.00 USD.'
+    :!preview.data?'Checking your balance and the payout summary…'
+    :!agree?'Read the payout summary below and tick the box to agree.'
     :null;
 
   return <section className="card mobile-money-panel">
@@ -146,6 +158,22 @@ export function MobileMoneyPanel(){
               onChange={e=>setForm(v=>({...v,withdrawAmount:e.target.value}))}/>
             {amountHint(form.withdrawAmount)&&<span className="field-error" role="alert">{amountHint(form.withdrawAmount)}</span>}
           </label>
+          {preview.data&&<div className="alert" role="status" aria-label="Payout summary">
+            <div className="spread"><span>You request</span><strong>{formatMoney(preview.data.requestedCents)}</strong></div>
+            <div className="spread"><span>Platform fee</span><strong>{formatMoney(preview.data.feeCents)}</strong></div>
+            <div className="spread"><span>You receive on {form.withdrawProvider === 'ecocash' ? 'EcoCash' : 'InnBucks'}</span><strong>{formatMoney(preview.data.netCents)}</strong></div>
+            <div className="spread"><span>Stays in your wallet</span><strong>{formatMoney(preview.data.remainingCents)}</strong></div>
+            <p className="tiny muted" style={{ margin: '.4rem 0 0' }}>
+              Paid to {form.phone || 'your saved number'} within {preview.data.payoutWindowHours} hours once the operator confirms the transfer. {preview.data.notice}
+            </p>
+            {preview.data.cappedByBalance&&<p className="small alert alert-warning" role="alert" style={{ marginTop: '.4rem' }}>
+              Your withdrawable balance is {formatMoney(preview.data.availableCents)}. The summary shows the most you can take out.
+            </p>}
+          </div>}
+          {preview.data&&<label className="row" style={{ gap: '.5rem', alignItems: 'center' }}>
+            <input type="checkbox" checked={agree} onChange={e=>setAgree(e.target.checked)} />
+            <span className="small">I have read this summary and agree to the amount and the time it takes.</span>
+          </label>}
           {withdrawBlocker&&<p className="small alert alert-warning" role="status">{withdrawBlocker}</p>}
           <button className="btn" disabled={Boolean(withdrawBlocker)||busy} onClick={()=>void submitWithdrawal()}>{busy?'Submitting…':'Request withdrawal'}</button>
           {config.data?.mode==='test'&&<p className="tiny muted">Demo mode allows deposit requests for verification, but test credits have no cash value and cannot be paid out.</p>}
@@ -155,7 +183,7 @@ export function MobileMoneyPanel(){
 
     <div className="grid-2" style={{marginTop:'1rem'}}>
       <div><h3>Deposit requests</h3>{history.data?.deposits.length===0&&<p className="small muted">No deposit requests yet.</p>}{history.data?.deposits.map(row=><div className="alert spread" key={row.id}><span>{formatMoney(Number(row.amount_cents))} · {row.provider} · {row.approval_code}</span><span className={`pill ${row.status==='approved'?'pill-success':row.status==='rejected'?'pill-danger':'pill-accent'}`}>{row.status}</span></div>)}</div>
-      <div><h3>Withdrawal requests</h3>{history.data?.withdrawals.length===0&&<p className="small muted">No withdrawal requests yet.</p>}{history.data?.withdrawals.map(row=><div className="alert spread" key={row.id}><span>{formatMoney(Number(row.amount_cents))} · {row.provider} · {row.payout_reference}</span><span className={`pill ${row.status==='paid'?'pill-success':row.status==='rejected'?'pill-danger':'pill-accent'}`}>{row.status}</span></div>)}</div>
+      <div><h3>Withdrawal requests</h3>{history.data?.withdrawals.length===0&&<p className="small muted">No withdrawal requests yet.</p>}{history.data?.withdrawals.map(row=><div className="alert spread" key={row.id}><span>{formatMoney(Number(row.amount_cents))} · {row.provider} · {row.payout_reference}{row.status==='paid'&&row.approval_code?` · confirmation ${row.approval_code}`:''}</span><span className={`pill ${row.status==='paid'?'pill-success':row.status==='rejected'?'pill-danger':'pill-accent'}`}>{row.status}</span></div>)}</div>
     </div>
   </section>;
 }

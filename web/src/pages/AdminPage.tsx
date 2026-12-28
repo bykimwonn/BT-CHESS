@@ -23,6 +23,8 @@ export function AdminPage() {
   const mfaRef = useRef(mfaCode);
   mfaRef.current = mfaCode;
   const [reason, setReason] = useState('');
+  // EcoCash/InnBucks confirmation code from the operator's own payout receipt.
+  const [payoutCode, setPayoutCode] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState('');
@@ -291,8 +293,14 @@ export function AdminPage() {
             {mobileMoneyQueue.data?.deposits.map(row=><tr key={String(row.id)}><td>@{String(row.username)}</td><td>{String(row.legal_name)}</td><td className="mono">{String(row.mobile_money_number)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td><button className="btn btn-sm" onClick={()=>void navigator.clipboard.writeText(String(row.approval_code))}>{String(row.approval_code)} · Copy</button></td><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="row-wrap"><button className="btn btn-sm btn-primary" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/deposits/${String(row.id)}/approve`)}>Approve</button><button className="btn btn-sm" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/deposits/${String(row.id)}/reject`)}>Reject</button></td></tr>)}
             {!mobileMoneyQueue.data?.deposits.length&&<tr><td colSpan={8} className="muted">No pending deposits.</td></tr>}
           </tbody></table></div>
-          <h3>Payouts</h3><div className="table-wrap"><table className="table"><thead><tr><th>Player</th><th>Legal name</th><th>Phone</th><th>Provider</th><th>Amount</th><th>Payout reference</th><th>Requested</th><th>Actions</th></tr></thead><tbody>
-            {mobileMoneyQueue.data?.withdrawals.map(row=><tr key={String(row.id)}><td>@{String(row.username)}</td><td>{String(row.legal_name)}</td><td className="mono">{String(row.mobile_money_number)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td><button className="btn btn-sm" onClick={()=>void navigator.clipboard.writeText(String(row.payout_reference))}>{String(row.payout_reference)} · Copy</button></td><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="row-wrap"><button className="btn btn-sm btn-primary" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/mark-paid`)}>Mark Paid</button><button className="btn btn-sm" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/reject`)}>Reject</button></td></tr>)}
+          <h3>Payouts</h3>
+          <label className="field" style={{ maxWidth: 420 }}>
+            <span className="field-label">Payout confirmation code (from your EcoCash / InnBucks receipt)</span>
+            <input className="input" value={payoutCode} onChange={e=>setPayoutCode(e.target.value)} placeholder="e.g. PP261228.1420.C48219" maxLength={80} />
+            <span className="field-hint">Send the money from your own EcoCash/InnBucks app first, then record the code the provider gave you. The player sees it against their payout and can match it to their SMS.</span>
+          </label>
+          <div className="table-wrap"><table className="table"><thead><tr><th>Player</th><th>Legal name</th><th>Phone</th><th>Provider</th><th>Amount</th><th>Payout reference</th><th>Requested</th><th>Actions</th></tr></thead><tbody>
+            {mobileMoneyQueue.data?.withdrawals.map(row=><tr key={String(row.id)}><td>@{String(row.username)}</td><td>{String(row.legal_name)}</td><td className="mono">{String(row.mobile_money_number)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td><button className="btn btn-sm" onClick={()=>void navigator.clipboard.writeText(String(row.payout_reference))}>{String(row.payout_reference)} · Copy</button></td><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="row-wrap"><button className="btn btn-sm btn-primary" disabled={busy||!confirmed||reason.trim().length<8||payoutCode.trim().length<4} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/mark-paid`,{payoutCode:payoutCode.trim()})}>Mark Paid</button><button className="btn btn-sm" disabled={busy||!confirmed||reason.trim().length<8} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/reject`)}>Reject</button></td></tr>)}
             {!mobileMoneyQueue.data?.withdrawals.length&&<tr><td colSpan={8} className="muted">No pending payouts.</td></tr>}
           </tbody></table></div>
         </section>

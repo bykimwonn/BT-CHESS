@@ -51,8 +51,10 @@ test('the Vercel function bundle ships the migration SQL it now runs', () => {
   };
   const func = config.functions?.['api/index.ts'];
   assert.ok(func, 'api/index.ts must stay a declared function');
-  const included = Array.isArray(func.includeFiles) ? func.includeFiles.join(' ') : String(func.includeFiles ?? '');
-  assert.match(included, /server\/db\/migrations/, 'cold-start migrations read SQL files, so they must be bundled');
+  // Vercel validates this field as a single glob string; an array fails the
+  // deploy with "includeFiles should be string" before anything is built.
+  assert.equal(typeof func.includeFiles, 'string', 'includeFiles must be one glob string, not a list');
+  assert.match(String(func.includeFiles), /server\/db\/migrations/, 'cold-start migrations read SQL files, so they must be bundled');
 });
 
 test('the serverless runtime runs migrations and reports the result on health', () => {

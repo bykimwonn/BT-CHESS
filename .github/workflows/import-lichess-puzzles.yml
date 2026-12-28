@@ -86,8 +86,7 @@ jobs:
           # with a skippable frame (magic 0x184D2A5x, bytes ?? 2a 4d 18), which
           # the importer strips before decompressing. Both are accepted.
           case "$magic" in
-            28b52ffd) ;;
-            ?2a4d18) ;;
+            28b52ffd|*2a4d18) ;;   # real frame, or leading skippable frame
             *) ok_magic=no ;;
           esac
           if [ "$status" -ne 0 ] || [ "$size" -lt 50000000 ] || [ "${ok_magic:-yes}" = "no" ]; then

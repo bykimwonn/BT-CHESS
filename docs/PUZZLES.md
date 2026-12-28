@@ -36,6 +36,13 @@ DATABASE_URL='…' npm run puzzles:import -- --file /tmp/lichess_db_puzzle.csv.z
 `.csv`, `.csv.gz` and `.csv.zst` are all accepted. `.zst` needs Node 22.15+ (built-in
 zstd); otherwise decompress first with `zstd -d file.zst -o file.csv`.
 
+One trap, learned the hard way: the published archive begins with a zstd **skippable**
+frame (magic `0x184D2A5x`, first bytes `50 2a 4d 18`) before the real frame. libzstd
+skips it silently; Node's `createZstdDecompress()` throws `Unknown frame descriptor` on
+an archive that is perfectly intact. The importer therefore strips leading skippable
+frames (`skipSkippableFrames()` in `scripts/lib/lichess-puzzles.ts`), and the GitHub
+workflow decompresses with the reference `zstd` CLI rather than trusting Node.
+
 **Production run:** point `DATABASE_URL` at the Supabase **session pooler** URL (port
 5432) and use the same value as Vercel. The script opens a single connection and writes
 in batches of 200, so it cannot exhaust the pooler's connection budget while players are
@@ -53,9 +60,12 @@ nothing has to be installed locally:
 3. Read the step log — it prints the per-bucket and per-theme table, and how many rows
    were inserted vs already present.
 
-The workflow is manual-only (`workflow_dispatch`) on purpose: a fork or a pull request
-must never be able to reach the database with that secret. The dump is cached between
-runs, so only the first run pays the ~400 MB download.
+The workflow runs on `workflow_dispatch`, and also on a push that touches
+`run-import.trigger` — a marker file that exists so the import can be started from a
+terminal or by the assistant when the Actions page is awkward on a phone. Nothing else
+in a pull request can reach the database with that secret. The dump is cached between
+runs, so only the first run pays the ~311 MB download; each run decompresses it with the
+`zstd` CLI, asserts the result starts with the `PuzzleId,` header, and imports plain CSV.
 
 ## What the importer selects
 
@@ -95,10 +105,21 @@ too — the server requires mate for those themes, so importing one would guaran
 
 ## Verification rule
 
-`POST /api/puzzles/:id/attempt` compares the submitted UCI moves to the stored solution
-exactly. **Checkmate is required only for mate themes** (`mateIn1`, `mateIn2`, …).
-Requiring it everywhere — the previous behaviour — made every fork, pin and endgame
-puzzle impossible to solve.
+A stored solution interleaves the solver's moves with the opponent's forced answers:
+`[solver, answer, solver, …]`. The solver plays **only their own moves** — the server
+plays the answers back.
+
+- `POST /api/puzzles/:id/reply` takes the solver's moves so far and returns either the
+  opponent's answer plus the resulting FEN, or `correct: false` with a reason. A wrong
+  move rewinds the board; it costs nothing but a message. Public, so signed-out visitors
+  can solve puzzles (they just cannot record a rating change).
+- `POST /api/puzzles/:id/attempt` records the attempt. It accepts the solver's moves
+  alone, and still accepts a full line (opponent replies included) for older clients.
+
+**Checkmate is required only for mate themes** (`mateIn1`, `mateIn2`, …). Requiring it
+everywhere — an earlier behaviour — made every fork, pin and endgame puzzle impossible to
+solve. Demanding one specific defensive reply made real mate-in-twos unsolvable for the
+same reason; the reply route removes that trap.
 
 Correct: +8 puzzle rating. Incorrect: −5. Both are stored in `puzzle_attempts`, and the
 rating lives on `profiles.puzzle_rating`.
@@ -109,6 +130,8 @@ rating lives on `profiles.puzzle_rating`.
 | --- | --- | --- |
 | `GET /api/puzzles` | `theme`, `minRating`, `maxRating`, `limit` (≤ 50) | ordered by rating, `side`-agnostic |
 | `GET /api/puzzles/next` | `rating`, `theme`, `exclude` | nearest to the player's puzzle rating (±150, widening to ±400, then unbounded), skipping attempted puzzles; `exclude` guarantees "Next" moves |
+| `POST /api/puzzles/:id/reply` | body `{ moves }` (solver moves only) | `{ correct, complete, reply, fen, rating }` — the opponent's answer, or the reason the move was refused |
+| `POST /api/puzzles/:id/attempt` | body `{ moves }` (solver moves, or the full line) | records the attempt; +8 correct, −5 wrong |
 
 `/api/puzzles/next` returns `{ item, targetRating, band, repeated }`. `repeated: true`
 means every puzzle in the filter has been attempted and the server offered a repeat
@@ -122,3 +145,8 @@ rather than an empty board.
 - `tests/integration/puzzles-curation.test.ts` — filters, `exclude`, the oversized-limit
   rejection, and a non-mate puzzle being accepted while a non-mating "solution" for a
   mate puzzle is still refused.
+- `tests/integration/puzzle-replies.test.ts` — a real imported mate-in-2: the server
+  answers for the opponent, wrong moves are refused, solver-only attempts are accepted,
+  full lines still work, and stopping early is not a solution.
+- `tests/unit/lichess-puzzles.test.ts` — including the skippable-frame stripper against a
+  synthetic skippable frame followed by a real zstd frame.

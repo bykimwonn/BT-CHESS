@@ -41,7 +41,23 @@ zstd); otherwise decompress first with `zstd -d file.zst -o file.csv`.
 in batches of 200, so it cannot exhaust the pooler's connection budget while players are
 online. It prints the host, port and database it is writing to — never the password.
 
-### What the importer selects
+#### Zero-install route: run it from GitHub Actions
+
+`.github/workflows/import-lichess-puzzles.yml` does the whole job on a GitHub runner, so
+nothing has to be installed locally:
+
+1. GitHub → **Settings → Secrets and variables → Actions → New repository secret**
+   → name `DATABASE_URL`, value = the Supabase **session pooler** URL (port 5432).
+2. GitHub → **Actions → Import Lichess puzzles → Run workflow**.
+   Leave `target` at `4000`; tick `dry run` first if you want the counts before any write.
+3. Read the step log — it prints the per-bucket and per-theme table, and how many rows
+   were inserted vs already present.
+
+The workflow is manual-only (`workflow_dispatch`) on purpose: a fork or a pull request
+must never be able to reach the database with that secret. The dump is cached between
+runs, so only the first run pays the ~400 MB download.
+
+## What the importer selects
 
 | Filter | Value |
 | --- | --- |

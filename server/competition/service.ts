@@ -548,6 +548,11 @@ export class CompetitionService {
     const expiresAt = new Date(Date.now() + 10 * 60_000);
 
     const outcome = await this.db.transaction(async (tx) => {
+      // Serialize compatible queue mutations so simultaneous arrivals cannot each
+      // observe an empty queue and remain stuck. Locks are released at transaction end.
+      await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+        `${timeControl.category}:${data.stakeCents}:${quote.termsHash ?? 'free'}`,
+      ]);
       await tx.query(`UPDATE matchmaking_tickets SET status = 'cancelled' WHERE user_id = $1 AND status = 'queued'`, [userId]);
       await this.lockBucket(tx, {
         time_category: timeControl.category, stake_cents: data.stakeCents, terms_hash: quote.termsHash ?? null,

@@ -236,6 +236,16 @@ export function createApiRouter(ctx: AppContext): Router {
   router.post('/auth/login', authLimiter, wrap(async (req, res) => {
     res.json(await ctx.auth.login(req.body, req, res));
   }));
+  router.post('/auth/mfa/recovery/request', authLimiter, wrap(async (req, res) => {
+    const { email, password } = z.object({ email: emailSchema, password: z.string().min(1).max(256) }).parse(req.body);
+    await ctx.auth.requestMfaRecovery(email, password);
+    res.json({ ok: true, message: 'If the account, password and verified email qualify, a one-time authenticator reset link will be sent.' });
+  }));
+  router.post('/auth/mfa/recovery/consume', authLimiter, wrap(async (req, res) => {
+    const token = z.string().min(20).max(256).parse((req.body as { token?: unknown } | null)?.token);
+    await ctx.auth.consumeMfaRecovery(token);
+    res.json({ ok: true });
+  }));
   router.post('/auth/logout', protectedRoute, wrap(async (req, res) => {
     await ctx.auth.logout(req, res);
     res.json({ ok: true });

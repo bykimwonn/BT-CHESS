@@ -69,7 +69,7 @@ export function HelpPage() {
             <li>Provider sandbox transactions create clearly labelled test credits. They are not real deposits and cannot be withdrawn.</li>
             <li>Operator contact details, legal entity and jurisdiction must be supplied in the deployment configuration before public launch.</li>
           </ul>
-          <div className="row-wrap"><Link className="btn btn-sm" to="/legal#compliance">Compliance policy</Link><Link className="btn btn-sm" to="/legal#licences">Third-party licences</Link><Link className="btn btn-sm" to="/settings">Security settings</Link></div>
+          <div className="row-wrap"><Link className="btn btn-sm" to="/legal#compliance">Compliance policy</Link><Link className="btn btn-sm" to="/legal#licences">Third-party licences</Link><Link className="btn btn-sm" to="/settings">Security settings</Link><Link className="btn btn-sm" to="/support">Contact support</Link></div>
         </section>
       </div>
     </div>

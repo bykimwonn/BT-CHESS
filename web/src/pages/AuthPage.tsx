@@ -7,7 +7,7 @@ import { useToast } from '../app/ToastProvider';
 import { Icon } from '../components/Icon';
 import { browserTimeZone, countryOptions } from '@shared/countries';
 
-type Mode = 'login' | 'register' | 'forgot' | 'reset' | 'verify';
+type Mode = 'login' | 'register' | 'forgot' | 'reset' | 'verify' | 'mfa-reset';
 
 const PASSWORD_RULES = [
   { label: 'At least 10 characters', test: (value: string) => value.length >= 10 },
@@ -29,7 +29,7 @@ export function AuthPage() {
   const initial = routeMode ?? (params.get('mode') as Mode | null) ?? (params.get('token') ? 'reset' : 'login');
   const token = params.get('token') ?? '';
   const next = params.get('next') ?? '/play';
-  const [mode, setMode] = useState<Mode>(['login', 'register', 'forgot', 'reset', 'verify'].includes(initial) ? initial : 'login');
+  const [mode, setMode] = useState<Mode>(['login', 'register', 'forgot', 'reset', 'verify', 'mfa-reset'].includes(initial) ? initial : 'login');
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -139,11 +139,20 @@ export function AuthPage() {
       } else if (mode === 'verify') {
         await api('/auth/verify-email', { method: 'POST', body: { token } });
         setNotice('Email verified. You can close this page or continue to Play.');
+      } else if (mode === 'mfa-reset') {
+        await api('/auth/mfa/recovery/consume', { method: 'POST', body: { token } });
+        switchMode('login');
+        setMfaRequired(false); setPassword('');
+        navigate('/auth', { replace: true });
+        setNotice('Authenticator reset. Sign in with your password, then immediately set up a new authenticator in Settings. Admin controls stay locked until MFA is enabled.');
       }
     } catch (error) {
       if (error instanceof ApiError && error.code === 'mfa_required') {
         setMfaRequired(true);
-        setNotice('Enter the six-digit code from your authenticator app.');
+        setNotice('Enter the current six-digit code from the Rookstone Arena entry in your authenticator. If it is rejected, enable automatic date and time on your phone and wait for a fresh code.');
+      } else if (error instanceof ApiError && error.code === 'mfa_invalid') {
+        setMfaRequired(true);
+        setNotice('That code was not accepted. Check that your phone uses automatic date and time, select the Rookstone Arena authenticator entry, and enter a fresh code before it changes.');
       } else {
         // Server-side field errors (for example a rule this client copy does not
         // yet know about) are shown next to the input that needs changing.
@@ -153,6 +162,16 @@ export function AuthPage() {
         toast.error('Could not continue', errorMessage(error));
       }
     } finally { submittingRef.current = false; setBusy(false); }
+  };
+
+  const requestMfaRecovery = async () => {
+    if (!email.trim() || !password) { setNotice('Enter your account email and password first.'); return; }
+    setBusy(true); setNotice(null);
+    try {
+      await api('/auth/mfa/recovery/request', { method: 'POST', body: { email: email.trim(), password } });
+      setNotice('If the account, password and verified email qualify, a one-time authenticator reset link will be sent. Check your inbox and spam folder; if email delivery is unavailable, contact the deployment operator.');
+    } catch (error) { toast.error('Could not request recovery', errorMessage(error)); }
+    finally { setBusy(false); }
   };
 
   return (
@@ -176,7 +195,7 @@ export function AuthPage() {
             </button>
           ))}
         </div>
-        <h2 style={{ fontSize: '1.6rem' }}>{mode === 'login' ? 'Welcome back' : mode === 'register' ? 'Join Rookstone Arena' : mode === 'forgot' ? 'Reset your password' : mode === 'reset' ? 'Choose a new password' : 'Verify your email'}</h2>
+        <h2 style={{ fontSize: '1.6rem' }}>{mode === 'login' ? 'Welcome back' : mode === 'register' ? 'Join Rookstone Arena' : mode === 'forgot' ? 'Reset your password' : mode === 'reset' ? 'Choose a new password' : mode === 'mfa-reset' ? 'Reset authenticator' : 'Verify your email'}</h2>
 
         <form className="stack" noValidate onSubmit={(e) => void submit(e)}>
           {(mode === 'login' || mode === 'register' || mode === 'forgot') && (
@@ -263,11 +282,15 @@ export function AuthPage() {
             </label>
           )}
           {mfaRequired && mode === 'login' && (
-            <label className="field"><span className="field-label">Authenticator code</span>
-              <input className="input mono" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} placeholder="123456" />
-              <span className="field-hint">Enter the current six-digit TOTP code.</span>
-            </label>
+            <>
+              <label className="field"><span className="field-label">Authenticator code</span>
+                <input className="input mono" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} placeholder="123456" />
+                <span className="field-hint">Enter a fresh six-digit TOTP code; phone date and time should be set automatically.</span>
+              </label>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => void requestMfaRecovery()} disabled={busy}>Lost access to authenticator? Email me a reset link</button>
+            </>
           )}
+          {mode === 'mfa-reset' && <div className="alert alert-warning"><strong>Authenticator recovery</strong><p className="small">This one-time email link removes the old authenticator and signs out active sessions. Administrators must enroll a new authenticator before privileged controls unlock.</p></div>}
           {mode === 'register' && (
             <>
               <label className="checkbox"><input type="checkbox" aria-label="Accept terms" checked={acceptTerms}
@@ -287,7 +310,7 @@ export function AuthPage() {
           )}
           <button className="btn btn-primary btn-block" type="submit" disabled={busy}>
             {busy ? <span className="loading" /> : null}
-            {mode === 'login' ? 'Sign in' : mode === 'register' ? 'Create account' : mode === 'forgot' ? 'Send reset link' : mode === 'reset' ? 'Update password' : 'Verify email'}
+            {mode === 'login' ? 'Sign in' : mode === 'register' ? 'Create account' : mode === 'forgot' ? 'Send reset link' : mode === 'reset' ? 'Update password' : mode === 'mfa-reset' ? 'Reset authenticator' : 'Verify email'}
           </button>
         </form>
 

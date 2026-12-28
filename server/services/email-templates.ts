@@ -109,6 +109,28 @@ export function passwordResetEmail(link: string, expiresMinutes = 60): EmailCont
   };
 }
 
+export function mfaRecoveryEmail(link: string, expiresMinutes = 15): EmailContent {
+  return {
+    subject: 'Reset your Rookstone Arena authenticator',
+    text: [
+      'A request was made to reset the authenticator on your Rookstone Arena account.',
+      '',
+      `If this was you, use this one-time link within ${expiresMinutes} minutes:`,
+      link,
+      '',
+      'This removes the old authenticator and signs out active sessions. An administrator must enroll a new authenticator before using privileged controls. If you did not request this, ignore this message.',
+      '', SECURITY_FOOTER,
+    ].join('\n'),
+    html: layout({
+      title: 'Reset your authenticator',
+      intro: `A request was made to reset the authenticator on your account. This one-time link expires in ${expiresMinutes} minutes.`,
+      actionLabel: 'Reset authenticator', actionUrl: link, fallbackUrl: link,
+      after: 'This removes the old authenticator and signs out active sessions. Administrators must enroll a new authenticator before using privileged controls. If you did not request this, ignore this email.',
+      footer: SECURITY_FOOTER,
+    }),
+  };
+}
+
 export function newSignInEmail(when: string, ipHint?: string): EmailContent {
   const where = ipHint ? ` from network ${ipHint}` : '';
   return {

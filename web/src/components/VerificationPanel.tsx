@@ -20,11 +20,14 @@ interface VerificationPanelProps {
   /** Fallbacks from the session user, used before eligibility finishes loading. */
   emailVerifiedFallback: boolean;
   ageVerifiedFallback: boolean;
+  /** A declared date of birth on record. Weaker than a verified check, and labelled as such. */
+  ageAttested?: boolean;
   busy: boolean;
   kycStarting: boolean;
   kycReturned: boolean;
   onSendEmail: () => void;
   onStartKyc: () => void;
+  onAttestAge: (birthDate: string) => Promise<void>;
   onRefresh: () => void;
 }
 
@@ -42,11 +45,14 @@ interface CheckRow {
 }
 
 export function VerificationPanel({
-  steps, money, platform, emailVerifiedFallback, ageVerifiedFallback,
-  busy, kycStarting, kycReturned, onSendEmail, onStartKyc, onRefresh,
+  steps, money, platform, emailVerifiedFallback, ageVerifiedFallback, ageAttested,
+  busy, kycStarting, kycReturned, onSendEmail, onStartKyc, onAttestAge, onRefresh,
 }: VerificationPanelProps) {
   const [guideOpen, setGuideOpen] = useState(false);
   const [openRow, setOpenRow] = useState<CheckKey | null>(null);
+  const [attestDate, setAttestDate] = useState('');
+  const [attesting, setAttesting] = useState(false);
+  const [attestError, setAttestError] = useState<string | null>(null);
 
   const providerConfigured = Boolean(steps?.providerConfigured);
   const pending = Boolean(steps?.pending);
@@ -63,10 +69,15 @@ export function VerificationPanel({
     {
       key: 'age', label: 'Age check (18+)', done: ageVerified, pending,
       detail: providerConfigured
-        ? 'Checked automatically by the identity provider from your verified document. A self-declared date is never accepted.'
-        : 'Needs a provider or operator age check. A self-declared date is never accepted.',
+        ? 'Checked automatically by the identity provider from your verified document. A self-declared date is never accepted as proof of identity.'
+        : ageAttested
+          ? 'You declared a date of birth and the server found you over the threshold. That is an attestation, not an identity check — it does not unlock money features.'
+          : 'No identity provider is funded on this deployment. Declare your date of birth instead — free, instant, and clearly marked as unverified. Free chess does not depend on it either way.',
       action: 'provider',
-      cta: ageVerified ? 'Verified' : pending ? 'Check in progress…' : providerConfigured ? 'Start age check' : 'What to do',
+      cta: ageVerified ? 'Verified'
+        : pending ? 'Check in progress…'
+          : ageAttested ? 'Declared'
+            : providerConfigured ? 'Start age check' : 'Declare date of birth (free)',
     },
     {
       key: 'identity', label: 'Government ID / identity', done: Boolean(steps?.identityVerified), pending,
@@ -97,6 +108,14 @@ export function VerificationPanel({
     if (row.done) { setOpenRow(null); return; }
     if (row.action === 'email') { onSendEmail(); return; }
     if (row.action === 'provider' && providerConfigured && !pending) { onStartKyc(); return; }
+    // No vendor connected: the age row becomes the free declaration form rather
+    // than a dead end that tells the player to wait for an operator.
+    if (row.key === 'age' && !providerConfigured && !pending) {
+      setAttestError(null);
+      setOpenRow((current) => (current === 'age' ? null : 'age'));
+      setGuideOpen(false);
+      return;
+    }
     // Provider not connected, or a step the player cannot trigger directly:
     // open the written instructions instead of leaving the row inert.
     setOpenRow((current) => (current === row.key ? null : row.key));
@@ -145,9 +164,10 @@ export function VerificationPanel({
 
       {!providerConfigured && remaining.length > 0 && (
         <div className="alert alert-warning">
-          <strong>Automatic verification is not connected on this deployment.</strong>{' '}
-          The identity provider is not switched on here, so the checks below cannot be completed automatically yet.
-          Open the instructions under “What to do” — or send the operator a verification request from the support form.
+          <strong>Automatic identity verification is switched off on this deployment.</strong>{' '}
+          Nothing here blocks you from playing: free chess needs no identity check at all. You can declare your age
+          below in a few seconds, and identity checks stay available for whenever a funded provider (or an operator)
+          is connected.
         </div>
       )}
 
@@ -163,8 +183,8 @@ export function VerificationPanel({
             >
               <span className="verify-row-head">
                 <strong>{row.label}</strong>
-                <span className={`pill ${row.done ? 'pill-success' : row.pending ? 'pill-accent' : 'pill-warning'}`}>
-                  {row.done ? 'Verified' : row.pending ? 'Pending' : 'Not yet recorded'}
+                <span className={`pill ${row.done ? 'pill-success' : row.pending || (row.key === 'age' && ageAttested) ? 'pill-accent' : 'pill-warning'}`}>
+                  {row.done ? 'Verified' : row.pending ? 'Pending' : row.key === 'age' && ageAttested ? 'Declared' : 'Not yet recorded'}
                 </span>
               </span>
               <span className="verify-row-detail">{row.detail}</span>
@@ -172,7 +192,44 @@ export function VerificationPanel({
                 {row.done ? <><Icon name="check" size={14} /> Recorded</> : <>{row.cta} <span aria-hidden="true">→</span></>}
               </span>
             </button>
-            {openRow === row.key && (
+            {openRow === row.key && row.key === 'age' && !providerConfigured && !pending && !row.done && (
+              <div className="verify-answer" role="region" aria-label="Declare your date of birth">
+                <p className="small soft" style={{ marginTop: 0 }}>
+                  Enter the date of birth you would declare as your own. The server checks it against the platform
+                  threshold and records it as an <strong>attestation</strong> — no document is inspected, no vendor is
+                  paid, and it never counts as identity verification for money features.
+                </p>
+                <label className="field">
+                  <span className="field-label">Date of birth</span>
+                  <input
+                    className="input"
+                    type="date"
+                    value={attestDate}
+                    max={new Date().toISOString().slice(0, 10)}
+                    onChange={(event) => setAttestDate(event.target.value)}
+                  />
+                </label>
+                {attestError && <div className="alert alert-warning">{attestError}</div>}
+                <button
+                  className="btn btn-primary btn-sm"
+                  disabled={attesting || !attestDate}
+                  onClick={() => {
+                    setAttesting(true);
+                    setAttestError(null);
+                    void onAttestAge(attestDate)
+                      .then(() => { setOpenRow(null); setAttestDate(''); })
+                      .catch((error: unknown) => {
+                        const message = error instanceof Error ? error.message : 'Could not save the declaration.';
+                        setAttestError(message);
+                      })
+                      .finally(() => setAttesting(false));
+                  }}
+                >
+                  {attesting ? 'Saving…' : 'Save declaration'}
+                </button>
+              </div>
+            )}
+            {openRow === row.key && !(row.key === 'age' && !providerConfigured && !pending && !row.done) && (
               <div className="verify-answer" role="region" aria-label={`${row.label} instructions`}>
                 {row.action === 'guide' ? (
                   <p className="small soft" style={{ margin: 0 }}>

@@ -11,6 +11,37 @@ comes from one of two authenticated sources, both of which write the same column
 No player-facing endpoint can set `age_verified`, `identity_verified`,
 `eligibility_jurisdiction` or `location_verified_at`.
 
+## Running on zero budget
+
+Nothing about playing free chess depends on a vendor being funded or on an
+operator being awake. The zero-cost ladder, cheapest first:
+
+| Option | Cost | What it proves | When to use |
+| --- | --- | --- | --- |
+| **Free play, no check at all** | $0 | Nothing — it is not a verification | Always. `free_play_allowed` on the jurisdiction policy is the only gate; no age or ID column is read. |
+| **Self-declared date of birth** (`POST /api/me/age-attestation`) | $0 forever | A plausible date of birth that the *server* checked against `KYC_AGE_THRESHOLD` | Default for players while no provider is connected. Shows as **Declared**, never **Verified**. |
+| **Vendor sandbox key** (`sk_test_…`) | $0 | That the integration works end to end | Building and testing the provider path. Test sessions only — they cannot verify a real player. |
+| **Vendor free credit** (e.g. Didit's monthly credit) | $0 up to the credit, then per check | A real hosted KYC decision | First real players, while the credit lasts. Requires an organisation the vendor grants credit to. |
+| Paid per-check vendor | per check | Full hosted KYC | Only once money features are switched on and revenue covers it. |
+
+The point of the declaration row is that a deployment without a provider is not a
+dead end: the player gets an instant answer, the operator is never a queue, and
+the words "verified" and "declared" stay strictly separate.
+
+### Age declaration (migration `012_age_attestation.sql`)
+
+`POST /api/me/age-attestation` with `{ "birthDate": "1996-03-14", "confirmed": true }`.
+
+- Requires an active account **and** a verified email address — that is what makes the
+  declaration attributable to somebody.
+- The date must be a real ISO date in the past with a plausible age (≤ 120); the derived age
+  must meet `KYC_AGE_THRESHOLD`, otherwise the request is refused instead of being stored.
+- Writes `users.age_attested_at` and `users.birth_date_attested` and an
+  `eligibility.age_attested` audit event. It writes **no** verified flag, so
+  `age_verified`, `identity_verified`, jurisdiction and location rules keep their meaning
+  and real-money eligibility is unchanged.
+- Refused when `age_verified` is already true (a provider record outranks a declaration).
+
 ## Flow
 
 1. The player opens **Settings → Verification** and presses **Verify age and identity now**.

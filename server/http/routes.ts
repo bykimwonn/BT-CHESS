@@ -357,6 +357,15 @@ export function createApiRouter(ctx: AppContext): Router {
   router.patch('/me/international', protectedRoute, wrap(async (req, res) => {
     res.json(await ctx.auth.updateInternational(user(req).id, internationalProfileSchema.parse(req.body)));
   }));
+  // Free age declaration: no vendor, no operator, no cost. It records an
+  // attestation only — `age_verified` stays reserved for provider evidence.
+  router.post('/me/age-attestation', protectedRoute, wrap(async (req, res) => {
+    const input = z.object({
+      birthDate: z.string().trim().min(8).max(10),
+      confirmed: z.literal(true),
+    }).parse(req.body);
+    res.status(201).json(await ctx.eligibility.recordAgeAttestation(user(req).id, input));
+  }));
   router.post('/auth/email-verification/send', protectedRoute, wrap(async (req, res) => {
     const u = user(req);
     if (!ctx.mailer.configured) {

@@ -42,7 +42,7 @@ export function SettingsPage() {
   const status = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
   const sessions = useQuery({ queryKey: ['sessions'], queryFn: () => api<{ items: Array<Record<string, unknown>> }>('/auth/sessions'), enabled: tab === 'security' });
   const restrictions = useQuery({ queryKey: ['restrictions'], queryFn: () => api<{ items: Array<Record<string, unknown>> }>('/responsible-play/restrictions'), enabled: tab === 'responsible' });
-  const eligibility = useQuery({ queryKey: ['me-international'], queryFn: () => api<EligibilityView>('/me/international'), enabled: tab === 'international' || tab === 'verification' });
+  const eligibility = useQuery({ queryKey: ['me-international'], queryFn: () => api<EligibilityView>('/me/international'), enabled: tab === 'account' || tab === 'international' || tab === 'verification' });
   const mobileMoneyQuery = useQuery({ queryKey: ['mobile-money-profile'], enabled: Boolean(user), queryFn: () => api<{legal_name:string;mobile_money_number:string;mobile_money_provider:'ecocash'|'innbucks'}>('/me/mobile-money') });
   const me = useQuery({
     queryKey: ['me'],
@@ -81,6 +81,18 @@ export function SettingsPage() {
       setKycStarting(false);
       toast.error('Could not start verification', errorMessage(error));
     }
+  };
+
+  /**
+   * Free age declaration. No vendor and no operator are involved: the server
+   * validates the date, applies the threshold, and records an attestation that
+   * is explicitly not `age_verified`.
+   */
+  const attestAge = async (birthDate: string) => {
+    await api('/me/age-attestation', { method: 'POST', body: { birthDate, confirmed: true } });
+    await eligibility.refetch();
+    await me.refetch();
+    toast.success('Date of birth declared', 'Recorded as an attestation — not an identity check.');
   };
 
   useEffect(() => {
@@ -263,7 +275,9 @@ export function SettingsPage() {
         <aside className="card"><h2 className="card-title">Verification</h2>
           <div className="stack" style={{ gap: '.5rem' }}>
             <div className="alert"><strong>Email:</strong> {user?.emailVerified ? 'verified' : 'not verified'}</div>
-            <div className="alert"><strong>18+ age check:</strong> {user?.ageVerified ? 'verified by provider' : 'not verified'}</div>
+            <div className="alert"><strong>18+ age check:</strong> {user?.ageVerified
+              ? 'verified by provider'
+              : eligibility.data?.verification.ageAttested ? 'declared (unverified)' : 'not verified'}</div>
             <button className="btn btn-sm" disabled={busy} onClick={() => void sendVerificationEmail()}>Send verification email</button>
             <p className="tiny muted" style={{ marginBottom: 0 }}>Real-money competitions require provider-verified 18+ status. A self-declared birth date is not sufficient.</p>
             <hr />
@@ -297,6 +311,7 @@ export function SettingsPage() {
               kycReturned={kycReturned}
               onSendEmail={() => void sendVerificationEmail()}
               onStartKyc={() => void startKycVerification()}
+              onAttestAge={attestAge}
               onRefresh={() => void eligibility.refetch()}
             />
           )}

@@ -5,6 +5,7 @@ import { adminAction, audit, notify } from '../services/audit.js';
 import { badRequest, forbidden, notFound, unavailable } from '../services/errors.js';
 import { uuid } from '../services/ids.js';
 import { kycSettings } from '../kyc/config.js';
+import { validateAgeAttestation } from './attestation.js';
 import {
   GLOBAL_POLICY, UNDISCLOSED_COUNTRY, countryName,
 } from '../../shared/countries.js';
@@ -91,7 +92,8 @@ export class EligibilityService {
   private async userRow(userId: string | null | undefined): Promise<Row | null> {
     if (!userId) return null;
     const result = await this.db.query<Row>(`
-      SELECT id, status, email_verified, age_verified, identity_verified,
+      SELECT id, status, email_verified, age_verified, age_attested_at, birth_date_attested,
+             identity_verified,
              country, country_shared, eligibility_jurisdiction, eligibility_verified_at,
              eligibility_provider_ref, location_verified_at, account_currency,
              timezone, timezone_shared
@@ -178,6 +180,10 @@ export class EligibilityService {
       verification: {
         emailVerified: Boolean(row?.email_verified),
         ageVerified: Boolean(row?.age_verified),
+        // A declaration is not a verification. It is reported separately so the
+        // UI can say "declared" instead of borrowing the word "verified".
+        ageAttested: Boolean(row?.age_attested_at),
+        ageAttestedAt: row?.age_attested_at ? String(row.age_attested_at) : null,
         identityVerified: Boolean(row?.identity_verified),
         jurisdictionVerified: Boolean(verifiedJurisdiction && row?.eligibility_verified_at),
         locationVerified: Boolean(row?.location_verified_at),
@@ -335,6 +341,61 @@ export class EligibilityService {
       identityVerified: Boolean(applied?.identity_verified),
       jurisdiction: applied?.eligibility_jurisdiction ? String(applied.eligibility_jurisdiction).trim() : null,
     };
+  }
+
+  /**
+   * Self-declared date of birth — the free path.
+   *
+   * Costs nothing, needs no vendor and needs no operator, which is the point:
+   * a player is never left waiting because the identity provider is unfunded.
+   * What it buys is honest and limited — a plausible, threshold-checked date of
+   * birth recorded as an attestation. It writes no verified flag, so every
+   * real-money rule keeps its original meaning and free play stops looking
+   * broken.
+   */
+  async recordAgeAttestation(
+    userId: string,
+    input: { birthDate: string; confirmed: boolean },
+  ): Promise<{ ageAttested: true; age: number; birthDate: string }> {
+    if (!input.confirmed) {
+      throw badRequest('Confirm that the date of birth you entered is your own');
+    }
+    const settings = kycSettings();
+    const row = await this.userRow(userId);
+    if (!row) throw notFound('Account not found');
+    if (String(row.status) !== 'active') throw badRequest('An active account is required');
+    if (!row.email_verified) {
+      throw badRequest('Verify your email address first — that is what makes the declaration attributable to you.');
+    }
+    if (row.age_verified) {
+      throw badRequest('Your age is already verified from a provider record; no declaration is needed.');
+    }
+
+    const verdict = validateAgeAttestation({
+      birthDate: input.birthDate,
+      ageThreshold: settings.ageThreshold,
+    });
+    if (!verdict.ok) throw badRequest(verdict.message);
+
+    await this.db.transaction(async (tx: Queryable) => {
+      await tx.query(
+        `UPDATE users SET age_attested_at = now(), birth_date_attested = $2::date, updated_at = now()
+         WHERE id = $1`,
+        [userId, verdict.birthDate],
+      );
+      await audit(tx, 'eligibility.age_attested', 'user', userId, {
+        birthDate: verdict.birthDate,
+        age: verdict.age,
+        threshold: settings.ageThreshold,
+        source: 'self_declaration',
+        verification: false,
+      }, { type: 'user', id: userId });
+    });
+    this.log.info(
+      { userId, age: verdict.age, threshold: settings.ageThreshold },
+      'age declaration recorded (attestation, not a verified identity check)',
+    );
+    return { ageAttested: true, age: verdict.age, birthDate: verdict.birthDate };
   }
 
   /**

@@ -77,10 +77,20 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
+          set +e
           npx tsx scripts/import-lichess-puzzles.ts \
             --file /tmp/lichess_db_puzzle.csv.zst \
             --target "${{ inputs.target || '4000' }}" \
-            ${{ inputs.dry_run && '--dry-run' || '' }}
+            ${{ inputs.dry_run && '--dry-run' || '' }} 2>&1 | tee /tmp/import.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            # Turn the driver's message into annotations: they are readable over
+            # the API and on the phone, unlike the collapsed step log.
+            tail -n 20 /tmp/import.log | while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error::${line}"
+            done
+            exit "$status"
+          fi
 
       - name: Summary
         if: always()

@@ -35,7 +35,7 @@ const base = (overrides: Partial<PreflightInput> = {}): PreflightInput => ({
   complianceSigningKey: 'k'.repeat(48),
   activationPath: '/run/secrets/activation.json',
   activation: { present: true, valid: true, error: null, expiresAt: new Date(Date.now() + 200 * 86_400_000).toISOString() },
-  adminMfaEnforced: true,
+  adminPasskeysEnrolled: true,
   now: Date.now(),
   ...overrides,
 });
@@ -149,16 +149,16 @@ test('an untested SMTP connection is reported as skipped', () => {
   assert.equal(result.checks.find((c) => c.id === 'email.connection')?.status, 'skip');
 });
 
-test('embedded database and unknown admin MFA are warnings or skips, not blockers', () => {
+test('embedded database and unknown administrator passkey status are warnings or skips, not blockers', () => {
   const result = runPreflight(base({
-    dbDriver: 'pglite', databaseUrl: '', allowEmbeddedDb: true, adminMfaEnforced: null,
+    dbDriver: 'pglite', databaseUrl: '', allowEmbeddedDb: true, adminPasskeysEnrolled: null,
   }));
   assert.equal(result.readyForRealMoney, true);
   assert.ok(result.warnings.some((c) => c.id === 'database.driver'));
-  assert.equal(result.checks.find((c) => c.id === 'security.admin_mfa')?.status, 'skip');
+  assert.equal(result.checks.find((c) => c.id === 'security.admin_passkeys')?.status, 'skip');
 });
 
-test('an administrator without MFA blocks go-live when checked against the database', () => {
-  const result = runPreflight(base({ adminMfaEnforced: false }));
-  assert.ok(result.blockers.some((c) => c.id === 'security.admin_mfa'));
+test('an administrator without a passkey blocks go-live when checked against the database', () => {
+  const result = runPreflight(base({ adminPasskeysEnrolled: false }));
+  assert.ok(result.blockers.some((c) => c.id === 'security.admin_passkeys'));
 });

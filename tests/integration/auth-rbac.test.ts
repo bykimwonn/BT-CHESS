@@ -99,6 +99,8 @@ test('email-based authenticator recovery is single-use and requires MFA reenroll
   const setup = await harness.ctx.auth.setupMfa(admin.id);
   const { totpCode } = await import('../../server/auth/totp.js');
   await harness.ctx.auth.enableMfa(admin.id, totpCode(setup.secret));
+  const adminSignIn = await harness.client().post('/api/auth/login', { email: admin.email, password: admin.password });
+  assert.equal(adminSignIn.status, 200, 'administrator password sign-in no longer asks for TOTP');
   let resetLink = '';
   harness.ctx.mailer.sendContent = async (_to: string, content: { text: string }) => {
     resetLink = content.text.split('\n').find((line) => line.includes('mode=mfa-reset')) ?? '';
@@ -169,4 +171,40 @@ test('CORS origin checks reject untrusted state-changing origins', async (t) => 
   assert.equal(bad.status, 403);
   const good = await client.post('/api/notifications/read-all', {}, { headers: { Origin: ORIGIN } });
   assert.equal(good.status, 200);
+});
+
+test('production admin mutations require one-time, action-bound passkey approval while reads remain available', async (t) => {
+  const { env } = await import('../../server/config/env.js');
+  const previous = env.isProduction;
+  env.isProduction = true;
+  t.after(() => { env.isProduction = previous; });
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const admin = await createAdmin(harness.ctx, 'PasskeyAdmin', 'passkey-admin@example.com');
+  const client = harness.client();
+  await client.login(admin.email, admin.password);
+  assert.equal((await client.get('/api/admin/overview')).status, 200);
+  const unapproved = await client.post('/api/admin/email/test', { to: 'audit@example.com', confirm: true, reason: 'check approved email config' });
+  assert.equal(unapproved.status, 401);
+  assert.match(unapproved.body.error.message, /passkey/i);
+  const noCredential = await client.post('/api/admin/passkeys/approval/options', { intent: 'POST:/admin/email/test:0123456789' });
+  assert.equal(noCredential.status, 403);
+});
+
+test('account removal anonymises a zero-balance player, revokes sessions, and preserves ledger-safe identity', async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const admin = await createAdmin(harness.ctx, 'RemovalAdmin', 'removal-admin@example.com');
+  const player = harness.client();
+  const registered = await player.register('RemoveMe', 'remove-me@example.com');
+  await harness.ctx.admin.deletePlayerAccount(admin.id, registered.user.id, 'user account removal request', true);
+  const account = await harness.ctx.db.query<{ status: string; email: string; username: string; email_verified: boolean }>(
+    'SELECT status,email,username,email_verified FROM users WHERE id=$1', [registered.user.id],
+  );
+  assert.equal(account.rows[0]?.status, 'deleted');
+  assert.match(String(account.rows[0]?.email), /@deleted\.invalid$/);
+  assert.match(String(account.rows[0]?.username), /^removed_/);
+  assert.equal(account.rows[0]?.email_verified, false);
+  const login = await harness.client().post('/api/auth/login', { email: 'remove-me@example.com', password: 'Password123!' });
+  assert.equal(login.status, 401, 'the original email no longer resolves to an account');
 });

@@ -129,7 +129,7 @@ function MobileTabBar({ signedIn, username }: { signedIn: boolean; username?: st
 }
 
 export function Layout() {
-  const { user, logout, refresh, mfaEnabled } = useAuth();
+  const { user, logout, refresh } = useAuth();
   const { theme, toggleTheme } = usePreferences();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -150,8 +150,7 @@ export function Layout() {
     navigate('/', { replace: true });
     void pending.catch(() => toast.error('Sign out may not have completed', 'Reload the page and try again.'));
   };
-  const adminSetupAllowed = user?.role === 'admin' && !mfaEnabled && location.pathname === '/settings';
-  const adminRouteBlocked = user?.role === 'admin' && !location.pathname.startsWith('/admin') && !adminSetupAllowed;
+  const adminRouteBlocked = user?.role === 'admin' && !location.pathname.startsWith('/admin');
   useEffect(() => {
     setMobileOpen(false); setUserMenu(false); setMoreOpen(false); window.scrollTo({ top: 0, behavior: 'auto' });
     if (adminRouteBlocked) navigate('/admin', { replace: true });
@@ -195,12 +194,12 @@ export function Layout() {
             </>}
           </nav>
           <div className="header-actions">
-            <span className="header-status"><DeviceStatusBar showReminders={false} /></span>
-            <span className="header-install"><InstallAppButton /></span>
+            {user?.role !== 'admin' && <><span className="header-status"><DeviceStatusBar showReminders={false} /></span>
+            <span className="header-install"><InstallAppButton /></span></>}
             <button className="btn btn-icon btn-ghost" onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
               <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={19} />
             </button>
-            <Notifications open={notificationsOpen} setOpen={(open) => { setNotificationsOpen(open); if (open) setUserMenu(false); }} />
+            {user?.role !== 'admin' && <Notifications open={notificationsOpen} setOpen={(open) => { setNotificationsOpen(open); if (open) setUserMenu(false); }} />}
             {user ? (
               <div className="notification-menu">
                 <button className="btn btn-sm" aria-expanded={userMenu} onClick={() => { setUserMenu((v) => !v); setNotificationsOpen(false); }}>
@@ -211,7 +210,6 @@ export function Layout() {
                   <div className="notification-popover" style={{ width: 220 }}>
                     {user.role === 'admin' ? <>
                       <Link className="nav-link" to="/admin"><Icon name="shield" size={16} /> Admin dashboard</Link>
-                      {!mfaEnabled && <Link className="nav-link" to="/settings"><Icon name="settings" size={16} /> Set up MFA</Link>}
                     </> : <>
                       <Link className="nav-link" to={`/profile/${user.username}`}><Icon name="user" size={16} /> Profile</Link>
                       <Link className="nav-link" to="/history"><Icon name="clock" size={16} /> Game history</Link>
@@ -249,7 +247,7 @@ export function Layout() {
                 <Link className="btn btn-ghost btn-sm" to="/auth">Sign in</Link>
                 <Link className="btn btn-primary btn-sm" to="/auth?mode=register">Create account</Link>
               </>}
-              <InstallAppButton />
+              {user?.role !== 'admin' && <InstallAppButton />}
             </div>
           </div>
         )}
@@ -259,8 +257,8 @@ export function Layout() {
           {adminRouteBlocked ? <div className="container"><div className="card" role="status"><span className="loading" /> Opening Admin dashboard…</div></div> : <Outlet />}
         </AppErrorBoundary>
       </main>
-      <MobileTabBar signedIn={Boolean(user)} username={user?.username} />
-      <footer className="site-footer">
+      {user?.role !== 'admin' && <MobileTabBar signedIn={Boolean(user)} username={user?.username} />}
+      {user?.role !== 'admin' && <footer className="site-footer">
         <div className="container footer-grid">
           <div>
             <Link to="/" className="brand"><img className="brand-mark" src="/app-icon.svg" width={34} height={34} alt="" aria-hidden="true" /><span className="brand-text"><strong>Rookstone</strong><span>Arena</span></span></Link>
@@ -274,7 +272,7 @@ export function Layout() {
         <div className="container small muted" style={{ marginTop: '1.5rem', borderTop: '1px solid var(--border)', paddingTop: '1rem' }}>
           Rookstone Arena is a software implementation, not legal advice. Real-money competitions remain disabled until independently verified authorisation. Stockfish is GPL-3.0 licensed.
         </div>
-      </footer>
+      </footer>}
       {user?.mustChangePassword && <div className="modal-backdrop" role="presentation"><section className="modal card" role="dialog" aria-modal="true" aria-labelledby="temporary-password-title"><h2 id="temporary-password-title">Change your temporary password</h2><p className="small soft">Set a strong new password before using administrator, wallet, or game actions.</p><form className="stack" onSubmit={(event)=>{event.preventDefault();setPasswordError('');setPasswordBusy(true);void api('/auth/change-password',{method:'POST',body:{currentPassword:temporaryPassword,newPassword}}).then(async()=>{await refresh();navigate('/admin',{replace:true});}).catch((error:unknown)=>setPasswordError(error instanceof Error?error.message:'Password change failed')).finally(()=>setPasswordBusy(false));}}><label className="field"><span className="field-label">Temporary password</span><input className="input" type="password" required autoComplete="current-password" value={temporaryPassword} onChange={e=>setTemporaryPassword(e.target.value)} /></label><label className="field"><span className="field-label">New strong password</span><input className="input" type="password" required minLength={12} autoComplete="new-password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} /></label>{passwordError&&<p className="alert alert-danger">{passwordError}</p>}<button className="btn btn-primary" disabled={passwordBusy||!newPassword||newPassword===temporaryPassword}>{passwordBusy?'Updating…':'Change password and continue'}</button></form></section></div>}
     </div>
   );

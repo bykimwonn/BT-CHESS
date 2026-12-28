@@ -9,7 +9,7 @@ This document is the operator's path from the default deployment (`OPERATING_MOD
 ```bash
 npm run preflight                # configuration only, no network
 npm run preflight -- --smtp      # also opens a real SMTP session
-npm run preflight -- --db        # also checks admin MFA and the ZW jurisdiction policy
+npm run preflight -- --db        # also checks admin passkey enrollment and the ZW jurisdiction policy
 npm run preflight -- --network   # also reaches PUBLIC_ORIGIN and provider API hosts
 npm run preflight -- --smtp --db --network   # full go-live check
 ```
@@ -210,7 +210,7 @@ Do this only after the licence is in hand. `npm run preflight -- --db` fails whi
 
 ## 10. Administration and operations
 
-- Enrol **every** administrator in TOTP MFA. Production blocks privileged routes otherwise.
+- Sign in to every administrator account with its verified email and password, then register a device passkey from the Admin dashboard. Production blocks all admin mutations without a valid, action-bound WebAuthn approval. Passkeys may invoke fingerprint, face unlock or device PIN depending on device support.
 - Replace placeholder operator identity, support contacts and legal notices.
 - Configure uptime monitoring on `/api/health` and `/api/status`; alert on `realMoneyEnabled` flipping to false.
 - Test a database restore from backup before accepting money.

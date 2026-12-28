@@ -48,7 +48,7 @@ export function HelpPage() {
 
         <section className="card" id="disputes">
           <h2 className="card-title">Dispute &amp; fair-play workflow</h2>
-          <ol className="small soft"><li>Open a dispute with a reason and details from the game page.</li><li>The game status and settlement are blocked while the dispute is open.</li><li>An administrator reviews the persisted moves, clocks, provider events and audit logs.</li><li>The administrator records a decision and notes; high-impact actions require confirmation and MFA in production.</li><li>A posted payout is never silently edited. A void after payout creates a separate compensating journal and a settlement correction record.</li></ol>
+          <ol className="small soft"><li>Open a dispute with a reason and details from the game page.</li><li>The game status and settlement are blocked while the dispute is open.</li><li>An administrator reviews the persisted moves, clocks, provider events and audit logs.</li><li>The administrator records a decision and notes; high-impact actions require explicit confirmation and a device passkey approval in production.</li><li>A posted payout is never silently edited. A void after payout creates a separate compensating journal and a settlement correction record.</li></ol>
           <p className="small muted">Engine-analysis signals are advisory. No automatic ban, confiscation or rating penalty follows from engine similarity alone.</p>
         </section>
 

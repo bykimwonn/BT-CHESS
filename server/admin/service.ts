@@ -4,9 +4,10 @@ import type { Database, Queryable, Row } from '../db/client.js';
 import type { AppLogger } from '../services/logger.js';
 import { adminAction, audit } from '../services/audit.js';
 import { badRequest, conflict, forbidden, notFound } from '../services/errors.js';
-import { uuid } from '../services/ids.js';
+import { uuid, randomToken } from '../services/ids.js';
 import type { ConfigService } from '../services/config-service.js';
 import type { AuthService } from '../auth/service.js';
+import { hashPassword } from '../auth/password.js';
 import type { GameService } from '../games/service.js';
 import type { LedgerService } from '../finance/ledger.js';
 import { SYSTEM_ACCOUNTS } from '../finance/ledger.js';
@@ -81,7 +82,8 @@ export class AdminService {
       FROM users u JOIN profiles p ON p.user_id = u.id
       WHERE ${clauses.join(' AND ')} ORDER BY u.created_at DESC
       LIMIT $${params.length - 1} OFFSET $${params.length}`, params);
-    return result.rows.map((row) => ({ ...row, email: maskEmail(String(row.email)) }));
+    // Protected by administrator RBAC; operators need the address for account support.
+    return result.rows;
   }
 
   async setUserStatus(actorId: string, userId: string, status: 'active' | 'suspended' | 'self_excluded', reason: string, confirmed: boolean): Promise<void> {
@@ -98,6 +100,36 @@ export class AdminService {
         actorId, action: 'user.status', targetType: 'user', targetId: userId,
         reason, outcome: status,
       });
+    });
+  }
+
+  async deletePlayerAccount(actorId: string, userId: string, reason: string, confirmed: boolean): Promise<void> {
+    if (!confirmed) throw badRequest('Account removal requires explicit confirmation');
+    if (reason.trim().length < 8) throw badRequest('A documented reason of at least 8 characters is required');
+    if (actorId === userId) throw forbidden('You cannot remove your own account');
+    await this.db.transaction(async (tx) => {
+      const target = await tx.query<Row>('SELECT id, role, status FROM users WHERE id=$1 FOR UPDATE', [userId]);
+      if (!target.rows.length) throw notFound('User not found');
+      if (String(target.rows[0].role) === 'admin') throw forbidden('Administrator accounts cannot be removed from this control');
+      if (String(target.rows[0].status) === 'deleted') throw conflict('This account has already been removed');
+      const wallet = await tx.query<Row>(`SELECT COALESCE(sum(available_cents + reserved_cents),0) AS cents FROM wallet_accounts WHERE owner_type='user' AND owner_id=$1`, [userId]);
+      if (Number(wallet.rows[0]?.cents ?? 0) > 0) throw conflict('Resolve the user’s wallet funds before removing the account');
+      const outstanding = await tx.query<Row>(`SELECT
+        (SELECT count(*) FROM deposits WHERE user_id=$1 AND status='pending') +
+        (SELECT count(*) FROM withdrawals WHERE user_id=$1 AND status IN ('pending','processing')) +
+        (SELECT count(*) FROM deposit_requests WHERE user_id=$1 AND status='pending') +
+        (SELECT count(*) FROM withdrawal_requests WHERE user_id=$1 AND status='pending') AS count`, [userId]);
+      if (Number(outstanding.rows[0]?.count ?? 0) > 0) throw conflict('Resolve pending deposits or withdrawals before removing this account');
+      const unique = randomToken(12).replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+      const replacementPasswordHash = await hashPassword(randomToken(48));
+      await tx.query(`UPDATE users SET status='deleted', email=$2, username=$3, password_hash=$4,
+        email_verified=FALSE, mobile_money_number='', country='ZZ', eligibility_jurisdiction=NULL,
+        age_verified=FALSE, identity_verified=FALSE, updated_at=now() WHERE id=$1`,
+      [userId, `removed+${unique}@deleted.invalid`, `removed_${unique}`, replacementPasswordHash]);
+      await tx.query(`UPDATE profiles SET display_name='Removed account', avatar_url=NULL, bio='', favourite_time_control=NULL, updated_at=now() WHERE user_id=$1`, [userId]);
+      await tx.query('UPDATE auth_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL', [userId]);
+      await tx.query('DELETE FROM one_time_tokens WHERE user_id=$1', [userId]);
+      await adminAction(tx, { actorId, action: 'user.account_removed', targetType: 'user', targetId: userId, reason, outcome: 'personal account access anonymised; financial and audit records retained' });
     });
   }
 

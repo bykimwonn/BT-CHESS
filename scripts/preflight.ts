@@ -4,7 +4,7 @@
  *   npm run preflight              configuration checks only (no network)
  *   npm run preflight -- --smtp    also opens a real SMTP session
  *   npm run preflight -- --db      also connects to the database and checks
- *                                  administrator MFA and jurisdiction policy
+ *                                  administrator passkey and jurisdiction policy
  *   npm run preflight -- --network also reaches the public origin and every
  *                                  enabled provider's API host
  *   npm run preflight -- --json    machine-readable output
@@ -85,7 +85,7 @@ async function main(): Promise<void> {
   const smtp = wantsSmtp ? await mailer.verify() : undefined;
 
   let db: Database | null = null;
-  let adminMfaEnforced: boolean | null = null;
+  let adminPasskeysEnrolled: boolean | null = null;
   const dbFindings: PreflightCheck[] = [];
   if (wantsDb) {
     try {
@@ -93,21 +93,21 @@ async function main(): Promise<void> {
       await db.query('SELECT 1');
       dbFindings.push({ id: 'database.connection', label: 'Database connection', status: 'pass', detail: `Connected using the ${db.driver} driver.` });
       try {
-        const admins = await db.query<{ total: string; with_mfa: string }>(
-          `SELECT COUNT(*)::text AS total, COUNT(*) FILTER (WHERE mfa_enabled)::text AS with_mfa
+        const admins = await db.query<{ total: string; with_passkey: string }>(
+          `SELECT COUNT(*)::text AS total, COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM admin_passkeys ap WHERE ap.user_id=users.id))::text AS with_passkey
            FROM users WHERE role = 'admin' AND status = 'active'`,
         );
         const total = Number(admins.rows[0]?.total ?? 0);
-        const withMfa = Number(admins.rows[0]?.with_mfa ?? 0);
-        adminMfaEnforced = total > 0 && withMfa === total;
+        const withPasskey = Number(admins.rows[0]?.with_passkey ?? 0);
+        adminPasskeysEnrolled = total > 0 && withPasskey === total;
         dbFindings.push({
-          id: 'security.admin_mfa_db', label: 'Administrator MFA (database)',
-          status: adminMfaEnforced ? 'pass' : 'fail',
-          detail: `${withMfa} of ${total} active administrator account(s) have MFA enabled.`,
-          fix: adminMfaEnforced ? undefined : 'Enrol every active administrator in TOTP MFA. Production blocks privileged routes without it.',
+          id: 'security.admin_passkeys_db', label: 'Administrator passkeys (database)',
+          status: adminPasskeysEnrolled ? 'pass' : 'fail',
+          detail: `${withPasskey} of ${total} active administrator account(s) have a registered passkey.`,
+          fix: adminPasskeysEnrolled ? undefined : 'Register a passkey for every active administrator. Production requires device verification for sensitive changes.'
         });
       } catch {
-        dbFindings.push({ id: 'security.admin_mfa_db', label: 'Administrator MFA (database)', status: 'warn', detail: 'The users table could not be read; run migrations before go-live.' });
+        dbFindings.push({ id: 'security.admin_passkeys_db', label: 'Administrator passkeys (database)', status: 'warn', detail: 'The users table could not be read; run migrations before go-live.' });
       }
       try {
         const policies = await db.query<{ code: string; real_money_allowed: boolean; allowed_providers: unknown }>(
@@ -117,7 +117,7 @@ async function main(): Promise<void> {
         if (!zw) {
           dbFindings.push({ id: 'policy.zw', label: 'Zimbabwe jurisdiction policy', status: 'fail', detail: 'No ZW jurisdiction policy exists.', fix: 'Run migrations, then set the ZW policy from Admin → Compliance.' });
         } else if (!zw.real_money_allowed) {
-          dbFindings.push({ id: 'policy.zw', label: 'Zimbabwe jurisdiction policy', status: 'fail', detail: 'The ZW policy still forbids real-money competitions.', fix: 'Only after legal and licence approval, set the ZW policy to allow real-money competitions through Admin → Compliance (requires MFA, a reason and confirmation).' });
+          dbFindings.push({ id: 'policy.zw', label: 'Zimbabwe jurisdiction policy', status: 'fail', detail: 'The ZW policy still forbids real-money competitions.', fix: 'Only after legal and licence approval, set the ZW policy to allow real-money competitions through Admin → Compliance (requires passkey, a reason and confirmation).' });
         } else {
           dbFindings.push({ id: 'policy.zw', label: 'Zimbabwe jurisdiction policy', status: 'pass', detail: `ZW allows real-money competitions with providers: ${JSON.stringify(zw.allowed_providers)}.` });
         }
@@ -160,7 +160,7 @@ async function main(): Promise<void> {
       error: activation.error,
       expiresAt: activation.manifest?.expiresAt ?? null,
     },
-    adminMfaEnforced,
+    adminPasskeysEnrolled,
   });
 
   const liveFindings = [...dbFindings, ...networkFindings];

@@ -49,7 +49,7 @@ export interface PreflightInput {
   complianceSigningKey: string;
   activationPath: string;
   activation: { present: boolean; valid: boolean; error: string | null; expiresAt: string | null };
-  adminMfaEnforced?: boolean | null;
+  adminPasskeysEnrolled?: boolean | null;
   now?: number;
 }
 
@@ -262,12 +262,12 @@ export function runPreflight(input: PreflightInput): PreflightResult {
   }
 
   // ------------------------------------------------------------ security
-  if (input.adminMfaEnforced == null) {
-    checks.push(check('security.admin_mfa', 'Administrator MFA', 'skip', 'Cannot be checked from configuration: production requires every administrator to enrol MFA, and the server blocks privileged routes without it.'));
+  if (input.adminPasskeysEnrolled == null) {
+    checks.push(check('security.admin_passkeys', 'Administrator passkeys', 'skip', 'Cannot verify administrator device credentials without a database check. Production requires a verified passkey for sensitive admin changes.'));
   } else {
-    checks.push(input.adminMfaEnforced
-      ? check('security.admin_mfa', 'Administrator MFA', 'pass', 'At least one administrator has MFA enabled and production enforcement is on.')
-      : check('security.admin_mfa', 'Administrator MFA', 'fail', 'No administrator has MFA enabled.', 'Enrol every administrator in TOTP MFA before go-live.'));
+    checks.push(input.adminPasskeysEnrolled
+      ? check('security.admin_passkeys', 'Administrator passkeys', 'pass', 'Every active administrator has a registered WebAuthn passkey for production approvals.')
+      : check('security.admin_passkeys', 'Administrator passkeys', 'fail', 'At least one active administrator has no passkey.', 'Sign in to each admin account, verify its email, then register a device passkey before go-live.'));
   }
 
   const blockers = checks.filter((c) => c.status === 'fail');

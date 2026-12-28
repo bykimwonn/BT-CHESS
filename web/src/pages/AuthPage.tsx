@@ -182,7 +182,7 @@ export function AuthPage() {
         <p className="hero-lead">Argon2id password hashing, rotating sessions, CSRF protection, optional TOTP MFA and audited security events protect every account.</p>
         <div className="grid-2">
           <div className="alert"><strong><Icon name="lock" size={16} /> Password reset</strong><p className="small" style={{ margin: '.35rem 0 0' }}>One-time, expiring, single-use tokens. All other sessions are revoked after a reset.</p></div>
-          <div className="alert"><strong><Icon name="shield" size={16} /> Privileged actions</strong><p className="small" style={{ margin: '.35rem 0 0' }}>Production administrators must enable MFA and confirm high-impact actions.</p></div>
+          <div className="alert"><strong><Icon name="shield" size={16} /> Privileged actions</strong><p className="small" style={{ margin: '.35rem 0 0' }}>Production administrators confirm sensitive actions with a registered device passkey.</p></div>
         </div>
         <p className="small muted">By continuing you agree to the <Link to="/legal#terms">Terms</Link> and <Link to="/legal#privacy">Privacy notice</Link>. Real-money competitions are disabled unless the platform displays independently verified authorisation.</p>
       </div>
@@ -290,7 +290,7 @@ export function AuthPage() {
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => void requestMfaRecovery()} disabled={busy}>Lost access to authenticator? Email me a reset link</button>
             </>
           )}
-          {mode === 'mfa-reset' && <div className="alert alert-warning"><strong>Authenticator recovery</strong><p className="small">This one-time email link removes the old authenticator and signs out active sessions. Administrators must enroll a new authenticator before privileged controls unlock.</p></div>}
+          {mode === 'mfa-reset' && <div className="alert alert-warning"><strong>Authenticator recovery</strong><p className="small">This one-time email link removes the old authenticator and signs out active sessions. Admin controls use a separately registered device passkey for sensitive changes.</p></div>}
           {mode === 'register' && (
             <>
               <label className="checkbox"><input type="checkbox" aria-label="Accept terms" checked={acceptTerms}

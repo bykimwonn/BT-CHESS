@@ -7,7 +7,8 @@
 - Cookies: `rs_session` is HttpOnly; `rs_csrf` is readable for double-submit CSRF. Both use SameSite=Lax and Secure in production.
 - Sessions can be listed and revoked; password reset and change revoke all sessions.
 - Failed logins increment a counter and lock the account for 15 minutes after five failures.
-- Optional TOTP MFA (RFC 6238, SHA-1, 6 digits, ±1 window) is encrypted at rest with AES-256-GCM. Production administrators must enable MFA before privileged controls.
+- TOTP remains optional for standard player accounts. Admin sign-in uses verified email plus password without an authenticator-code prompt.
+- Production admin mutations require a WebAuthn passkey user-verification assertion (biometric, face unlock or device PIN per device/browser). Approval is one-use, expires quickly, and is bound to the exact HTTP method, path and serialized body. New passkey registration also requires the current admin password.
 
 ## CSRF, CORS and origins
 
@@ -35,9 +36,9 @@
 ## RBAC and privileged actions
 
 - `requireAdmin` enforces `role=admin`.
-- `privileged` middleware requires MFA when enabled and blocks production admins without MFA.
+- `privileged` middleware leaves admin reads available and requires action-bound WebAuthn approval for every admin mutation in production; development/test mode is exempt so automated harnesses can run without a hardware authenticator.
 - High-impact admin actions require `confirm: true` and a documented reason, and are written to `admin_actions` and `audit_events`.
-- User emails are masked in admin lists. Public profiles expose only non-sensitive statistics.
+- Full user email addresses appear only in the RBAC-protected admin user list. Public profiles expose only non-sensitive statistics.
 
 ## Financial integrity
 

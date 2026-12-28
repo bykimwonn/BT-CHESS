@@ -192,27 +192,27 @@ export function VerificationPanel({
       <div className={`verify-money ${money.allowed ? 'is-allowed' : ''}`}>
         <span className="verify-money-label">Money eligibility</span>
         <span className={`pill ${money.allowed ? 'pill-success' : 'pill-warning'}`}>
-          {money.allowed ? 'Allowed' : 'Restricted until required checks are completed'}
+          {money.allowed ? 'Allowed' : remaining.length === 0 ? 'Waiting on the platform money switch' : 'Complete the two checks below'}
         </span>
       </div>
 
       <section className="card verify-guide" aria-label="What is not collected here">
         <h3 className="card-title">Not collected on this deployment</h3>
         <p className="small soft">
-          Identity documents, a verified jurisdiction and a location check. Free play never needs them, and paid
-          competitions stay closed until they are switched on — so leaving them out today takes nothing away.
+          Identity documents, a proved jurisdiction and a location check. Nobody is asked for them: a confirmed email
+          address and an 18+ age are the only account checks money matches require, and both are settled above.
         </p>
         <p className="tiny muted" style={{ marginBottom: 0 }}>
-          We never ask for identity documents by chat or email. Money matches remain blocked server-side until a real
-          verification actually confirms age, identity and location.
+          We never ask for identity documents by chat or email, and no operator has to approve your account. The one
+          thing a player cannot switch on from inside the app is the platform&rsquo;s own real-money mode.
         </p>
       </section>
 
       <div className="alert">
         <strong>{platform.realMoneyEnabled ? 'Money matches available' : 'Money matches are off platform-wide'}:</strong>{' '}
         {platform.realMoneyEnabled
-          ? (money.allowed ? 'Every account check has passed.' : 'Some account checks are still outstanding.')
-          : `The platform is running in ${platform.mode} mode, so no payment method can be charged yet even when every account check passes.`}
+          ? (money.allowed ? 'Your account is eligible; nothing is waiting on approval.' : 'Some account checks are still outstanding.')
+          : `The platform is running in ${platform.mode} mode. That switch belongs to the operator, not to your account — the moment it changes, a confirmed email and an 18+ age are all you need.`}
       </div>
 
       {!money.allowed && money.blockers.length > 0 && (

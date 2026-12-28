@@ -607,7 +607,10 @@ p { margin: 0 0 1rem; }
    never exceeds 620px, and always leaves 300px of vertical room for the toolbar,
    both player strips and the Flip/Keyboard controls on a 1440x900 laptop. */
 .board-shell.puzzle-board {
-  width: min(100%, min(620px, calc(100dvh - 300px)));
+  /* 340px, not 300px: measured on a 1440x900 laptop the eight ranks ended 8-35px
+     below the fold, so the Flip/Keyboard row was clipped. The extra 40px of
+     reserved chrome brings the whole board and its controls into view. */
+  width: min(100%, min(620px, calc(100dvh - 340px)));
   margin-inline: auto;
 }
 .compact-board .board-container { width: 100%; max-width: 720px; margin-inline: auto; }
@@ -760,8 +763,12 @@ img.brand-mark { background: none; box-shadow: none; object-fit: contain; paddin
 .quality-strong .signal-bar.on { background: var(--success); }
 .quality-fair .signal-bar.on { background: var(--teal); }
 .quality-weak .signal-bar.on { background: var(--warning); }
-.quality-offline .signal-bar.on, .quality-offline { background: var(--danger); }
-.quality-offline .device-text { color: var(--danger); }
+/* Solid crimson with white content: the previous version painted the danger
+   colour as text on top of the danger colour, so "Offline" was unreadable at
+   exactly the moment the player needed to read it. */
+.quality-offline { background: var(--danger); border-color: var(--danger); color: #fff; }
+.quality-offline .signal-bar.on { background: #fff; }
+.quality-offline .device-text, .quality-offline .device-tag { color: #fff; opacity: 1; }
 .device-nudge {
   position: absolute; top: calc(100% + .45rem); right: 0; z-index: 70; width: min(330px, 80vw);
   display: flex; flex-wrap: wrap; align-items: center; gap: .4rem;

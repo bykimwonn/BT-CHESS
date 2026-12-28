@@ -58,9 +58,19 @@ export function DeviceStatusBar({ showReminders = true }: { showReminders?: bool
       try {
         const response = await fetch('/api/health', { cache: 'no-store', credentials: 'same-origin' });
         if (!response.ok) throw new Error('health failed');
-        if (!stopped && mounted.current) setLatency(Math.round(performance.now() - started));
+        if (stopped || !mounted.current) return;
+        setLatency(Math.round(performance.now() - started));
+        // A completed round trip *is* connectivity. `navigator.onLine` latches
+        // false on some Android/carrier combinations and never recovers on its
+        // own, which left this pill reading "Offline" while every request was
+        // answering 200. The measurement wins; the flag is only a hint.
+        setOnline(true);
       } catch {
-        if (!stopped && mounted.current) setLatency(null);
+        if (stopped || !mounted.current) return;
+        setLatency(null);
+        // Only claim offline when the browser agrees: a 5xx from the API is a
+        // server problem, not a disconnected player.
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) setOnline(false);
       }
     };
     void ping();

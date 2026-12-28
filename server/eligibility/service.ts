@@ -126,21 +126,23 @@ export class EligibilityService {
         : row && String(row.status) !== 'active' ? 'Account is not active.'
           : 'Free chess is available internationally without a payment method.';
 
+    // Money eligibility is deliberately narrow: a confirmed email address and an
+    // 18+ age on record, and that is all. Identity documents, a proved location
+    // and a verified jurisdiction were removed by product decision — nobody on
+    // this deployment could ever satisfy them, and the per-user approval step
+    // they implied is gone too. The account is judged by these two facts alone
+    // and unlocks the moment both are true; there is nothing for an operator to
+    // approve. The platform-level real-money switch below is the only remaining
+    // gate, and it is a switch about the platform, not about the person.
+    const ageOnRecord = Boolean(row?.age_verified || row?.age_attested_at);
     const blockers: string[] = [];
     if (!this.compliance.realMoneyEnabled) blockers.push(...this.compliance.blockers);
     if (!row) blockers.push('Sign in before entering a money match.');
     if (row) {
       if (String(row.status) !== 'active') blockers.push('Account is not active.');
       if (!row.email_verified) blockers.push('Verify your email address.');
-      if (!row.age_verified) blockers.push('Provider-verified 18+ age check is required.');
-      if (!row.identity_verified) blockers.push('Identity verification is required.');
-      if (!verifiedJurisdiction || !row.eligibility_verified_at) blockers.push('A verified eligibility jurisdiction is required; a selected country or IP address is not sufficient.');
-      if (!row.location_verified_at) blockers.push('Location verification is required for money matches.');
+      if (!ageOnRecord) blockers.push('Confirm your date of birth to show you are 18 or over.');
     }
-    if (!policy.realMoneyAllowed) blockers.push(policy.reason);
-    if (!policy.permittedCompetitionTypes.includes('real')) blockers.push('This jurisdiction does not permit real-money competitions.');
-    if (policy.ageVerificationRequired && !row?.age_verified) blockers.push('Age verification is required by this jurisdiction.');
-    if (policy.identityVerificationRequired && !row?.identity_verified) blockers.push('Identity verification is required by this jurisdiction.');
 
     // A provider session that has not been decided yet: the UI shows "waiting
     // for the provider" instead of asking the user to start over.
@@ -174,7 +176,11 @@ export class EligibilityService {
       moneyMatches: {
         allowed: blockers.length === 0,
         blockers: [...new Set(blockers)],
-        permittedTypes: policy.permittedCompetitionTypes,
+        // Money matches are no longer filtered by jurisdiction policy; what the
+        // platform is running decides which stake types exist at all.
+        permittedTypes: this.compliance.testMode ? ['test', 'free']
+          : this.compliance.realMoneyEnabled ? ['real', 'test']
+            : ['free'],
         allowedProviders: policy.allowedProviders,
       },
       verification: {
@@ -216,7 +222,6 @@ export class EligibilityService {
     }
     if (mode === 'real') {
       if (!state.moneyMatches.allowed) throw forbidden(`Money matches are not available: ${state.moneyMatches.blockers.join('; ')}`);
-      if (!state.policy.permittedCompetitionTypes.includes('real')) throw forbidden('This jurisdiction does not permit real-money competitions.');
       return;
     }
     throw badRequest('A staked match cannot use free mode');

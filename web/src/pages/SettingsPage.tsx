@@ -310,7 +310,7 @@ export function SettingsPage() {
         </section>
         <aside className="card"><h2 className="card-title">How this works</h2>
           <p className="small soft">Your email address is confirmed with a one-time link. Your date of birth is checked against the platform threshold and stored as a declaration, which is what unlocks nothing on its own — free chess does not depend on it either way.</p>
-          <p className="small soft">Document, jurisdiction and location checks are switched off on this deployment. They become mandatory only before paid competitions open, and money matches stay blocked server-side until then.</p>
+          <p className="small soft">A confirmed email and an 18+ age on record are the only account checks money matches ask for. Both are unlocked by the two rows on this page — there is no approval step to wait for. Paid play itself opens when the platform is switched into real-money mode.</p>
           <Link className="btn" to="/support?topic=verification">Ask about verification</Link>
           <p className="tiny muted">A support message does not verify anything by itself; only a recorded check does.</p>
         </aside>
@@ -397,7 +397,6 @@ export function SettingsPage() {
             <div className={`alert ${eligibility.data.freePlay.allowed ? 'alert-success' : 'alert-danger'}`}><strong>Free play:</strong> {eligibility.data.freePlay.allowed ? 'available internationally' : eligibility.data.freePlay.reason}</div>
             <div className={`alert ${eligibility.data.moneyMatches.allowed ? 'alert-success' : 'alert-warning'}`}><strong>Money matches:</strong> {eligibility.data.moneyMatches.allowed ? 'eligible when platform mode is authorised' : 'restricted'}</div>
             <div className="small soft">Policy: {eligibility.data.policy.label} ({eligibility.data.policyCode})</div>
-            <div className="small soft">Verified jurisdiction: {eligibility.data.verifiedEligibilityJurisdiction ?? 'not verified'}</div>
             <div className="small soft">Permitted types: {eligibility.data.moneyMatches.permittedTypes.join(', ') || 'none'}</div>
             <div className="small soft">Approved providers: {eligibility.data.moneyMatches.allowedProviders.join(', ') || 'none'}</div>
             {!eligibility.data.moneyMatches.allowed && <ul className="tiny muted">{eligibility.data.moneyMatches.blockers.slice(0, 6).map((b) => <li key={b}>{b}</li>)}</ul>}

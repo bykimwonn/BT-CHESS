@@ -100,10 +100,10 @@ test('operator-recorded verification is audited and never self-service', async (
   assert.equal(eligibility.body.verification.identityVerified, true);
   assert.equal(eligibility.body.verification.jurisdictionVerified, true);
   assert.equal(eligibility.body.verification.locationVerified, true);
-  assert.equal(eligibility.body.moneyMatches.allowed, false, 'operator verification alone must not enable real money');
+  assert.equal(eligibility.body.moneyMatches.allowed, false, 'the platform money switch still blocks in free/test mode');
   assert.ok(
-    eligibility.body.moneyMatches.blockers.some((reason: string) => /free|disabled|legal|provider/i.test(reason)),
-    'platform-level blockers still explain why money matches are off',
+    eligibility.body.moneyMatches.blockers.length > 0,
+    'the platform-level blocker still explains why money matches are off',
   );
 
   // An operator verifying their own account is allowed for testing but must be

@@ -162,12 +162,15 @@ describe('verification checklist', () => {
     });
   });
 
-  it('keeps money restricted and explains why nothing is charged', async () => {
+  it('says the money switch belongs to the platform, not to an approver', async () => {
     renderVerification(eligibility({ ageAttested: true, ageAttestedAt: '2026-12-01T00:00:00.000Z' }, false, [
       'Paid competitions are disabled until legal and provider approval is verified.',
     ]));
-    expect(await screen.findByText(/Restricted until required checks are completed/i)).toBeTruthy();
+    // With both checks done the pill stops talking about missing checks entirely.
+    expect(await screen.findByText(/Waiting on the platform money switch/i)).toBeTruthy();
     expect(screen.getByText(/Money matches are off platform-wide/i)).toBeTruthy();
-    expect(screen.getByText(/free mode/i)).toBeTruthy();
+    expect(screen.getByText(/belongs to the operator, not to your account/i)).toBeTruthy();
+    // The panel says outright that no operator has to approve the account.
+    expect(screen.getByText(/no operator has to approve your account/i)).toBeTruthy();
   });
 });

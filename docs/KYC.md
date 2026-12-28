@@ -88,7 +88,11 @@ Rules:
 
 - **Age** is calculated here from `date_of_birth` against `KYC_AGE_THRESHOLD`, so a date of birth
   below the threshold is never marked 18+. An explicit provider age signal wins over derivation.
-  Without either, age stays unverified and `age_signal_missing` is recorded.
+  Precedence: explicit boolean (`age_over_18`, `is_adult`, …) → `date_of_birth` → a provider-reported
+  number (`age`, `estimated_age`, …) → `KYC_TRUST_ID_FOR_AGE`. The numeric path is what makes a cheap
+  age-estimation workflow usable: the operator's threshold is applied to the provider's number, never
+  the vendor's own. If no signal exists at all, age stays unverified and `age_signal_missing` is
+  recorded instead of being assumed.
 - **Identity** is verified by an explicit identity flag, an approved document status, or the
   presence of document fields in an approved decision.
 - **Jurisdiction** must be an ISO-3166 alpha-2 code. An approved identity decision that states a

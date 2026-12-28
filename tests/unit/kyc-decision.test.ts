@@ -57,6 +57,34 @@ test('without an age signal the account is not marked 18+ unless the operator op
   assert.ok(trusting.notes.includes('age_from_approved_id_document'));
 });
 
+test('an age-estimation workflow with no document still verifies 18+', () => {
+  // The cheaper "Age verification" template returns a number, not a DOB.
+  const decision = normalizeProviderDecision({
+    session_id: 'sess_age', status: 'Approved',
+    decision: { age_estimation: { estimated_age: 27, country_code: 'ZW' } },
+  }, { ageThreshold: 18, trustIdForAge: false, now });
+  assert.equal(decision.approved, true);
+  assert.equal(decision.dateOfBirth, null);
+  assert.equal(decision.ageVerified, true);
+  assert.ok(decision.notes.includes('age_from_provider_estimate'));
+
+  const minor = normalizeProviderDecision({
+    session_id: 'sess_minor', status: 'Approved',
+    decision: { age_estimation: { estimated_age: 15 } },
+  }, { ageThreshold: 18, trustIdForAge: false, now });
+  assert.equal(minor.ageVerified, false);
+  assert.ok(minor.notes.includes('provider_estimated_age_below_18'));
+});
+
+test('a date of birth beats an age estimate when a payload carries both', () => {
+  const decision = normalizeProviderDecision({
+    session_id: 'sess_both', status: 'Approved',
+    decision: { document: { date_of_birth: '2012-01-02' }, age_estimation: { age: 24 } },
+  }, { ageThreshold: 18, trustIdForAge: false, now });
+  assert.equal(decision.ageVerified, false, 'the document DOB is authoritative');
+  assert.ok(decision.notes.includes('date_of_birth_below_18'));
+});
+
 test('declined and unknown statuses never verify anything', () => {
   const declined = normalizeProviderDecision(
     { session_id: 's1', status: 'Declined', decision: { document: { date_of_birth: '1990-01-01', country_code: 'ZW' } } },

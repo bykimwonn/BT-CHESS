@@ -15,8 +15,27 @@ import {
 } from '@shared/analysis';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const MISTAKE_VERDICTS = new Set(['inaccuracy', 'mistake', 'blunder']);
 
 interface HistoryEntry extends EngineResultView { at: string; ply: number }
+
+type PanelTab = 'review' | 'engine' | 'io' | 'board';
+
+/**
+ * The positions the retry loop walks: rated inaccuracies, mistakes and blunders
+ * by one side, in move order, each with the engine's actual best move. A move
+ * without a recorded engine best can never be part of the loop.
+ */
+export function mistakeTargets(moves: GameReport['moves'], side: 'white' | 'black') {
+  return moves.filter((move) => move.moverIsWhite === (side === 'white') && MISTAKE_VERDICTS.has(move.verdict) && move.bestMove);
+}
+
+const PANEL_TABS: Array<{ id: PanelTab; label: string }> = [
+  { id: 'review', label: 'Review' },
+  { id: 'engine', label: 'Engine' },
+  { id: 'io', label: 'Import / Export' },
+  { id: 'board', label: 'Board' },
+];
 
 function replay(baseFen: string, moves: string[], ply: number) {
   const chess = new Chess();
@@ -84,22 +103,33 @@ function SideSummary({ label, side }: { label: string; side: GameReport['white']
   );
 }
 
-function EvalGraph({ history }: { history: HistoryEntry[] }) {
-  const points = history.filter((h) => h.scoreCp !== null || h.mate !== null).slice(-40);
-  if (points.length < 2) return <div className="rating-chart" style={{ display: 'grid', placeItems: 'center', textAlign: 'center' }}><span className="small muted">Run analyses at two or more positions to build a real evaluation graph.</span></div>;
-  const width = 600, height = 160;
+interface GraphPoint { ply: number; score: number; label: string }
+
+/**
+ * The evaluation graph is one engine result per ply. Clicking a point (or
+ * pressing Enter on it) jumps the board to that ply, which is why the points are
+ * focusable buttons rather than decoration.
+ */
+function EvalGraph({ points, onJump, currentPly }: { points: GraphPoint[]; onJump: (ply: number) => void; currentPly: number }) {
+  if (points.length < 2) return <div className="rating-chart" style={{ display: 'grid', placeItems: 'center', textAlign: 'center' }}><span className="small muted">Rate at least two positions to draw a real evaluation graph.</span></div>;
+  const width = 600, height = 150;
   const coords = points.map((point, index) => {
-    const score = point.mate !== null ? (point.mate > 0 ? 1000 : -1000) : point.scoreCp ?? 0;
-    const clamped = Math.max(-1000, Math.min(1000, score));
+    const clamped = Math.max(-1000, Math.min(1000, point.score));
     return `${(index / Math.max(1, points.length - 1)) * width},${height / 2 - (clamped / 1000) * (height / 2 - 10)}`;
-  }).join(' ');
+  });
   return (
-    <svg className="rating-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Evaluation graph derived from actual Stockfish results">
+    <svg className="rating-chart" viewBox={`0 0 ${width} ${height}`} role="group" aria-label="Evaluation graph; activate a point to jump to that move">
       <line x1="0" y1={height / 2} x2={width} y2={height / 2} stroke="var(--border)" />
-      <polyline points={coords} fill="none" stroke="var(--accent)" strokeWidth="3" strokeLinejoin="round" />
+      <polyline points={coords.join(' ')} fill="none" stroke="var(--accent)" strokeWidth="3" strokeLinejoin="round" />
       {points.map((point, index) => {
-        const [x, y] = coords.split(' ')[index].split(',');
-        return <circle key={`${point.at}-${index}`} cx={x} cy={y} r="3" fill="var(--teal)" />;
+        const [x, y] = coords[index].split(',');
+        return <circle key={`${point.ply}-${index}`} cx={x} cy={y} r={point.ply === currentPly ? 5 : 3.5}
+          fill={point.ply === currentPly ? 'var(--accent)' : 'var(--teal)'} stroke="var(--surface)" strokeWidth="1"
+          role="button" tabIndex={0} style={{ cursor: 'pointer' }}
+          aria-label={`Jump to ply ${point.ply}, ${point.label}`}
+          onClick={() => onJump(point.ply)}
+          onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onJump(point.ply); } }}
+        ><title>Ply {point.ply} · {point.label}</title></circle>;
       })}
     </svg>
   );
@@ -122,6 +152,9 @@ export function AnalysisPage() {
   const [arrows, setArrows] = useState<Arrow[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [scanning, setScanning] = useState(false);
+  const [panel, setPanel] = useState<PanelTab>('review');
+  const [flipped, setFlipped] = useState(false);
+  const [retry, setRetry] = useState<{ side: 'white' | 'black'; index: number; feedback: string | null; done: boolean } | null>(null);
 
   const current = useMemo(() => replay(baseFen, moves, replayPly), [baseFen, moves, replayPly]);
   const full = useMemo(() => replay(baseFen, moves, moves.length), [baseFen, moves]);
@@ -135,7 +168,7 @@ export function AnalysisPage() {
 
   const whiteStarts = useMemo(() => { try { return new Chess(baseFen).turn() === 'w'; } catch { return true; } }, [baseFen]);
   const balanceAt = useCallback((ply: number) => materialBalance(replay(baseFen, moves, ply).fen), [baseFen, moves]);
-  const { report, plies } = useMemo(
+  const { report } = useMemo(
     () => reportFromHistory(history, moves, full.sans, whiteStarts, balanceAt),
     [history, moves, full.sans, whiteStarts, balanceAt],
   );
@@ -163,6 +196,11 @@ export function AnalysisPage() {
     });
   }, [replayPly]);
 
+  const goToPly = useCallback((ply: number) => {
+    setRetry(null);
+    setReplayPly(Math.max(0, Math.min(moves.length, ply)));
+  }, [moves.length]);
+
   const onMove = (from: string, to: string, promotion?: string) => {
     const chess = replay(baseFen, moves, replayPly).chess;
     const move = chess.move({ from: from as Square, to: to as Square, promotion });
@@ -188,8 +226,8 @@ export function AnalysisPage() {
       const check = replay(importedBase, importedMoves, importedMoves.length);
       if (importedMoves.length && check.sans.length !== importedMoves.length) throw new Error('Some PGN moves could not be replayed from the starting position.');
       setBaseFen(importedBase); setMoves(importedMoves); setReplayPly(importedMoves.length);
-      setFenInput(importedBase); setImportError(null);
-      if (options.announce !== false) toast.success('PGN imported', `${importedMoves.length} moves loaded from the supplies notation.`);
+      setFenInput(importedBase); setImportError(null); setRetry(null);
+      if (options.announce !== false) toast.success('PGN imported', `${importedMoves.length} moves loaded from the supplied notation.`);
       return true;
     } catch (error) {
       setImportError(error instanceof Error ? error.message : 'Could not import PGN');
@@ -228,147 +266,266 @@ export function AnalysisPage() {
     catch { toast.error('Clipboard unavailable'); }
   };
 
+  // Arrow keys step plies, Home/End jump the game, but never while the player is
+  // typing in a field or the retry loop is asking for a move on the board.
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (retry) return;
+      if (event.key === 'ArrowLeft') { event.preventDefault(); setReplayPly((ply) => Math.max(0, ply - 1)); }
+      else if (event.key === 'ArrowRight') { event.preventDefault(); setReplayPly((ply) => Math.min(moves.length, ply + 1)); }
+      else if (event.key === 'Home') { event.preventDefault(); setReplayPly(0); }
+      else if (event.key === 'End') { event.preventDefault(); setReplayPly(moves.length); }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [moves.length, retry]);
+
   const lastMove = replayPly > 0 && moves[replayPly - 1]
     ? { from: moves[replayPly - 1].slice(0, 2), to: moves[replayPly - 1].slice(2, 4) } : null;
 
+  // The graph is drawn from one real engine result per ply, oldest first.
+  const graphPoints = useMemo(() => {
+    const byPly = new Map<number, GraphPoint>();
+    for (const entry of history) {
+      if (entry.scoreCp === null && entry.mate === null) continue;
+      const score = entry.mate !== null ? (entry.mate > 0 ? 1000 : -1000) : entry.scoreCp ?? 0;
+      const label = entry.mate !== null ? `mate in ${Math.abs(entry.mate)}` : `${(score / 100).toFixed(2)}`;
+      byPly.set(entry.ply, { ply: entry.ply, score, label });
+    }
+    return [...byPly.values()].sort((a, b) => a.ply - b.ply).slice(-80);
+  }, [history]);
+
+  const keyMoments = useMemo(() => [...report.moves].sort((a, b) => b.loss - a.loss).slice(0, 3), [report.moves]);
+
+  const retrySide = retry?.side ?? 'white';
+  const retryMistakes = useMemo(() => mistakeTargets(report.moves, retrySide), [report.moves, retrySide]);
+  const retryTarget = retry && !retry.done ? retryMistakes[retry.index] ?? null : null;
+
+  const startRetry = (side: 'white' | 'black') => {
+    const mistakes = mistakeTargets(report.moves, side);
+    if (!mistakes.length) {
+      toast.info('No mistakes to retry', report.ratedPlies ? `No inaccuracies, mistakes or blunders were found for ${side}.` : 'Press Rate whole game first — the loop uses real engine verdicts.');
+      return;
+    }
+    setPanel('review');
+    setRetry({ side, index: 0, feedback: null, done: false });
+    setReplayPly(Math.max(0, mistakes[0].ply - 1));
+  };
+
+  /** During the loop only the engine's move is accepted; nothing is committed. */
+  const onRetryMove = (from: string, to: string, promotion?: string) => {
+    if (!retry || !retryTarget) return;
+    const chess = replay(baseFen, moves, replayPly).chess;
+    const move = chess.move({ from: from as Square, to: to as Square, promotion });
+    if (!move) { setRetry({ ...retry, feedback: 'That move is not legal here.' }); return; }
+    const uci = move.from + move.to + (move.promotion ?? '');
+    const target = retryTarget.bestMove ?? '';
+    if (uci !== target) {
+      setRetry({ ...retry, feedback: `${move.san} is not the engine's move. Try again, or reveal the best move.` });
+      return;
+    }
+    const next = retry.index + 1;
+    if (next < retryMistakes.length) {
+      setRetry({ ...retry, index: next, feedback: `Correct — ${move.san} matches Stockfish. Next position.` });
+      setReplayPly(Math.max(0, retryMistakes[next].ply - 1));
+    } else {
+      setRetry({ ...retry, done: true, feedback: 'That was the last mistake. Nicely played.' });
+    }
+  };
+
   return (
-    <div className="container">
+    <div className="container analysis-page">
       <BoardToolbar title="Analysis board"
         description="Import a FEN or PGN, explore variations and run the genuine Stockfish 19 WASM engine. Every evaluation shown comes from a real UCI result."
         meta={<span className="pill pill-teal">GPL-3.0 Stockfish UCI</span>} />
 
-      <div className="board-stage">
-        <div className="board-column">
-          <ChessBoard className="compact-board" fen={current.fen} legalMoves={legalMoves} lastMove={lastMove} onMove={onMove}
-            onIllegal={(message) => toast.info('Illegal move', message)} arrows={arrows} allowArrows />
-          <div className="card" style={{ marginTop: '1rem' }}>
-            <div className="card-header"><h2 className="card-title">Moves &amp; notation</h2><span className="pill">Ply {replayPly} / {moves.length}</span></div>
-            <div className="replay-controls" role="group" aria-label="Analysis replay controls">
-              <button className="btn btn-icon btn-sm" onClick={() => setReplayPly(0)} aria-label="Start"><Icon name="first" size={16} /></button>
-              <button className="btn btn-icon btn-sm" onClick={() => setReplayPly((p) => Math.max(0, p - 1))} aria-label="Previous"><Icon name="arrowLeft" size={16} /></button>
-              <button className="btn btn-icon btn-sm" onClick={() => setReplayPly((p) => Math.min(moves.length, p + 1))} aria-label="Next"><Icon name="arrowRight" size={16} /></button>
-              <button className="btn btn-icon btn-sm" onClick={() => setReplayPly(moves.length)} aria-label="End"><Icon name="last" size={16} /></button>
-            </div>
-            <div className="move-list" style={{ marginTop: '.75rem', maxHeight: 180 }}>
-              {moves.length === 0 && <p className="small muted">No moves yet. Play a move on the board or import a PGN.</p>}
-              {Array.from({ length: Math.ceil(full.sans.length / 2) }, (_, index) => (
-                <div className="move-row" key={index}>
-                  <span className="move-number">{index + 1}.</span>
-                  {[0, 1].map((offset) => {
-                    const ply = index * 2 + offset + 1;
-                    const verdict = verdictByPly.get(ply);
-                    return full.sans[ply - 1]
-                      ? <button key={ply} className={`move-cell ${replayPly === ply ? 'active' : ''}`} onClick={() => setReplayPly(ply)}>
-                          {full.sans[ply - 1]}
-                          {verdict && <span className="verdict-mark" title={`${VERDICT_META[verdict.verdict].label} · accuracy ${verdict.accuracy.toFixed(0)}% · −${verdict.loss.toFixed(1)} win pts`} style={{ color: VERDICT_META[verdict.verdict].tone }}>{VERDICT_META[verdict.verdict].symbol}</span>}
-                        </button>
-                      : <span className="move-cell" />;
-                  })}
-                </div>
-              ))}
-            </div>
-            <div className="row-wrap" style={{ marginTop: '.75rem' }}>
-              <button className="btn btn-sm" onClick={() => void copy(pgn, 'PGN')}><Icon name="copy" size={15} /> Copy PGN</button>
-              <button className="btn btn-sm" onClick={() => void copy(current.fen, 'FEN')}>Copy FEN</button>
-              <button className="btn btn-sm" onClick={() => { setFenInput(current.fen); setBaseFen(current.fen); setMoves([]); setReplayPly(0); }}>Analyse from here</button>
-            </div>
-            <details style={{ marginTop: '.75rem' }}><summary className="small">Show notation strings</summary>
-              <label className="field" style={{ marginTop: '.5rem' }}><span className="field-label">PGN</span><textarea className="textarea pgn-box" readOnly value={pgn} /></label>
-              <label className="field"><span className="field-label">FEN</span><input className="input mono small" readOnly value={current.fen} /></label>
-            </details>
+      <div className="analysis-shell">
+        <div className="board-column analysis-board">
+          <ChessBoard className="analysis-board-board" showCaption={false} fen={current.fen} legalMoves={legalMoves} lastMove={lastMove}
+            orientation={flipped ? 'black' : 'white'} onMove={retry ? onRetryMove : onMove}
+            onIllegal={(message) => (retry ? setRetry({ ...retry, feedback: message }) : toast.info('Illegal move', message))}
+            arrows={arrows} allowArrows />
+          <div className="analysis-controls" role="group" aria-label="Analysis replay controls">
+            <button className="btn btn-icon btn-sm" onClick={() => goToPly(0)} aria-label="Start" title="Start"><Icon name="first" size={16} /></button>
+            <button className="btn btn-icon btn-sm" onClick={() => goToPly(replayPly - 1)} aria-label="Previous" title="Previous (←)"><Icon name="arrowLeft" size={16} /></button>
+            <button className="btn btn-icon btn-sm" onClick={() => goToPly(replayPly + 1)} aria-label="Next" title="Next (→)"><Icon name="arrowRight" size={16} /></button>
+            <button className="btn btn-icon btn-sm" onClick={() => goToPly(moves.length)} aria-label="End" title="End (End)"><Icon name="last" size={16} /></button>
+            <button className="btn btn-sm" onClick={() => setFlipped((value) => !value)}><Icon name="refresh" size={15} /> Flip</button>
+            <span className="pill" data-testid="ply-indicator">Ply {replayPly} / {moves.length}</span>
+            {retry && <button className="btn btn-sm btn-ghost" onClick={() => setRetry(null)}>Stop retry</button>}
           </div>
+          {retry && <div className="alert analysis-retry-bar" role="status" data-testid="retry-bar">
+            <div className="spread">
+              <strong>Retry mistakes · {retrySide} · {retry.done ? retryMistakes.length : retry.index + 1} / {retryMistakes.length}</strong>
+              <span className="tiny muted">{retry.done ? 'Finished' : 'Play the engine’s best move'}</span>
+            </div>
+            {!retry.done && retryTarget && <p className="small" style={{ margin: '.3rem 0 0' }}>
+              Position after {retryTarget.ply - 1} ply. You played <span className="mono">{retryTarget.san}</span> ({VERDICT_META[retryTarget.verdict].label.toLowerCase()}), losing {retryTarget.loss.toFixed(1)} win points.
+            </p>}
+            {retry.feedback && <p className="small" style={{ margin: '.3rem 0 0' }}>{retry.feedback}</p>}
+            {!retry.done && retryTarget && <button className="btn btn-sm btn-ghost" style={{ marginTop: '.35rem' }}
+              onClick={() => setRetry({ ...retry, done: true, feedback: `The engine's move was ${retryTarget.bestMove}.` })}>Reveal best move</button>}
+          </div>}
+          {!retry && <p className="tiny muted analysis-hint" style={{ margin: 0 }}>← → step through moves · Home / End jump · click the graph to jump</p>}
         </div>
 
-        <div className="sidebar">
-          <EnginePanel fen={current.fen} moves={moves.slice(0, replayPly)} autoAnalyse={scanning} onArrowsChange={setArrows} onResult={onResult} />
+        <aside className="analysis-panel" aria-label="Analysis tools">
+          <div className="tabs analysis-panel-tabs" role="tablist" aria-label="Analysis panels">
+            {PANEL_TABS.map((entry) => (
+              <button key={entry.id} className={`tab ${panel === entry.id ? 'active' : ''}`} role="tab" aria-selected={panel === entry.id}
+                aria-controls={`analysis-panel-${entry.id}`} onClick={() => setPanel(entry.id)}>{entry.label}</button>
+            ))}
+          </div>
 
-          <section className="card" data-testid="game-report">
-            <div className="card-header">
-              <div>
-                <h2 className="card-title">Game report</h2>
-                <p className="card-subtitle">Brilliant, best and blunder marks come from real Stockfish scores on both sides of each move. Nothing is inferred from the game result.</p>
-              </div>
-              <span className={`pill ${report.ratedPlies ? 'pill-success' : ''}`}>{report.ratedPlies}/{moves.length} moves rated</span>
-            </div>
-            <div className="stack" style={{ gap: '.7rem' }}>
-              <div className="row-wrap">
-                <button className="btn btn-primary btn-sm" onClick={() => { setScanning((value) => !value); if (!scanning) setReplayPly(Math.min(replayPly, moves.length)); }} disabled={!moves.length}>
-                  <Icon name={scanning ? 'pause' : 'play'} size={15} /> {scanning ? 'Stop rating' : 'Rate whole game'}
-                </button>
-                {scanning && <span className="small muted"><span className="loading" /> Analysing position {replayPly} of {moves.length}…</span>}
-              </div>
-              {report.ratedPlies === 0
-                ? <p className="small muted" style={{ margin: 0 }}>No move has been rated yet. Press <strong>Rate whole game</strong> (the engine evaluates every position), or analyse single positions and step through them — each rated move appears in the list below with its mark.</p>
-                : <>
-                    <div className="grid-2">
-                      <SideSummary label="White" side={report.white} />
-                      <SideSummary label="Black" side={report.black} />
+          <div className="analysis-panel-body">
+            {panel === 'review' && <div id="analysis-panel-review" role="tabpanel" className="stack" style={{ gap: '.75rem' }}>
+              <section className="card">
+                <div className="card-header"><h2 className="card-title">Moves</h2><span className="pill">Ply {replayPly} / {moves.length}</span></div>
+                <div className="move-list" style={{ maxHeight: 132 }}>
+                  {moves.length === 0 && <p className="small muted">No moves yet. Play a move on the board or import a PGN.</p>}
+                  {Array.from({ length: Math.ceil(full.sans.length / 2) }, (_, index) => (
+                    <div className="move-row" key={index}>
+                      <span className="move-number">{index + 1}.</span>
+                      {[0, 1].map((offset) => {
+                        const ply = index * 2 + offset + 1;
+                        const verdict = verdictByPly.get(ply);
+                        return full.sans[ply - 1]
+                          ? <button key={ply} className={`move-cell ${replayPly === ply ? 'active' : ''}`} onClick={() => goToPly(ply)}>
+                              {full.sans[ply - 1]}
+                              {verdict && <span className="verdict-mark" title={`${VERDICT_META[verdict.verdict].label} · accuracy ${verdict.accuracy.toFixed(0)}% · −${verdict.loss.toFixed(1)} win pts`} style={{ color: VERDICT_META[verdict.verdict].tone }}>{VERDICT_META[verdict.verdict].symbol}</span>}
+                            </button>
+                          : <span className="move-cell" key={ply} />;
+                      })}
                     </div>
-                    <div className="row-wrap">
-                      {(Object.keys(VERDICT_META) as Array<keyof typeof VERDICT_META>).filter((verdict) => report.counts[verdict] > 0).map((verdict) => (
-                        <span className="pill" key={verdict} style={{ color: VERDICT_META[verdict].tone }}>{VERDICT_META[verdict].symbol} {VERDICT_META[verdict].label} {report.counts[verdict]}</span>
-                      ))}
-                    </div>
-                    <p className="tiny muted" style={{ margin: 0 }} data-testid="game-report-summary">{formatCounts(report.counts)}</p>
-                    <div className="table-wrap" style={{ maxHeight: 220, overflowY: 'auto' }}>
-                      <table className="table"><thead><tr><th>Ply</th><th>Move</th><th>Verdict</th><th>Accuracy</th><th>Win pts lost</th><th>Engine best</th></tr></thead>
-                        <tbody>{report.moves.map((move) => (
-                          <tr key={`${move.ply}-${move.san}`}>
-                            <td>{move.ply}</td>
-                            <td className="mono">{move.san}</td>
-                            <td style={{ color: VERDICT_META[move.verdict].tone }}>{VERDICT_META[move.verdict].symbol} {VERDICT_META[move.verdict].label}</td>
-                            <td>{move.accuracy.toFixed(0)}%</td>
-                            <td>{move.loss.toFixed(1)}</td>
-                            <td className="mono tiny">{move.bestMove ?? '—'}</td>
-                          </tr>
-                        ))}</tbody></table>
-                    </div>
-                    <p className="tiny muted" style={{ margin: 0 }}>Estimated performance is the FIDE conversion (ΔR = 800·log₁₀(s/(1−s))) of the average winning chances against a 1500 baseline. It is an estimate from analysed moves, not a rating change.</p>
-                  </>}
-            </div>
-          </section>
+                  ))}
+                </div>
+              </section>
 
-          <section className="card">
-            <div className="card-header"><h2 className="card-title">Evaluation graph</h2><span className="pill">{history.length} real result{history.length === 1 ? '' : 's'}</span></div>
-            <EvalGraph history={history} />
-            <div className="table-wrap" style={{ marginTop: '.75rem', maxHeight: 180, overflowY: 'auto' }}>
-              <table className="table"><thead><tr><th>Ply</th><th>Score</th><th>Best</th><th>Depth</th></tr></thead>
-                <tbody>{history.slice(-8).reverse().map((item, index) => <tr key={`${item.at}-${index}`}>
-                  <td>{item.ply}</td><td>{item.mate !== null ? `M${Math.abs(item.mate)}` : item.scoreCp !== null ? `${(item.scoreCp / 100).toFixed(2)}` : '—'}</td>
-                  <td className="mono">{item.bestMove ?? '—'}</td><td>{item.depth || '—'}</td></tr>)}</tbody></table>
-            </div>
-            {history.length === 0 && <p className="tiny muted" style={{ marginBottom: 0 }}>No evaluation history. Run the engine to populate this table.</p>}
-          </section>
+              <section className="card" data-testid="game-report">
+                <div className="card-header">
+                  <div><h2 className="card-title">Game report</h2>
+                    <p className="card-subtitle">Marks come from real Stockfish scores on both sides of each move. Nothing is inferred from the game result.</p></div>
+                  <span className={`pill ${report.ratedPlies ? 'pill-success' : ''}`}>{report.ratedPlies}/{moves.length} rated</span>
+                </div>
+                <div className="stack" style={{ gap: '.7rem' }}>
+                  <div className="row-wrap">
+                    <button className="btn btn-primary btn-sm" onClick={() => { setScanning((value) => !value); if (!scanning) setReplayPly(Math.min(replayPly, moves.length)); }} disabled={!moves.length}>
+                      <Icon name={scanning ? 'pause' : 'play'} size={15} /> {scanning ? 'Stop rating' : 'Rate whole game'}
+                    </button>
+                    {scanning && <span className="small muted"><span className="loading" /> Analysing {replayPly} of {moves.length}…</span>}
+                  </div>
+                  {report.ratedPlies === 0
+                    ? <p className="small muted" style={{ margin: 0 }}>No move has been rated yet. Press <strong>Rate whole game</strong>; each rated move then appears with its verdict.</p>
+                    : <>
+                        <div className="grid-2"><SideSummary label="White" side={report.white} /><SideSummary label="Black" side={report.black} /></div>
+                        <div className="row-wrap">
+                          {(Object.keys(VERDICT_META) as Array<keyof typeof VERDICT_META>).filter((verdict) => report.counts[verdict] > 0).map((verdict) => (
+                            <span className="pill" key={verdict} style={{ color: VERDICT_META[verdict].tone }}>{VERDICT_META[verdict].symbol} {VERDICT_META[verdict].label} {report.counts[verdict]}</span>
+                          ))}
+                        </div>
+                        <p className="tiny muted" style={{ margin: 0 }} data-testid="game-report-summary">{formatCounts(report.counts)}</p>
 
-          <section className="card">
-            <div className="card-header"><h2 className="card-title">Position &amp; board editor</h2></div>
-            <div className="stack">
-              <label className="field"><span className="field-label">FEN</span><textarea className="textarea pgn-box" value={fenInput} onChange={(e) => setFenInput(e.target.value)} aria-label="FEN position" /></label>
-              {importError && <div className="alert alert-danger small">{importError}</div>}
-              <div className="row-wrap"><button className="btn btn-sm btn-primary" onClick={loadFen}>Load FEN</button>
-                <button className="btn btn-sm" onClick={() => { setBaseFen(START_FEN); setFenInput(START_FEN); setMoves([]); setReplayPly(0); }}>Starting position</button></div>
-              <label className="field"><span className="field-label">Import PGN</span><textarea className="textarea pgn-box" value={pgnInput} onChange={(e) => setPgnInput(e.target.value)} placeholder="1. e4 e5 2. Nf3 Nc6" /></label>
-              <button className="btn btn-sm" onClick={importPgn} disabled={!pgnInput.trim()}>Import PGN</button>
-            </div>
-          </section>
+                        <div>
+                          <h3 className="small" style={{ marginBottom: '.35rem' }}>Key moments</h3>
+                          <div className="stack" style={{ gap: '.35rem' }}>
+                            {keyMoments.map((move) => <button key={move.ply} className="alert spread analysis-moment" onClick={() => goToPly(move.ply)}>
+                              <span><strong>Ply {move.ply} · {move.san}</strong> <span style={{ color: VERDICT_META[move.verdict].tone }}>{VERDICT_META[move.verdict].symbol} {VERDICT_META[move.verdict].label}</span></span>
+                              <span className="tiny muted">−{move.loss.toFixed(1)} · best {move.bestMove ?? '—'}</span>
+                            </button>)}
+                          </div>
+                        </div>
 
-          <section className="card">
-            <div className="card-header"><h2 className="card-title">Board settings</h2></div>
-            <div className="stack" style={{ gap: '.6rem' }}>
-              <label className="checkbox"><input type="checkbox" checked={prefs.showCoordinates} onChange={(e) => prefs.set('showCoordinates', e.target.checked)} /> Show coordinates</label>
-              <label className="checkbox"><input type="checkbox" checked={prefs.showLegalMoves} onChange={(e) => prefs.set('showLegalMoves', e.target.checked)} /> Highlight legal moves</label>
-              <label className="checkbox"><input type="checkbox" checked={prefs.animations && !prefs.reducedMotion} disabled={prefs.reducedMotion} onChange={(e) => prefs.set('animations', e.target.checked)} /> Piece animations {prefs.reducedMotion && <span className="tiny muted">(reduced motion active)</span>}</label>
-              <label className="field"><span className="field-label">Board theme</span>
-                <select className="select" value={prefs.boardTheme} onChange={(e) => prefs.set('boardTheme', e.target.value as typeof prefs.boardTheme)}>
-                  {BOARD_THEMES.map((theme) => <option key={theme.id} value={theme.id}>{theme.label}</option>)}
-                </select></label>
-              <label className="field"><span className="field-label">Piece theme</span>
-                <select className="select" value={prefs.pieceTheme} onChange={(e) => prefs.set('pieceTheme', e.target.value as typeof prefs.pieceTheme)}>
-                  {PIECE_THEMES.map((theme) => <option key={theme.id} value={theme.id}>{theme.label}</option>)}
-                </select></label>
+                        <div>
+                          <h3 className="small" style={{ marginBottom: '.35rem' }}>Retry mistakes</h3>
+                          <div className="row-wrap">
+                            <button className="btn btn-sm" onClick={() => startRetry('white')}>Retry White mistakes</button>
+                            <button className="btn btn-sm" onClick={() => startRetry('black')}>Retry Black mistakes</button>
+                          </div>
+                          <p className="tiny muted" style={{ margin: '.35rem 0 0' }}>The loop uses rated inaccuracies, mistakes and blunders and asks for Stockfish's move in each position.</p>
+                        </div>
+
+                        <div className="table-wrap analysis-verdicts">
+                          <table className="table"><thead><tr><th>Ply</th><th>Move</th><th>Verdict</th><th>Acc.</th><th>−Win</th><th>Best</th></tr></thead>
+                            <tbody>{report.moves.map((move) => (
+                              <tr key={`${move.ply}-${move.san}`} onClick={() => goToPly(move.ply)} style={{ cursor: 'pointer' }}>
+                                <td>{move.ply}</td><td className="mono">{move.san}</td>
+                                <td style={{ color: VERDICT_META[move.verdict].tone }}>{VERDICT_META[move.verdict].symbol} {VERDICT_META[move.verdict].label}</td>
+                                <td>{move.accuracy.toFixed(0)}%</td><td>{move.loss.toFixed(1)}</td><td className="mono tiny">{move.bestMove ?? '—'}</td>
+                              </tr>
+                            ))}</tbody></table>
+                        </div>
+                        <p className="tiny muted" style={{ margin: 0 }}>Estimated performance is the FIDE conversion of the average winning chances against a 1500 baseline. It is an estimate from analysed moves, not a rating change.</p>
+                      </>}
+                </div>
+              </section>
+
+              <section className="card">
+                <div className="card-header"><h2 className="card-title">Evaluation graph</h2><span className="pill">{graphPoints.length} real result{graphPoints.length === 1 ? '' : 's'}</span></div>
+                <EvalGraph points={graphPoints} currentPly={replayPly} onJump={goToPly} />
+                <p className="tiny muted" style={{ marginBottom: 0 }}>One point per analysed ply, drawn from Stockfish scores. Click a point to jump there.</p>
+              </section>
+            </div>}
+
+            {/* The engine stays mounted on every tab: a running scan must not stop
+                because the panel was switched. */}
+            <div id="analysis-panel-engine" role="tabpanel" hidden={panel !== 'engine'}>
+              <EnginePanel fen={current.fen} moves={moves.slice(0, replayPly)} autoAnalyse={scanning} onArrowsChange={setArrows} onResult={onResult} />
             </div>
-          </section>
-        </div>
+
+            {panel === 'io' && <div id="analysis-panel-io" role="tabpanel" className="stack" style={{ gap: '.75rem' }}>
+              <section className="card">
+                <div className="card-header"><h2 className="card-title">Position</h2></div>
+                <div className="stack">
+                  <label className="field"><span className="field-label">FEN</span><textarea className="textarea pgn-box" value={fenInput} onChange={(e) => setFenInput(e.target.value)} aria-label="FEN position" /></label>
+                  {importError && <div className="alert alert-danger small">{importError}</div>}
+                  <div className="row-wrap">
+                    <button className="btn btn-sm btn-primary" onClick={loadFen}>Load FEN</button>
+                    <button className="btn btn-sm" onClick={() => { setBaseFen(START_FEN); setFenInput(START_FEN); setMoves([]); setReplayPly(0); setRetry(null); }}>Starting position</button>
+                    <button className="btn btn-sm" onClick={() => { setFenInput(current.fen); setBaseFen(current.fen); setMoves([]); setReplayPly(0); }}>Analyse from here</button>
+                  </div>
+                </div>
+              </section>
+              <section className="card">
+                <div className="card-header"><h2 className="card-title">PGN</h2></div>
+                <div className="stack">
+                  <label className="field"><span className="field-label">Import PGN</span><textarea className="textarea pgn-box" value={pgnInput} onChange={(e) => setPgnInput(e.target.value)} placeholder="1. e4 e5 2. Nf3 Nc6" /></label>
+                  <button className="btn btn-sm" onClick={importPgn} disabled={!pgnInput.trim()}>Import PGN</button>
+                  <div className="row-wrap">
+                    <button className="btn btn-sm" onClick={() => void copy(pgn, 'PGN')}><Icon name="copy" size={15} /> Copy PGN</button>
+                    <button className="btn btn-sm" onClick={() => void copy(current.fen, 'FEN')}>Copy FEN</button>
+                  </div>
+                  <details><summary className="small">Show current notation</summary>
+                    <label className="field" style={{ marginTop: '.5rem' }}><span className="field-label">PGN</span><textarea className="textarea pgn-box" readOnly value={pgn} /></label>
+                    <label className="field"><span className="field-label">FEN</span><input className="input mono small" readOnly value={current.fen} /></label>
+                  </details>
+                </div>
+              </section>
+            </div>}
+
+            {panel === 'board' && <div id="analysis-panel-board" role="tabpanel" className="stack">
+              <section className="card">
+                <div className="card-header"><h2 className="card-title">Board settings</h2></div>
+                <div className="stack" style={{ gap: '.6rem' }}>
+                  <label className="checkbox"><input type="checkbox" checked={prefs.showCoordinates} onChange={(e) => prefs.set('showCoordinates', e.target.checked)} /> Show coordinates</label>
+                  <label className="checkbox"><input type="checkbox" checked={prefs.showLegalMoves} onChange={(e) => prefs.set('showLegalMoves', e.target.checked)} /> Highlight legal moves</label>
+                  <label className="checkbox"><input type="checkbox" checked={prefs.animations && !prefs.reducedMotion} disabled={prefs.reducedMotion} onChange={(e) => prefs.set('animations', e.target.checked)} /> Piece animations {prefs.reducedMotion && <span className="tiny muted">(reduced motion active)</span>}</label>
+                  <label className="field"><span className="field-label">Board theme</span>
+                    <select className="select" value={prefs.boardTheme} onChange={(e) => prefs.set('boardTheme', e.target.value as typeof prefs.boardTheme)}>
+                      {BOARD_THEMES.map((theme) => <option key={theme.id} value={theme.id}>{theme.label}</option>)}
+                    </select></label>
+                  <label className="field"><span className="field-label">Piece theme</span>
+                    <select className="select" value={prefs.pieceTheme} onChange={(e) => prefs.set('pieceTheme', e.target.value as typeof prefs.pieceTheme)}>
+                      {PIECE_THEMES.map((theme) => <option key={theme.id} value={theme.id}>{theme.label}</option>)}
+                    </select></label>
+                  <p className="tiny muted" style={{ marginBottom: 0 }}>Stored in this browser. The server stays authoritative for game state.</p>
+                </div>
+              </section>
+            </div>}
+          </div>
+        </aside>
       </div>
     </div>
   );

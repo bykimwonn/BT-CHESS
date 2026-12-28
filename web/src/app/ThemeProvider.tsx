@@ -66,6 +66,8 @@ interface Preferences {
   showLegalMoves: boolean;
   animations: boolean;
   sound: boolean;
+  /** Live-game premoves. Off means the board refuses to queue one. */
+  premoves: boolean;
   reducedMotion: boolean;
   setTheme: (theme: ThemeName) => void;
   toggleTheme: () => void;
@@ -81,6 +83,7 @@ const defaults = {
   showLegalMoves: true,
   animations: true,
   sound: false,
+  premoves: true,
 };
 
 const BOARD_IDS = new Set<string>(BOARD_THEMES.map((entry) => entry.id));

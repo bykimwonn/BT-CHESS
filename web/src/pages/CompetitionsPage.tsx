@@ -15,7 +15,7 @@ const ACTIVATION_STEPS = [
   'Verify the current Zimbabwe gaming statute, regulator rules and any remote/skill-game licence requirements.',
   'Obtain operator licensing/permissions and record the issued licence reference.',
   'Obtain written payment-provider approval for the specific merchant, product and wagering/competition use case.',
-  'Integrate an approved 18+ identity provider; never rely on self-declared age.',
+  'Integrate an approved 18+ identity provider before activation; until one is configured no verification flow is offered and self-declared age is never treated as verified.',
   'Implement AML/KYC, sanctions screening, tax treatment, responsible-play and dispute procedures with named officers.',
   'Have a human compliance officer sign and independently store the HMAC activation manifest.',
   'Run sandbox reconciliation, signed webhook, refund, chargeback and ledger-recovery tests before enabling production keys.',
@@ -125,8 +125,10 @@ export function CompetitionsPage() {
       <section className="card" style={{ marginTop: '1.5rem' }}>
         <div className="card-header"><h2 className="card-title">Responsible play &amp; eligibility</h2></div>
         <div className="grid-3">
-          <div><h3>18+ only</h3><p className="small soft">Real-money play requires an approved identity/age provider. A self-declared birth date is not treated as verification.</p></div>
-          <div><h3>Limits and exclusion</h3><p className="small soft">Daily deposit and stake limits, session limits and self-exclusion are enforced on the server. <Link to="/settings#responsible">Manage controls</Link>.</p></div>
+          <div><h3>18+ only</h3><p className="small soft">{status.data?.kycEnabled
+            ? 'Real-money play requires an approved identity/age provider check. A self-declared birth date is never treated as verification.'
+            : 'No identity/age provider is configured, so no verification flow is offered while paid play is disabled. A self-declared birth date is never treated as verification.'}</p></div>
+          <div><h3>Limits and exclusion</h3><p className="small soft">Daily deposit and stake limits, session limits and self-exclusion are enforced on the server. <Link to="/settings#limits">Manage controls</Link>.</p></div>
           <div><h3>Human review</h3><p className="small soft">Engine similarity may create a review signal, but no automatic ban or confiscation follows from it alone. <Link to="/help#disputes">Dispute process</Link>.</p></div>
         </div>
       </section>

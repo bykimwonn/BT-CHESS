@@ -10,9 +10,34 @@ import { BOARD_THEMES, PIECE_THEMES, usePreferences } from '../app/ThemeProvider
 import { PageHeader } from '../components/PageHeader';
 import { ConfirmDialog } from '../components/Modal';
 import { Icon } from '../components/Icon';
-import { VerificationPanel } from '../components/VerificationPanel';
 
-type Tab = 'account' | 'verification' | 'security' | 'preferences' | 'international' | 'responsible' | 'compliance';
+/**
+ * Four tabs, sized for a 390px phone. Every hash that older builds and shared
+ * links used still lands on the tab that now owns that content.
+ */
+type Tab = 'account' | 'security' | 'board' | 'limits';
+
+export const SETTING_TABS: Array<{ id: Tab; label: string }> = [
+  { id: 'account', label: 'Account' },
+  { id: 'security', label: 'Security' },
+  { id: 'board', label: 'Board & Play' },
+  { id: 'limits', label: 'Limits & Safety' },
+];
+
+const HASH_TABS: Record<string, Tab> = {
+  account: 'account', profile: 'account', email: 'account', verification: 'account', international: 'account', mobile: 'account', 'mobile-money': 'account',
+  security: 'security', password: 'security', mfa: 'security', sessions: 'security',
+  board: 'board', preferences: 'board', appearance: 'board', play: 'board',
+  limits: 'limits', responsible: 'limits', compliance: 'limits', safety: 'limits',
+};
+
+/** Map any historical hash or `?tab=` value onto one of the four tabs. */
+export function settingsTabFrom(hash: string, search: string): Tab {
+  const raw = (hash.replace(/^#/, '') || new URLSearchParams(search).get('tab') || '').toLowerCase();
+  return HASH_TABS[raw] ?? 'account';
+}
+
+interface RailConfig { enabled: boolean; mode: 'free' | 'test' | 'real' }
 
 export function SettingsPage() {
   const { user, logout, refresh, setMfaEnabled, mfaEnabled } = useAuth();
@@ -21,12 +46,7 @@ export function SettingsPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
-  // The hosted provider returns us to `?kyc=return&tab=verification`. The hash
-  // form is kept because older links and the in-app "Review verification"
-  // links use it.
-  const verificationRequested = location.hash === '#verification'
-    || new URLSearchParams(location.search).get('tab') === 'verification';
-  const [tab, setTab] = useState<Tab>(() => (verificationRequested ? 'verification' : 'account'));
+  const [tab, setTab] = useState<Tab>(() => settingsTabFrom(location.hash, location.search));
   const [profile, setProfile] = useState({ displayName: user?.displayName ?? '', bio: '', avatarUrl: '', birthYear: '' });
   const [password, setPassword] = useState({ current: '', next: '', confirm: '' });
   const [mfa, setMfa] = useState<{ secret: string; otpauthUrl: string } | null>(null);
@@ -41,53 +61,37 @@ export function SettingsPage() {
   });
   const [mobileMoney, setMobileMoney] = useState({ legalName: '', mobileMoneyNumber: '', provider: 'ecocash' as 'ecocash' | 'innbucks' });
   const [busy, setBusy] = useState(false);
-  const [kycReturned, setKycReturned] = useState(() => new URLSearchParams(location.search).get('kyc') === 'return');
 
   const status = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
   const sessions = useQuery({ queryKey: ['sessions'], queryFn: () => api<{ items: Array<Record<string, unknown>> }>('/auth/sessions'), enabled: tab === 'security' });
-  const restrictions = useQuery({ queryKey: ['restrictions'], queryFn: () => api<{ items: Array<Record<string, unknown>> }>('/responsible-play/restrictions'), enabled: tab === 'responsible' });
-  const eligibility = useQuery({ queryKey: ['me-international'], queryFn: () => api<EligibilityView>('/me/international'), enabled: tab === 'account' || tab === 'international' || tab === 'verification' });
-  const mobileMoneyQuery = useQuery({ queryKey: ['mobile-money-profile'], enabled: Boolean(user), queryFn: () => api<{legal_name:string;mobile_money_number:string;mobile_money_provider:'ecocash'|'innbucks'}>('/me/mobile-money') });
+  const restrictions = useQuery({ queryKey: ['restrictions'], queryFn: () => api<{ items: Array<Record<string, unknown>> }>('/responsible-play/restrictions'), enabled: tab === 'limits' });
+  const eligibility = useQuery({ queryKey: ['me-international'], queryFn: () => api<EligibilityView>('/me/international'), enabled: tab === 'account' });
+  const rail = useQuery({ queryKey: ['manual-mobile-money-config'], queryFn: () => api<RailConfig>('/payments/manual-mobile-money/config'), enabled: tab === 'account' });
+  const mobileMoneyQuery = useQuery({ queryKey: ['mobile-money-profile'], enabled: Boolean(user) && tab === 'account', queryFn: () => api<{legal_name:string;mobile_money_number:string;mobile_money_provider:'ecocash'|'innbucks'}>('/me/mobile-money') });
   const me = useQuery({
     queryKey: ['me'],
     enabled: Boolean(user),
     queryFn: () => api<{ display_name?: string; bio?: string; avatar_url?: string | null; birth_year?: number | null }>('/me'),
   });
 
+  // Deep links: /settings#verification and its siblings now redirect to the tab
+  // that owns that content, and the address bar is rewritten to the new hash so
+  // a bookmark or a back button cannot reopen a dead anchor.
   useEffect(() => {
-    if (location.hash === '#verification' || new URLSearchParams(location.search).get('tab') === 'verification') {
-      setTab('verification');
+    const next = settingsTabFrom(location.hash, location.search);
+    setTab(next);
+    const currentHash = location.hash.replace(/^#/, '').toLowerCase();
+    const staleSearch = new URLSearchParams(location.search).has('tab') || new URLSearchParams(location.search).has('kyc');
+    if ((currentHash && currentHash !== next) || staleSearch) {
+      navigate({ pathname: location.pathname, search: '', hash: `#${next}` }, { replace: true });
     }
+    // Only react to the URL, never to our own tab state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.hash, location.search]);
 
-  // Kept for a return from a provider session started before this panel was
-  // simplified: if a check was already in flight, the flags still land here.
-  useEffect(() => {
-    if (!kycReturned || tab !== 'verification') return;
-    let attempts = 0;
-    const timer = window.setInterval(() => {
-      attempts += 1;
-      void eligibility.refetch();
-      const check = eligibility.data?.verification;
-      if ((check?.ageVerified || check?.identityVerified) || attempts >= 20) {
-        window.clearInterval(timer);
-        setKycReturned(false);
-        if (check?.ageVerified || check?.identityVerified) toast.success('Verification complete', 'Your provider check was confirmed.');
-      }
-    }, 3000);
-    return () => window.clearInterval(timer);
-  }, [kycReturned, tab, eligibility, toast]);
-
-  /**
-   * Free age declaration. No vendor and no operator are involved: the server
-   * validates the date, applies the threshold, and records an attestation that
-   * is explicitly not `age_verified`.
-   */
-  const attestAge = async (birthDate: string) => {
-    await api('/me/age-attestation', { method: 'POST', body: { birthDate, confirmed: true } });
-    await eligibility.refetch();
-    await me.refetch();
-    toast.success('Date of birth declared', 'Recorded as an attestation — not an identity check.');
+  const selectTab = (next: Tab) => {
+    setTab(next);
+    navigate({ pathname: location.pathname, hash: `#${next}` }, { replace: true });
   };
 
   useEffect(() => {
@@ -239,84 +243,84 @@ export function SettingsPage() {
     finally { setBusy(false); setConfirmExclude(false); }
   };
 
+  const emailVerified = Boolean(user?.emailVerified);
+  const railEnabled = rail.data?.enabled === true;
+
   return (
     <div className="container">
-      <PageHeader eyebrow="Account" title="Settings" description="Manage your profile, security, board preferences, responsible-play controls and compliance information." />
-      <div className="tabs" role="tablist" aria-label="Settings sections">
-        {(['account', 'verification', 'security', 'preferences', 'international', 'responsible', 'compliance'] as Tab[]).map((value) => (
-          <button key={value} className={`tab ${tab === value ? 'active' : ''}`} role="tab" aria-selected={tab === value} onClick={() => setTab(value)}>{value}</button>
+      <PageHeader eyebrow="Account" title="Settings" description="Profile, security, board preferences and responsible-play controls. Every status line is read from the server." />
+
+      <div className="tabs settings-tabs" role="tablist" aria-label="Settings sections">
+        {SETTING_TABS.map((entry) => (
+          <button key={entry.id} id={`settings-tab-${entry.id}`} className={`tab ${tab === entry.id ? 'active' : ''}`} role="tab"
+            aria-selected={tab === entry.id} aria-controls={`settings-panel-${entry.id}`} onClick={() => selectTab(entry.id)}>{entry.label}</button>
         ))}
       </div>
 
-      {tab === 'account' && <div className="split">
-        <section className="card"><div className="card-header"><h2 className="card-title">Profile</h2></div>
-          <div className="stack">
-            <label className="field"><span className="field-label">Display name</span><input className="input" value={profile.displayName} onChange={(e) => setProfile((p) => ({ ...p, displayName: e.target.value }))} maxLength={48} /></label>
-            <label className="field"><span className="field-label">Bio</span><textarea className="textarea" value={profile.bio} onChange={(e) => setProfile((p) => ({ ...p, bio: e.target.value }))} maxLength={500} /></label>
-            <label className="field"><span className="field-label">Avatar URL (optional)</span><input className="input" type="url" value={profile.avatarUrl} onChange={(e) => setProfile((p) => ({ ...p, avatarUrl: e.target.value }))} placeholder="https://…" /></label>
-            <label className="field"><span className="field-label">Year of birth (optional)</span>
-              <input className="input" inputMode="numeric" maxLength={4} value={profile.birthYear} placeholder="1998"
-                onChange={(e) => setProfile((p) => ({ ...p, birthYear: e.target.value.replace(/\D/g, '').slice(0, 4) }))} />
-              <span className="field-hint">Enter a four-digit year from 1900 through {new Date().getUTCFullYear()}, or leave blank. Used only for FIDE's junior coefficient; never shown publicly. This is <strong>not</strong> a verification step — your 18+ declaration belongs under the Verification tab.</span></label>
-            <button className="btn btn-primary" onClick={() => void saveProfile()} disabled={busy}>Save profile</button>
-            <hr />
-            <h3>Mobile-money details</h3>
-            <label className="field"><span className="field-label">Legal name</span><input className="input" value={mobileMoney.legalName} onChange={e=>setMobileMoney(v=>({...v,legalName:e.target.value}))} maxLength={120} /></label>
-            <label className="field"><span className="field-label">Mobile-money number</span><input className="input" type="tel" inputMode="tel" autoComplete="tel" aria-describedby="mobile-money-number-hint" value={mobileMoney.mobileMoneyNumber} onChange={e=>setMobileMoney(v=>({...v,mobileMoneyNumber:e.target.value}))} placeholder="+263771234567" maxLength={13} /><span className="field-hint" id="mobile-money-number-hint">Zimbabwe mobile numbers only: +2637 followed by 8 digits (for example, +263771234567).</span></label>
-            <label className="field"><span className="field-label">Preferred provider</span><select className="select" value={mobileMoney.provider} onChange={e=>setMobileMoney(v=>({...v,provider:e.target.value as 'ecocash'|'innbucks'}))}><option value="ecocash">EcoCash</option><option value="innbucks">InnBucks</option></select></label>
-            <button className="btn" onClick={()=>void saveMobileMoney()} disabled={busy}>Save mobile-money details</button>
-          </div>
-        </section>
-        <aside className="card"><h2 className="card-title">Verification</h2>
-          <div className="stack" style={{ gap: '.5rem' }}>
-            <div className="alert"><strong>Email:</strong> {user?.emailVerified ? 'verified' : 'not verified'}</div>
-            <div className="alert"><strong>18+ age check:</strong> {user?.ageVerified
-              ? 'verified by provider'
-              : eligibility.data?.verification.ageAttested ? 'declared (unverified)' : 'not verified'}</div>
-            <button className="btn btn-sm" disabled={busy} onClick={() => void sendVerificationEmail()}>Send verification email</button>
-            <p className="tiny muted" style={{ marginBottom: 0 }}>Real-money competitions require provider-verified 18+ status. A self-declared birth date is not sufficient.</p>
-            <hr />
-            {/* Sign-out must be reachable from Settings, not only from the header menu. */}
+      {tab === 'account' && <div className="split" id="account" role="tabpanel" aria-labelledby="settings-tab-account">
+        <div className="stack">
+          <section className="card"><div className="card-header"><h2 className="card-title">Profile</h2>
+            <span className={`pill ${emailVerified ? 'pill-success' : 'pill-accent'}`} data-testid="email-status">Email: {emailVerified ? 'verified' : 'unverified'}</span></div>
+            <div className="stack">
+              <label className="field"><span className="field-label">Display name</span><input className="input" value={profile.displayName} onChange={(e) => setProfile((p) => ({ ...p, displayName: e.target.value }))} maxLength={48} /></label>
+              <label className="field"><span className="field-label">Bio</span><textarea className="textarea" value={profile.bio} onChange={(e) => setProfile((p) => ({ ...p, bio: e.target.value }))} maxLength={500} /></label>
+              <label className="field"><span className="field-label">Avatar URL (optional)</span><input className="input" type="url" value={profile.avatarUrl} onChange={(e) => setProfile((p) => ({ ...p, avatarUrl: e.target.value }))} placeholder="https://…" /></label>
+              <label className="field"><span className="field-label">Year of birth (optional)</span>
+                <input className="input" inputMode="numeric" maxLength={4} value={profile.birthYear} placeholder="1998"
+                  onChange={(e) => setProfile((p) => ({ ...p, birthYear: e.target.value.replace(/\D/g, '').slice(0, 4) }))} />
+                <span className="field-hint">Four digits from 1900 through {new Date().getUTCFullYear()}, or blank. Used only for FIDE's junior coefficient and never shown publicly.</span></label>
+              <div className="row-wrap">
+                <button className="btn btn-primary" onClick={() => void saveProfile()} disabled={busy}>Save profile</button>
+                {!emailVerified && <button className="btn" onClick={() => void sendVerificationEmail()} disabled={busy}>Resend verification email</button>}
+              </div>
+            </div>
+          </section>
+
+          {railEnabled && <section className="card">
+            <details>
+              <summary className="small" style={{ cursor: 'pointer' }}>Mobile-money details (EcoCash / InnBucks)</summary>
+              <div className="stack" style={{ marginTop: '.75rem' }}>
+                <label className="field"><span className="field-label">Legal name</span><input className="input" value={mobileMoney.legalName} onChange={e=>setMobileMoney(v=>({...v,legalName:e.target.value}))} maxLength={120} /></label>
+                <label className="field"><span className="field-label">Mobile-money number</span><input className="input" type="tel" inputMode="tel" autoComplete="tel" aria-describedby="mobile-money-number-hint" value={mobileMoney.mobileMoneyNumber} onChange={e=>setMobileMoney(v=>({...v,mobileMoneyNumber:e.target.value}))} placeholder="+263771234567" maxLength={13} /><span className="field-hint" id="mobile-money-number-hint">Zimbabwe mobile numbers only: +2637 followed by 8 digits.</span></label>
+                <label className="field"><span className="field-label">Preferred provider</span><select className="select" value={mobileMoney.provider} onChange={e=>setMobileMoney(v=>({...v,provider:e.target.value as 'ecocash'|'innbucks'}))}><option value="ecocash">EcoCash</option><option value="innbucks">InnBucks</option></select></label>
+                <button className="btn" onClick={()=>void saveMobileMoney()} disabled={busy}>Save mobile-money details</button>
+              </div>
+            </details>
+          </section>}
+        </div>
+
+        <div className="stack">
+          <section className="card"><div className="card-header"><h2 className="card-title">Country, timezone &amp; currency</h2><span className="pill">Voluntary</span></div>
+            <div className="stack">
+              <label className="field"><span className="field-label">Country of residence</span>
+                <select className="select" value={international.country} onChange={(e) => setInternational((v) => ({ ...v, country: e.target.value, countryShared: e.target.value === 'ZZ' ? false : v.countryShared }))}>
+                  {countryOptions().map((option) => <option key={option.code} value={option.code}>{option.flag} {option.label}</option>)}
+                </select></label>
+              <label className="checkbox"><input type="checkbox" checked={international.countryShared} disabled={international.country === 'ZZ'} onChange={(e) => setInternational((v) => ({ ...v, countryShared: e.target.checked }))} /> Show my country flag publicly</label>
+              <label className="field"><span className="field-label">IANA timezone</span>
+                <input className="input" value={international.timezone} onChange={(e) => setInternational((v) => ({ ...v, timezone: e.target.value }))} placeholder={browserTimeZone()} />
+                <span className="field-hint">Current local time: {formatLocalDateTime(new Date(), international.timezone)}</span></label>
+              <label className="checkbox"><input type="checkbox" checked={international.timezoneShared} onChange={(e) => setInternational((v) => ({ ...v, timezoneShared: e.target.checked }))} /> Share my timezone with opponents</label>
+              <label className="field"><span className="field-label">Account currency</span>
+                <select className="select" value={international.accountCurrency} onChange={(e) => setInternational((v) => ({ ...v, accountCurrency: e.target.value }))}>
+                  <option value="USD">USD — US dollar</option>
+                </select>
+                <span className="field-hint">Display preference only. The ledger is denominated in USD cents; no silent conversion occurs.</span></label>
+              <button className="btn btn-primary" onClick={() => void saveInternational()} disabled={busy}>Save regional preferences</button>
+            </div>
+          </section>
+
+          <section className="card"><div className="card-header"><h2 className="card-title">Session</h2></div>
             <div className="spread">
-              <div className="min-w-0"><strong className="small">Session</strong>
-                <div className="tiny muted">Signed in as {user?.username}</div></div>
+              <div className="min-w-0"><strong className="small">Signed in as {user?.username}</strong>
+                <div className="tiny muted">Free chess stays available with or without a wallet.</div></div>
               <button className="btn btn-danger btn-sm" onClick={() => void signOut()}>Log out</button>
             </div>
-          </div>
-        </aside>
+          </section>
+        </div>
       </div>}
 
-      {tab === 'verification' && <div className="split" id="verification">
-        <section className="card">
-          <div className="card-header"><div>
-            <h2 className="card-title">Account checks</h2>
-            <p className="card-subtitle">Two things, both quick: confirm your email address, and tell us your date of birth. The date is recorded as a <strong>declaration</strong> — it is never treated as proof of identity or age, and no documents are collected here.</p>
-          </div></div>
-          {eligibility.isLoading&&<div className="small muted"><span className="loading"/> Checking verification status…</div>}
-          {eligibility.error&&<div className="alert alert-warning">Could not load your current eligibility status. <button className="btn btn-sm" onClick={()=>void eligibility.refetch()}>Retry</button></div>}
-          {eligibility.data && (
-            <VerificationPanel
-              steps={eligibility.data.verification}
-              money={eligibility.data.moneyMatches}
-              platform={eligibility.data.platform}
-              emailVerifiedFallback={Boolean(user?.emailVerified)}
-              ageVerifiedFallback={Boolean(user?.ageVerified)}
-              busy={busy}
-              onSendEmail={() => void sendVerificationEmail()}
-              onAttestAge={attestAge}
-              onRefresh={() => void eligibility.refetch()}
-            />
-          )}
-        </section>
-        <aside className="card"><h2 className="card-title">How this works</h2>
-          <p className="small soft">Your email address is confirmed with a one-time link. Your date of birth is checked against the platform threshold and stored as a declaration, which is what unlocks nothing on its own — free chess does not depend on it either way.</p>
-          <p className="small soft">A confirmed email and an 18+ age on record are the only account checks money matches ask for. Both are unlocked by the two rows on this page — there is no approval step to wait for. Paid play itself opens when the platform is switched into real-money mode.</p>
-          <Link className="btn" to="/support?topic=verification">Ask about verification</Link>
-          <p className="tiny muted">A support message does not verify anything by itself; only a recorded check does.</p>
-        </aside>
-      </div>}
-
-      {tab === 'security' && <div className="split">
+      {tab === 'security' && <div className="split" id="security" role="tabpanel" aria-labelledby="settings-tab-security">
         <div className="stack">
           <section className="card"><div className="card-header"><h2 className="card-title">Change password</h2></div>
             <div className="stack">
@@ -337,74 +341,40 @@ export function SettingsPage() {
           </section>
         </div>
         <aside className="card"><div className="card-header"><h2 className="card-title">Multi-factor authentication</h2><span className={`pill ${mfaEnabled ? 'pill-success' : 'pill-danger'}`}>{mfaEnabled ? 'Enabled' : 'Disabled'}</span></div>
-          {!mfaEnabled && !mfa && <div className="stack"><p className="small soft">{user?.role === 'admin' ? 'Required in production: set up an authenticator to unlock privileged administrator controls.' : 'Optional: add an authenticator to protect your sign-ins. This does not grant administrator access.'}</p><button className="btn btn-primary" onClick={() => void setupMfa()}>Set up MFA</button></div>}
+          {!mfaEnabled && !mfa && <div className="stack"><p className="small soft">{user?.role === 'admin' ? 'Required in production: set up an authenticator to unlock privileged administrator controls.' : 'Optional: add an authenticator to protect your sign-ins.'}</p><button className="btn btn-primary" onClick={() => void setupMfa()}>Set up MFA</button></div>}
           {mfa && <div className="stack"><div className="alert alert-warning"><strong>Save this secret securely.</strong> It is shown once and stored encrypted on the server.</div>
             <label className="field"><span className="field-label">Base32 secret</span><input className="input mono small" readOnly value={mfa.secret} /></label>
             <label className="field"><span className="field-label">otpauth URI</span><textarea className="textarea pgn-box mono" readOnly value={mfa.otpauthUrl} /></label>
             <label className="field"><span className="field-label">Six-digit code</span><input className="input mono" inputMode="numeric" maxLength={6} value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} /></label>
             <button className="btn btn-primary" onClick={() => void enableMfa()} disabled={mfaCode.length !== 6}>Verify and enable</button></div>}
-          {mfaEnabled && <div className="stack"><p className="small soft">{user?.role === 'admin' ? 'MFA is checked at sign-in and again for privileged administrator actions.' : 'MFA is checked when you sign in. Your account remains a standard player account.'}</p>
+          {mfaEnabled && <div className="stack"><p className="small soft">{user?.role === 'admin' ? 'MFA is checked at sign-in and again for privileged administrator actions.' : 'MFA is checked when you sign in.'}</p>
             <label className="field"><span className="field-label">Current MFA code</span><input className="input mono" inputMode="numeric" maxLength={6} value={mfaDisableCode} onChange={(e) => setMfaDisableCode(e.target.value)} /></label>
             <label className="field"><span className="field-label">Password</span><input className="input" type="password" value={mfaDisablePassword} onChange={(e) => setMfaDisablePassword(e.target.value)} /></label>
             <button className="btn btn-danger" onClick={() => void disableMfa()} disabled={mfaDisableCode.length !== 6 || !mfaDisablePassword}>Disable MFA</button></div>}
+          <hr />
+          <button className="btn btn-danger btn-block" onClick={() => void signOut()}>Log out</button>
         </aside>
       </div>}
 
-      {tab === 'preferences' && <div className="split">
+      {tab === 'board' && <div className="split" id="board" role="tabpanel" aria-labelledby="settings-tab-board">
         <section className="card"><h2 className="card-title">Appearance</h2><div className="stack">
           <div className="row-wrap"><button className="btn" aria-pressed={prefs.theme === 'dark'} onClick={() => prefs.setTheme('dark')}><Icon name="moon" size={16} /> Dark</button>
             <button className="btn" aria-pressed={prefs.theme === 'light'} onClick={() => prefs.setTheme('light')}><Icon name="sun" size={16} /> Light</button></div>
           <label className="field"><span className="field-label">Board theme</span><select className="select" value={prefs.boardTheme} onChange={(e) => prefs.set('boardTheme', e.target.value as typeof prefs.boardTheme)}>{BOARD_THEMES.map((theme) => <option key={theme.id} value={theme.id}>{theme.label}</option>)}</select></label>
           <label className="field"><span className="field-label">Piece theme</span><select className="select" value={prefs.pieceTheme} onChange={(e) => prefs.set('pieceTheme', e.target.value as typeof prefs.pieceTheme)}>{PIECE_THEMES.map((theme) => <option key={theme.id} value={theme.id}>{theme.label}</option>)}</select></label>
-          <Link className="btn btn-sm" to="/boards"><Icon name="board" size={16} /> Open the board studio — see every board and piece set</Link>
-
+          <Link className="btn btn-sm" to="/boards"><Icon name="board" size={16} /> Open the board studio</Link>
         </div></section>
         <aside className="card"><h2 className="card-title">Board behaviour</h2><div className="stack" style={{ gap: '.7rem' }}>
           <label className="checkbox"><input type="checkbox" checked={prefs.showCoordinates} onChange={(e) => prefs.set('showCoordinates', e.target.checked)} /> Show coordinates</label>
           <label className="checkbox"><input type="checkbox" checked={prefs.showLegalMoves} onChange={(e) => prefs.set('showLegalMoves', e.target.checked)} /> Highlight legal moves</label>
           <label className="checkbox"><input type="checkbox" checked={prefs.animations && !prefs.reducedMotion} disabled={prefs.reducedMotion} onChange={(e) => prefs.set('animations', e.target.checked)} /> Piece animations {prefs.reducedMotion && <span className="tiny muted">(disabled by reduced motion)</span>}</label>
-          <label className="checkbox"><input type="checkbox" checked={prefs.sound} onChange={(e) => prefs.set('sound', e.target.checked)} /> Move sound preference (stored only)</label>
+          <label className="checkbox"><input type="checkbox" checked={prefs.sound} onChange={(e) => prefs.set('sound', e.target.checked)} /> Move sound</label>
+          <label className="checkbox"><input type="checkbox" checked={prefs.premoves} onChange={(e) => prefs.set('premoves', e.target.checked)} /> Allow premoves in live games</label>
           <p className="tiny muted" style={{ marginBottom: 0 }}>Preferences are stored locally in this browser. The server remains authoritative for game state.</p>
         </div></aside>
       </div>}
 
-      {tab === 'international' && <div className="split" id="international">
-        <section className="card">
-          <div className="card-header"><h2 className="card-title">Country, timezone &amp; currency</h2><span className="pill">Voluntary</span></div>
-          <div className="stack">
-            <label className="field"><span className="field-label">Country of residence</span>
-              <select className="select" value={international.country} onChange={(e) => setInternational((v) => ({ ...v, country: e.target.value, countryShared: e.target.value === 'ZZ' ? false : v.countryShared }))}>
-                {countryOptions().map((option) => <option key={option.code} value={option.code}>{option.flag} {option.label}</option>)}
-              </select>
-              <span className="field-hint">This is never used alone to approve real-money play.</span></label>
-            <label className="checkbox"><input type="checkbox" checked={international.countryShared} disabled={international.country === 'ZZ'} onChange={(e) => setInternational((v) => ({ ...v, countryShared: e.target.checked }))} /> Show my country flag publicly</label>
-            <label className="field"><span className="field-label">IANA timezone</span>
-              <input className="input" value={international.timezone} onChange={(e) => setInternational((v) => ({ ...v, timezone: e.target.value }))} placeholder={browserTimeZone()} />
-              <span className="field-hint">Current local time: {formatLocalDateTime(new Date(), international.timezone)}</span></label>
-            <label className="checkbox"><input type="checkbox" checked={international.timezoneShared} onChange={(e) => setInternational((v) => ({ ...v, timezoneShared: e.target.checked }))} /> Share my timezone with opponents</label>
-            <label className="field"><span className="field-label">Account currency</span>
-              <select className="select" value={international.accountCurrency} onChange={(e) => setInternational((v) => ({ ...v, accountCurrency: e.target.value }))}>
-                <option value="USD">USD — US dollar</option>
-              </select>
-              <span className="field-hint">Display preference only. The financial ledger is denominated in USD cents; no silent conversion occurs.</span></label>
-            <button className="btn btn-primary" onClick={() => void saveInternational()} disabled={busy}>Save international preferences</button>
-          </div>
-        </section>
-        <aside className="card">
-          <h2 className="card-title">Eligibility status</h2>
-          {eligibility.isLoading && <span className="loading" />}
-          {eligibility.data && <div className="stack">
-            <div className={`alert ${eligibility.data.freePlay.allowed ? 'alert-success' : 'alert-danger'}`}><strong>Free play:</strong> {eligibility.data.freePlay.allowed ? 'available internationally' : eligibility.data.freePlay.reason}</div>
-            <div className={`alert ${eligibility.data.moneyMatches.allowed ? 'alert-success' : 'alert-warning'}`}><strong>Money matches:</strong> {eligibility.data.moneyMatches.allowed ? 'eligible when platform mode is authorised' : 'restricted'}</div>
-            <div className="small soft">Policy: {eligibility.data.policy.label} ({eligibility.data.policyCode})</div>
-            <div className="small soft">Permitted types: {eligibility.data.moneyMatches.permittedTypes.join(', ') || 'none'}</div>
-            <div className="small soft">Approved providers: {eligibility.data.moneyMatches.allowedProviders.join(', ') || 'none'}</div>
-            {!eligibility.data.moneyMatches.allowed && <ul className="tiny muted">{eligibility.data.moneyMatches.blockers.slice(0, 6).map((b) => <li key={b}>{b}</li>)}</ul>}
-          </div>}
-        </aside>
-      </div>}
-
-      {tab === 'responsible' && <div className="split" id="responsible">
+      {tab === 'limits' && <div className="split" id="limits" role="tabpanel" aria-labelledby="settings-tab-limits">
         <div className="stack">
           <section className="card"><div className="card-header"><h2 className="card-title">Server-enforced limits</h2></div>
             <div className="grid-2">
@@ -412,7 +382,7 @@ export function SettingsPage() {
               <label className="field"><span className="field-label">Daily stake limit (USD)</span><input className="input" type="number" min="0" step="1" value={limits.stake} onChange={(e) => setLimits((l) => ({ ...l, stake: e.target.value }))} placeholder="No limit" /></label>
             </div>
             <button className="btn btn-primary" style={{ marginTop: '.75rem' }} onClick={() => void saveLimits()} disabled={busy}>Save limits</button>
-            <p className="tiny muted" style={{ marginBottom: 0, marginTop: '.6rem' }}>Leave a field empty to remove that limit. Lowering a limit is immediate; increasing one should be reviewed after a cooling-off period in a licensed deployment.</p>
+            <p className="tiny muted" style={{ marginBottom: 0, marginTop: '.6rem' }}>Leave a field empty to remove that limit. Lowering a limit is immediate.</p>
           </section>
           <section className="card"><div className="card-header"><h2 className="card-title">Active restrictions</h2></div>
             {restrictions.data?.items.length === 0 && <p className="small muted">No active restrictions.</p>}
@@ -420,24 +390,24 @@ export function SettingsPage() {
               <strong>{String(item.type).replaceAll('_', ' ')}</strong><div className="tiny muted">Value: {item.value_cents === null ? 'n/a' : `$${(Number(item.value_cents) / 100).toFixed(2)}`} · Expires: {item.expires_at ? new Date(String(item.expires_at)).toLocaleDateString() : 'no expiry'}</div>
             </div>)}
           </section>
+          <section className="card"><div className="card-header"><h2 className="card-title">Platform status</h2><Link className="btn btn-sm" to="/legal">Legal &amp; compliance</Link></div>
+            <div className="stack" style={{ gap: '.5rem' }}>
+              <div className={`alert ${status.data?.realMoneyEnabled ? 'alert-danger' : 'alert-success'}`}><strong>{status.data?.realMoneyEnabled ? 'Authorised real-money mode' : 'Real money disabled'}</strong><div className="small">{status.data?.legalNotice}</div></div>
+              <div className="row-wrap">
+                <span className="pill">Mode {status.data?.mode ?? '—'}</span>
+                <span className="pill">Fee {status.data ? `${status.data.feeBps / 100}%` : '—'}</span>
+                <span className="pill">Engine {status.data?.engine?.available ? 'available' : 'unavailable'}</span>
+              </div>
+            </div>
+          </section>
         </div>
         <aside className="card"><h2 className="card-title">Self-exclusion</h2>
           <p className="small soft">Activating self-exclusion suspends your account, revokes all sessions and blocks competitions for a 180-day cooling-off period. This action is not reversible from the browser.</p>
           <label className="field"><span className="field-label">Reason (private, audited)</span><textarea className="textarea" value={excludeReason} onChange={(e) => setExcludeReason(e.target.value)} minLength={8} /></label>
           <button className="btn btn-danger btn-block" style={{ marginTop: '.75rem' }} onClick={() => setConfirmExclude(true)} disabled={excludeReason.trim().length < 8}>Activate self-exclusion</button>
+          <hr />
+          <p className="small soft" style={{ marginBottom: 0 }}>Read the <Link to="/legal">legal and responsible-play notice</Link> for limits, disputes and how paid play would be authorised.</p>
         </aside>
-      </div>}
-
-      {tab === 'compliance' && <div className="split">
-        <section className="card"><h2 className="card-title">Platform compliance status</h2>
-          <div className="stack" style={{ gap: '.6rem' }}>
-            <div className={`alert ${status.data?.realMoneyEnabled ? 'alert-danger' : 'alert-success'}`}><strong>{status.data?.realMoneyEnabled ? 'Authorised real-money mode' : 'Real money disabled'}</strong><div className="small">{status.data?.legalNotice}</div></div>
-            <div className="stat-grid"><div className="stat"><div className="stat-label">Mode</div><div className="stat-value" style={{ fontSize: '1.2rem' }}>{status.data?.mode ?? '—'}</div></div>
-              <div className="stat"><div className="stat-label">Fee</div><div className="stat-value" style={{ fontSize: '1.2rem' }}>{status.data ? `${status.data.feeBps / 100}%` : '—'}</div></div>
-              <div className="stat"><div className="stat-label">Engine</div><div className="stat-value" style={{ fontSize: '1.2rem' }}>{status.data?.engine.available ? 'Available' : 'Unavailable'}</div></div></div>
-            {!!status.data?.realMoneyBlockers.length && <div className="alert alert-warning"><strong>Activation prerequisites:</strong><ul className="small" style={{ margin: '.4rem 0 0' }}>{status.data.realMoneyBlockers.map((blocker) => <li key={blocker}>{blocker}</li>)}</ul></div>}
-          </div>
-        </section>
       </div>}
 
       <ConfirmDialog open={confirmExclude} onClose={() => setConfirmExclude(false)} onConfirm={selfExclude}

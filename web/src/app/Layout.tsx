@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { useQuery } from '@tanstack/react-query';
 import type { NotificationView, PlatformStatus } from '@shared/contracts';
 import { api } from '../lib/api';
+import { summarizeMode } from '../lib/platformMode';
 import { useAuth } from './AuthProvider';
 import { useToast } from './ToastProvider';
 import { usePreferences } from './ThemeProvider';
@@ -41,18 +42,12 @@ function StatusBanner() {
     try { return window.localStorage.getItem(BANNER_DISMISSED_KEY) === '1'; } catch { return false; }
   });
   if (!data || dismissed) return null;
-  const message = data.mode === 'test'
-    ? 'Internal test mode — test credits have no cash value.'
-    : data.realMoneyEnabled
-      ? 'Authorised real-money mode — 18+ verified players only.'
-      : 'Free chess only. Paid competitions stay disabled until legal, age and payment approvals are verified.';
+  const mode = summarizeMode(data);
   return (
-    <div className="status-banner">
+    <div className="status-banner" data-mode={mode.key}>
       <div className="container status-banner-inner">
-        <span className={`pill ${data.mode === 'test' ? 'pill-accent' : data.realMoneyEnabled ? 'pill-danger' : 'pill-teal'}`}>
-          {data.mode === 'test' ? 'Internal test' : data.realMoneyEnabled ? 'Real money' : 'Free chess'}
-        </span>
-        <span className="status-banner-message">{message}</span>
+        <span className={`pill ${mode.tone}`}>{mode.label}</span>
+        <span className="status-banner-message">{mode.message}</span>
         <Link to="/legal#compliance" className="small">Compliance details</Link>
         <button className="status-banner-close" type="button" aria-label="Dismiss compliance notice"
           onClick={() => {

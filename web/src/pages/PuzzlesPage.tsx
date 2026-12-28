@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Chess, type Square } from 'chess.js';
 import { api, errorMessage } from '../lib/api';
@@ -58,6 +59,13 @@ export function PuzzlesPage() {
   const profile = useQuery({
     queryKey: ['puzzle-profile', user?.username],
     queryFn: () => api<{ user: { puzzleRating: number; gamesPlayed: number } }>(`/users/${encodeURIComponent(user!.username)}/profile`),
+    enabled: !!user,
+  });
+  // Solved count and the current correct-answer streak, straight from persisted
+  // puzzle_attempts. Nothing here is a client-side invention.
+  const stats = useQuery({
+    queryKey: ['puzzle-stats', user?.username],
+    queryFn: () => api<{ solved: number; attempted: number; streak: number }>('/puzzles/me/stats'),
     enabled: !!user,
   });
 
@@ -196,6 +204,7 @@ export function PuzzlesPage() {
           setFeedback({ correct: result.correct, delta: result.ratingDelta, solution: result.solution });
           void profile.refetch();
           void puzzles.refetch();
+          void stats.refetch();
         } catch (error) {
           if (!cancelled) setFeedback({ correct: true, delta: 0, note: errorMessage(error) });
         }
@@ -216,10 +225,9 @@ export function PuzzlesPage() {
     <div className="container">
       <BoardToolbar title="Puzzles"
         description="Server-verified positions from the Lichess open puzzle set (CC0) plus original compositions. Puzzle ratings come from your persisted attempts."
-        meta={<span className="pill pill-teal">Puzzle rating {profile.data?.user.puzzleRating ?? (user ? '—' : 'Sign in')}</span>}
-        actions={active ? (
-          <span className="pill" title={`Puzzle id ${active.id}`}>{heading}</span>
-        ) : undefined} />
+        meta={user
+          ? <span className="pill pill-teal">Puzzle rating {profile.data?.user.puzzleRating ?? '—'}</span>
+          : <span className="pill pill-teal">Puzzle rating · <Link to="/auth">Sign in</Link></span>} />
       <div className="split">
         <div className="stack">
           <div className="chip-row" role="group" aria-label="Puzzle theme filter">
@@ -266,6 +274,16 @@ export function PuzzlesPage() {
           </>}
         </div>
         <div className="sidebar">
+          <section className="card" data-testid="puzzle-stats">
+            <div className="card-header"><h2 className="card-title">Your practice</h2>{user && <span className="pill">Live from attempts</span>}</div>
+            {user
+              ? <div className="stat-grid">
+                  <div className="stat"><div className="stat-label">Solved</div><div className="stat-value" style={{ fontSize: '1.3rem' }}>{stats.data ? stats.data.solved : '—'}</div></div>
+                  <div className="stat"><div className="stat-label">Streak</div><div className="stat-value" style={{ fontSize: '1.3rem' }}>{stats.data ? stats.data.streak : '—'}</div></div>
+                  <div className="stat"><div className="stat-label">Attempts</div><div className="stat-value" style={{ fontSize: '1.3rem' }}>{stats.data ? stats.data.attempted : '—'}</div></div>
+                </div>
+              : <p className="small muted" style={{ margin: 0 }}>Sign in to keep a solved count and a streak — attempts are stored against your account, never in the browser.</p>}
+          </section>
           <section className="card">
             <h2 className="card-title">How ratings work</h2>
             <p className="small soft">Every move is checked against the stored solution as you play it, and the board answers for the opponent. Mate puzzles also require the mate. A completed line adds 8 rating points and the next puzzle follows automatically.</p>

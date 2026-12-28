@@ -6,6 +6,7 @@ import {
   type ChallengeView, type PlatformStatus, type TimeControl,
 } from '@shared/contracts';
 import { api, errorMessage } from '../lib/api';
+import { summarizeMode } from '../lib/platformMode';
 import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
 import { Modal } from '../components/Modal';
@@ -127,6 +128,8 @@ export function PlayPage() {
 
   const status = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
   const competitionsEnabled = !!status.data?.competitionsEnabled;
+  // The lobby reads the same /status flags as the banner, the wallet and the legal page.
+  const platformMode = summarizeMode(status.data);
   const demoLedgerAvailable = status.data?.mode === 'test';
   // Selecting Free clears any stake: a "free" game that quietly reserved funds
   // would be the worst possible surprise.
@@ -293,10 +296,14 @@ export function PlayPage() {
 
       {/* The three modes are a lens on the same server, not three products. */}
       <section className="card play-mode-card">
+        <div className="spread" style={{ marginBottom: '.5rem', flexWrap: 'wrap', gap: '.4rem' }}>
+          <span className={`pill ${platformMode.tone}`} title={platformMode.message}>{platformMode.label}</span>
+          <span className="tiny muted">{platformMode.message}</span>
+        </div>
         <div className="segmented" role="group" aria-label="Play mode">
           {([
             { key: 'free', label: 'Free' },
-            { key: 'demo', label: 'Practice Stakes (Demo)' },
+            { key: 'demo', label: 'Practice' },
             { key: 'real', label: 'Real Money' },
           ] as const).map((item) => (
             <button key={item.key} type="button" aria-pressed={playMode === item.key} onClick={() => setPlayMode(item.key)}>

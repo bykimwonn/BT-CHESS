@@ -97,13 +97,35 @@ jobs:
           fi
           ls -lh /tmp/lichess_db_puzzle.csv.zst
 
+      # Node's zstd stream chokes on the archive ("Unknown frame descriptor") even
+      # though libzstd reads it fine, so decompress with the reference CLI and let
+      # the importer read plain CSV. The CLI is part of ubuntu-latest.
+      - name: Decompress the dump
+        run: |
+          set +e
+          zstd -d -q -f -c /tmp/lichess_db_puzzle.csv.zst > /tmp/lichess_db_puzzle.csv
+          status=$?
+          size=$(stat -c%s /tmp/lichess_db_puzzle.csv 2>/dev/null || echo 0)
+          header=$(head -1 /tmp/lichess_db_puzzle.csv | cut -c1-60)
+          echo "zstd=$status csv_bytes=$size"
+          echo "header: $header"
+          if [ "$status" -ne 0 ] || [ "$size" -lt 100000000 ]; then
+            echo "::error::zstd CLI decompression failed (status=$status bytes=$size header=$header)"
+            head -c 24 /tmp/lichess_db_puzzle.csv.zst | od -An -tx1 | sed 's/^/::error:: first bytes:/'
+            exit 1
+          fi
+          case "$header" in
+            PuzzleId,*) ;;
+            *) echo "::error::decompressed dump does not start with the puzzle CSV header: $header"; exit 1 ;;
+          esac
+
       - name: Import curated puzzles
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
           set +e
           npx tsx scripts/import-lichess-puzzles.ts \
-            --file /tmp/lichess_db_puzzle.csv.zst \
+            --file /tmp/lichess_db_puzzle.csv \
             --target "${{ inputs.target || '4000' }}" \
             ${{ inputs.dry_run && '--dry-run' || '' }} 2>&1 | tee /tmp/import.log
           status=${PIPESTATUS[0]}

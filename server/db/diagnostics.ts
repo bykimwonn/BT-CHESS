@@ -107,6 +107,14 @@ export interface DatabaseTarget {
   warnings: string[];
 }
 
+function decodeSafe(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 function isSupabaseHost(hostname: string): boolean {
   return hostname.endsWith('.supabase.co') || hostname.endsWith('.supabase.com') || hostname.endsWith('.pooler.supabase.com');
 }
@@ -141,6 +149,22 @@ export function describeDatabaseTarget(url: string): DatabaseTarget {
     return { host: 'unparseable', user: '', ssl, database: '', warnings };
   }
 
+  // A connection string is copied, never typed. A database or role containing
+  // spaces, punctuation or prose means the dashboard value swallowed pasted text
+  // (a real Render deploy had `db=postgres.  Is that correct structure`), and no
+  // amount of retrying will make that authenticate.
+  if (/[\s]/.test(url) || /[\s]/.test(decodeSafe(database)) || /[\s]/.test(decodeSafe(user))) {
+    warnings.push('DATABASE_URL contains spaces. The value includes pasted text; copy the whole URI from the provider instead of retyping or appending to it.');
+  }
+  if (!/^[A-Za-z_][A-Za-z0-9_$]*$/.test(database)) {
+    warnings.push(
+      `The database name in DATABASE_URL is "${database}", which is not a real database name. It looks like pasted prose; the name should be exactly "postgres" (or whatever the provider shows).`,
+    );
+  }
+  if (user && !/^[A-Za-z0-9_.-]+$/.test(user)) {
+    warnings.push(`The user in DATABASE_URL is "${user}", which contains characters a role name cannot have.`);
+  }
+
   const isPooler = hostname.includes('pooler.supabase.com') || port === '6543';
   if (isPooler) {
     if (!user.includes('.')) {
@@ -148,9 +172,11 @@ export function describeDatabaseTarget(url: string): DatabaseTarget {
         `DATABASE_URL uses the pooler host (${hostname}:${port}) with the bare user "${user}". Supabase pooler requires "${user}.<project-ref>".`,
       );
     }
-    warnings.push(
-      `Pooler host on port ${port}: use port 5432 (session mode) for migrations and a long-lived server; port 6543 (transaction mode) cannot hold prepared statements across requests.`,
-    );
+    if (port !== '5432') {
+      warnings.push(
+        `Pooler host on port ${port}: use port 5432 (session mode) for migrations and a long-lived server; port 6543 (transaction mode) cannot hold prepared statements across requests.`,
+      );
+    }
   }
   if (isSupabaseHost(hostname) && !ssl) {
     warnings.push(`DATABASE_URL points at ${hostname} without sslmode=require, so TLS will not be enabled.`);

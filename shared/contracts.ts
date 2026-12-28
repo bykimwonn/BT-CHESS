@@ -285,6 +285,9 @@ export interface EligibilityView {
   verification: {
     emailVerified: boolean;
     ageVerified: boolean;
+    /** A declared date of birth that the server checked against the threshold. Not a verified check. */
+    ageAttested: boolean;
+    ageAttestedAt: string | null;
     identityVerified: boolean;
     jurisdictionVerified: boolean;
     locationVerified: boolean;

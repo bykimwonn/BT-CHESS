@@ -52,7 +52,9 @@ export function kycSettings(): KycSettings {
   const workflowId = text(process.env.KYC_WORKFLOW_ID) || text(process.env.DIDIT_WORKFLOW_ID);
   const sessionUrl = text(process.env.KYC_SESSION_URL)
     || (provider === 'didit' ? DIDIT_SESSION_URL : '');
-  const webhookSecret = text(process.env.KYC_WEBHOOK_SECRET);
+  // Didit documents its variable as DIDIT_WEBHOOK_SECRET; accept that spelling too
+  // so an operator following the vendor's quick start is not silently unconfigured.
+  const webhookSecret = text(process.env.KYC_WEBHOOK_SECRET) || text(process.env.DIDIT_WEBHOOK_SECRET);
   const threshold = Number(text(process.env.KYC_AGE_THRESHOLD));
   const ageThreshold = Number.isFinite(threshold) && threshold >= 13 ? Math.trunc(threshold) : 18;
   const authScheme = text(process.env.KYC_AUTH_SCHEME);

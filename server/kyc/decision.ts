@@ -29,6 +29,10 @@ const USER_KEYS = ['vendor_data', 'vendor_id', 'client_reference', 'external_id'
 const STATUS_KEYS = ['status', 'result', 'outcome', 'decision_status', 'verification_status'];
 const DOB_KEYS = ['date_of_birth', 'dob', 'birth_date', 'birthdate', 'birth_day'];
 const AGE_BOOLEAN_KEYS = ['age_verified', 'age_over_18', 'over_18', 'is_adult', 'adult', 'age_check_passed'];
+// Age-estimation steps (a selfie check with no document) report a number rather
+// than a date of birth, so the number is honoured too. Document steps still win:
+// a date of birth is the stronger signal and is checked first.
+const AGE_VALUE_KEYS = ['age', 'estimated_age', 'age_estimate', 'age_estimation'];
 const IDENTITY_BOOLEAN_KEYS = ['identity_verified', 'id_verified', 'document_verified', 'identity_check_passed'];
 const JURISDICTION_KEYS = ['country_code', 'issuing_country', 'country', 'nationality', 'iso_country', 'document_country'];
 
@@ -78,6 +82,17 @@ const asBoolean = (value: unknown): boolean | null => {
   if (['1', 'true', 'yes', 'y', 'approved', 'verified', 'passed', 'pass', 'ok', 'success', 'match'].includes(text)) return true;
   if (['0', 'false', 'no', 'n', 'declined', 'rejected', 'failed', 'fail', 'mismatch', 'error'].includes(text)) return false;
   return null;
+};
+
+const asAge = (value: unknown): number | null => {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 && value <= 120 ? Math.trunc(value) : null;
+  }
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  if (!/^\d{1,3}(\.\d+)?$/.test(text)) return null;
+  const age = Math.trunc(Number(text));
+  return age >= 0 && age <= 120 ? age : null;
 };
 
 const normaliseStatus = (value: unknown): ProviderDecisionStatus => {
@@ -142,6 +157,7 @@ export function normalizeProviderDecision(body: unknown, options: NormaliseOptio
   if (identityFlag === null && identityVerified) notes.push('identity_inferred_from_approved_id_check');
 
   const explicitAge = asBoolean(deepFind(body, AGE_BOOLEAN_KEYS));
+  const reportedAge = asAge(deepFind(body, AGE_VALUE_KEYS));
   let ageVerified = false;
   if (approved) {
     if (explicitAge !== null) {
@@ -151,6 +167,12 @@ export function normalizeProviderDecision(body: unknown, options: NormaliseOptio
       const age = ageOn(dateOfBirth, options.now) ?? -1;
       ageVerified = age >= options.ageThreshold;
       if (!ageVerified) notes.push(`date_of_birth_below_${options.ageThreshold}`);
+    } else if (reportedAge !== null) {
+      // No date of birth, but the provider stated an age (age estimation).
+      // Our threshold is applied to the provider's number, never theirs.
+      ageVerified = reportedAge >= options.ageThreshold;
+      if (ageVerified) notes.push('age_from_provider_estimate');
+      else notes.push(`provider_estimated_age_below_${options.ageThreshold}`);
     } else if (options.trustIdForAge && identityVerified) {
       ageVerified = true;
       notes.push('age_from_approved_id_document');

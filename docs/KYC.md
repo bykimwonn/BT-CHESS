@@ -11,6 +11,37 @@ comes from one of two authenticated sources, both of which write the same column
 No player-facing endpoint can set `age_verified`, `identity_verified`,
 `eligibility_jurisdiction` or `location_verified_at`.
 
+## Running on zero budget
+
+Nothing about playing free chess depends on a vendor being funded or on an
+operator being awake. The zero-cost ladder, cheapest first:
+
+| Option | Cost | What it proves | When to use |
+| --- | --- | --- | --- |
+| **Free play, no check at all** | $0 | Nothing — it is not a verification | Always. `free_play_allowed` on the jurisdiction policy is the only gate; no age or ID column is read. |
+| **Self-declared date of birth** (`POST /api/me/age-attestation`) | $0 forever | A plausible date of birth that the *server* checked against `KYC_AGE_THRESHOLD` | Default for players while no provider is connected. Shows as **Declared**, never **Verified**. |
+| **Vendor sandbox key** (`sk_test_…`) | $0 | That the integration works end to end | Building and testing the provider path. Test sessions only — they cannot verify a real player. |
+| **Vendor free credit** (e.g. Didit's monthly credit) | $0 up to the credit, then per check | A real hosted KYC decision | First real players, while the credit lasts. Requires an organisation the vendor grants credit to. |
+| Paid per-check vendor | per check | Full hosted KYC | Only once money features are switched on and revenue covers it. |
+
+The point of the declaration row is that a deployment without a provider is not a
+dead end: the player gets an instant answer, the operator is never a queue, and
+the words "verified" and "declared" stay strictly separate.
+
+### Age declaration (migration `012_age_attestation.sql`)
+
+`POST /api/me/age-attestation` with `{ "birthDate": "1996-03-14", "confirmed": true }`.
+
+- Requires an active account **and** a verified email address — that is what makes the
+  declaration attributable to somebody.
+- The date must be a real ISO date in the past with a plausible age (≤ 120); the derived age
+  must meet `KYC_AGE_THRESHOLD`, otherwise the request is refused instead of being stored.
+- Writes `users.age_attested_at` and `users.birth_date_attested` and an
+  `eligibility.age_attested` audit event. It writes **no** verified flag, so
+  `age_verified`, `identity_verified`, jurisdiction and location rules keep their meaning
+  and real-money eligibility is unchanged.
+- Refused when `age_verified` is already true (a provider record outranks a declaration).
+
 ## Flow
 
 1. The player opens **Settings → Verification** and presses **Verify age and identity now**.
@@ -32,7 +63,7 @@ No player-facing endpoint can set `age_verified`, `identity_verified`,
 | `KYC_API_KEY` (or `DIDIT_API_KEY`) | Provider API key used to create sessions. |
 | `KYC_WORKFLOW_ID` (or `DIDIT_WORKFLOW_ID`) | Required for `didit`; the configured verification flow. |
 | `KYC_SESSION_URL` | Session-creation endpoint. Defaults to `https://verification.didit.me/v3/session/` for `didit`; required for `generic`. |
-| `KYC_WEBHOOK_SECRET` | Shared secret for the webhook HMAC. **Required** — without it every webhook is rejected. |
+| `KYC_WEBHOOK_SECRET` (or `DIDIT_WEBHOOK_SECRET`) | Shared secret for the webhook HMAC. Required for webhook delivery — without it the endpoint refuses every delivery, and approvals arrive by polling instead. |
 | `KYC_AUTH_HEADER` | Auth header for session creation (default `x-api-key`). |
 | `KYC_AUTH_SCHEME` | Optional scheme prefix (`Bearer`, or `none` for a raw key). |
 | `KYC_AGE_THRESHOLD` | Age threshold applied to the verified date of birth (default 18, minimum 13). |
@@ -88,7 +119,11 @@ Rules:
 
 - **Age** is calculated here from `date_of_birth` against `KYC_AGE_THRESHOLD`, so a date of birth
   below the threshold is never marked 18+. An explicit provider age signal wins over derivation.
-  Without either, age stays unverified and `age_signal_missing` is recorded.
+  Precedence: explicit boolean (`age_over_18`, `is_adult`, …) → `date_of_birth` → a provider-reported
+  number (`age`, `estimated_age`, …) → `KYC_TRUST_ID_FOR_AGE`. The numeric path is what makes a cheap
+  age-estimation workflow usable: the operator's threshold is applied to the provider's number, never
+  the vendor's own. If no signal exists at all, age stays unverified and `age_signal_missing` is
+  recorded instead of being assumed.
 - **Identity** is verified by an explicit identity flag, an approved document status, or the
   presence of document fields in an approved decision.
 - **Jurisdiction** must be an ISO-3166 alpha-2 code. An approved identity decision that states a
@@ -112,7 +147,7 @@ Rules:
   `session_id`, `url` and `session_token`. Open `url` as provided.
 - Register the webhook destination in the Didit console (**API & Webhooks**) with
   `webhook_version: "v3"` and the `status.updated` event, and store the returned
-  `secret_shared_key` as `KYC_WEBHOOK_SECRET`.
+  `secret_shared_key` as `KYC_WEBHOOK_SECRET` (the vendor calls it `DIDIT_WEBHOOK_SECRET`; either name is read).
 - The hosted `callback` URL must be on the application's allowed domains in the console.
 - Didit declines sessions outside the **minimum/maximum age** configured per issuing country in
   the workflow. If your workflow enforces the age rule and the payload carries no date of birth,

@@ -174,14 +174,14 @@ test('KYC settings report exactly which variables are missing', () => {
     const partial = kycSettings();
     assert.equal(partial.configured, false);
     assert.ok(partial.missing.some((item) => item.includes('KYC_API_KEY')));
-    assert.ok(partial.missing.some((item) => item.includes('KYC_WEBHOOK_SECRET')));
     assert.ok(partial.missing.some((item) => item.includes('KYC_WORKFLOW_ID')));
 
     process.env.KYC_API_KEY = 'key';
     process.env.KYC_WORKFLOW_ID = 'wf';
-    process.env.KYC_WEBHOOK_SECRET = 'secret';
     const ready = kycSettings();
-    assert.equal(ready.configured, true);
+    assert.equal(ready.configured, true, 'a session can start without a webhook secret');
+    process.env.KYC_WEBHOOK_SECRET = 'secret';
+    assert.equal(kycSettings().webhookConfigured, true);
     assert.equal(ready.sessionUrl, 'https://verification.didit.me/v3/session/');
     assert.equal(ready.ageThreshold, 18);
 

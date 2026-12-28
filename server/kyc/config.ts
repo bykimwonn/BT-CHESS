@@ -24,6 +24,14 @@ export interface KycSettings {
   workflowId: string;
   sessionUrl: string;
   webhookSecret: string;
+  /**
+   * True when a signing secret exists. It is deliberately *not* part of
+   * `configured`: without a secret the webhook refuses deliveries, but sessions
+   * still start and the reconciliation poller still applies the vendor's
+   * decision. Treating it as mandatory meant a player could not begin a check at
+   * all until the operator had created a webhook endpoint in the vendor console.
+   */
+  webhookConfigured: boolean;
   authHeader: string;
   authScheme: string;
   ageThreshold: number;
@@ -69,10 +77,10 @@ export function kycSettings(): KycSettings {
   } else {
     if (!apiKey) missing.push('KYC_API_KEY (or DIDIT_API_KEY)');
     if (!sessionUrl) missing.push('KYC_SESSION_URL');
-    if (!webhookSecret) missing.push('KYC_WEBHOOK_SECRET');
     // A workflow id is how hosted vendors bind the check to a configured flow.
     // Generic vendors may describe everything in the session URL instead.
     if (provider === 'didit' && !workflowId) missing.push('KYC_WORKFLOW_ID (or DIDIT_WORKFLOW_ID)');
+    // KYC_WEBHOOK_SECRET is intentionally absent: see `webhookConfigured`.
   }
 
   return {
@@ -82,6 +90,7 @@ export function kycSettings(): KycSettings {
     workflowId,
     sessionUrl,
     webhookSecret,
+    webhookConfigured: provider !== 'disabled' && Boolean(webhookSecret),
     authHeader: text(process.env.KYC_AUTH_HEADER) || 'x-api-key',
     authScheme: authScheme === 'none' ? '' : authScheme,
     ageThreshold,

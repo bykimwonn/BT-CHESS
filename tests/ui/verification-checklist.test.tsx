@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import type { EligibilityView, PublicUser } from '@shared/contracts';
@@ -33,6 +33,8 @@ function eligibility(overrides: Partial<EligibilityView['verification']>, realMo
       locationVerified: false,
       providerConfigured: false,
       pending: false,
+      ageAttested: false,
+      ageAttestedAt: null,
       ...overrides,
     },
     platform: { mode: realMoneyEnabled ? 'real' : 'free', realMoneyEnabled, competitionsEnabled: false },
@@ -71,64 +73,67 @@ function renderVerification(view: EligibilityView) {
 afterEach(() => { vi.unstubAllGlobals(); queryClient.clear(); });
 
 describe('verification checklist', () => {
-  it('turns blockers into per-step status and names the single next step', async () => {
+  /**
+   * The panel was reduced to what this deployment can actually do: confirm an
+   * email address, and ask for a date of birth as a *declaration*. Document,
+   * jurisdiction and location checks are gone from the UI because every attempt
+   * to run them dead-ended in a provider error — and money stays blocked
+   * server-side regardless, so nothing is lost.
+   */
+  it('shows exactly two checks and names email as the next step while it is unconfirmed', async () => {
     renderVerification(eligibility({ emailVerified: false }, false, [
       'Paid competitions are disabled until legal and provider approval is verified.',
       'Provider-verified 18+ age check is required.',
-      'Identity verification is required.',
     ]));
     expect(await screen.findByText(/Next step/i)).toBeTruthy();
-    expect(screen.getAllByText('Age check (18+)').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Not yet recorded').length).toBe(5);
     expect(screen.getAllByText('Email address').length).toBeGreaterThan(0);
-    // Both the "next step" shortcut and the email row itself send the mail.
-    expect(screen.getAllByRole('button', { name: /Send verification email/i }).length).toBeGreaterThanOrEqual(1);
-    // The platform-mode line must never imply that finishing checks charges money.
-    expect(screen.getByText(/running in free mode/i)).toBeTruthy();
-    expect(screen.getByText(/Outstanding checks \(3\)/i)).toBeTruthy();
+    expect(screen.getAllByText('Age (18+)').length).toBeGreaterThan(0);
+    // Two rows only: no identity, no jurisdiction, no location.
+    expect(document.querySelectorAll('[data-check]')).toHaveLength(2);
+    expect(screen.getByText(/Not verified/)).toBeTruthy();
+    expect(screen.getByText(/Not declared/)).toBeTruthy();
   });
 
-  it('offers the automatic provider check when one is connected', async () => {
-    renderVerification(eligibility({ providerConfigured: true }, false, ['Provider-verified 18+ age check is required.']));
-    expect(await screen.findByRole('button', { name: /Verify age and identity now/i })).toBeTruthy();
-    expect(screen.getByText(/checked automatically by our verification provider/i)).toBeTruthy();
-    expect(screen.queryByText(/Automatic verification is not connected/i)).toBeNull();
-  });
-
-  it('says the provider is unavailable instead of implying the user can self-verify', async () => {
-    renderVerification(eligibility({ providerConfigured: false }, false, ['Provider-verified 18+ age check is required.']));
-    expect(await screen.findByText(/Automatic verification is not connected/i)).toBeTruthy();
+  it('never offers a provider session or a document check', async () => {
+    renderVerification(eligibility({}, false, ['Provider-verified 18+ age check is required.']));
+    await screen.findByText(/Next step/i);
     expect(screen.queryByRole('button', { name: /Verify age and identity now/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Start age check/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Start ID check/i })).toBeNull();
+    expect(screen.queryByText(/Government ID/i)).toBeNull();
+    expect(screen.queryByText(/Eligibility jurisdiction/i)).toBeNull();
+    expect(screen.queryByText(/^Location$/)).toBeNull();
+    // And it says why they are absent, rather than hiding them silently.
+    expect(screen.getByText(/Not collected on this deployment/i)).toBeTruthy();
   });
 
-  it('shows a disabled in-progress button while a provider session is open', async () => {
-    renderVerification(eligibility({ providerConfigured: true, pending: true }, false, ['Provider-verified 18+ age check is required.']));
-    const button = await screen.findByRole('button', { name: /Verification in progress/i });
-    expect((button as HTMLButtonElement).disabled).toBe(true);
+  it('labels a declared age "Declared", never "Verified"', async () => {
+    renderVerification(eligibility({ ageAttested: true, ageAttestedAt: '2026-12-01T00:00:00.000Z' }, false, [
+      'Provider-verified 18+ age check is required.',
+    ]));
+    const ageRow = (await screen.findByRole('button', { name: /Age \(18\+\)/i })) as HTMLElement;
+    expect(ageRow.textContent).toMatch(/Declared/);
+    expect(ageRow.textContent).not.toMatch(/Verified/);
+    // The copy must not imply the declaration is an identity check.
+    expect(screen.getByText(/declaration, not an identity check/i)).toBeTruthy();
   });
 
-  it('makes every unmet check clickable and explains what to do when no provider is connected', async () => {
-    renderVerification(eligibility({ providerConfigured: false }, false, ['Provider-verified 18+ age check is required.']));
-    const ageRow = await screen.findByRole('button', { name: /Age check \(18\+\)/i });
-    expect(ageRow.getAttribute('data-check')).toBe('age');
-    ageRow.click();
-    // Pressing the row must reveal concrete instructions, not leave it inert.
-    expect(await screen.findByRole('region', { name: /Age check \(18\+\) instructions/i })).toBeTruthy();
-    expect(screen.getByText(/no identity provider connected yet/i)).toBeTruthy();
-    const request = screen.getAllByRole('link', { name: /verification request/i })[0];
-    expect(request.getAttribute('href')).toContain('/support?topic=verification');
+  it('an operator-verified age is shown as Verified', async () => {
+    renderVerification(eligibility({ ageVerified: true }, false, []));
+    const ageRow = (await screen.findByRole('button', { name: /Age \(18\+\)/i })) as HTMLElement;
+    expect(ageRow.textContent).toMatch(/Verified/);
+    expect(ageRow.textContent).not.toMatch(/Declared/);
   });
 
-  it('starts the provider session when a connected provider makes the row actionable', async () => {
-    const view = eligibility({ providerConfigured: true }, false, ['Provider-verified 18+ age check is required.']);
-    const calls: string[] = [];
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  it('declaring a date of birth posts it and promises nothing more than a record', async () => {
+    const calls: Array<{ url: string; body?: unknown }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      calls.push(url);
+      calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
       if (url === '/api/auth/session') return json({ user, csrfToken: 'csrf', mfaEnabled: false });
       if (url === '/api/status') return json({});
-      if (url === '/api/me/international') return json(view);
-      if (url === '/api/auth/kyc/session') return json({ url: 'https://verify.example/session' }, 201);
+      if (url === '/api/me/international') return json(eligibility({}, false, ['Provider-verified 18+ age check is required.']));
+      if (url === '/api/me/age-attestation') return json({ ok: true });
       throw new Error(`Unexpected request: ${url}`);
     }));
     render(
@@ -138,19 +143,31 @@ describe('verification checklist', () => {
         </QueryClientProvider>
       </MemoryRouter>,
     );
-    const idRow = await screen.findByRole('button', { name: /Government ID/i });
-    idRow.click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(calls).toContain('/api/auth/kyc/session');
+
+    const ageRow = await screen.findByRole('button', { name: /Age \(18\+\)/i });
+    ageRow.click();
+    const region = await screen.findByRole('region', { name: /declare your date of birth/i });
+    expect(region.textContent).toMatch(/attestation/i);
+    expect(region.textContent).toMatch(/never counts as identity verification/i);
+
+    const input = region.querySelector('input[type="date"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '2000-05-04' } });
+    const save = Array.from(region.querySelectorAll('button')).find((button) => /Save declaration/i.test(button.textContent ?? ''))!;
+    fireEvent.click(save);
+
+    await vi.waitFor(() => {
+      const post = calls.find((call) => call.url === '/api/me/age-attestation');
+      expect(post).toBeTruthy();
+      expect(post!.body).toEqual({ birthDate: '2000-05-04', confirmed: true });
+    });
   });
 
-  it('congratulates complete account checks without promising real money', async () => {
-    renderVerification(eligibility(
-      { ageVerified: true, identityVerified: true, jurisdictionVerified: true, locationVerified: true },
-      false,
-      ['Paid competitions are disabled until legal and provider approval is verified.'],
-    ));
-    expect(await screen.findByText(/All account checks recorded/i)).toBeTruthy();
-    expect(screen.getAllByText('Verified').length).toBeGreaterThanOrEqual(5);
+  it('keeps money restricted and explains why nothing is charged', async () => {
+    renderVerification(eligibility({ ageAttested: true, ageAttestedAt: '2026-12-01T00:00:00.000Z' }, false, [
+      'Paid competitions are disabled until legal and provider approval is verified.',
+    ]));
+    expect(await screen.findByText(/Restricted until required checks are completed/i)).toBeTruthy();
+    expect(screen.getByText(/Money matches are off platform-wide/i)).toBeTruthy();
+    expect(screen.getByText(/free mode/i)).toBeTruthy();
   });
 });

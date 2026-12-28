@@ -1,16 +1,21 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import type { EligibilityView } from '@shared/contracts';
 import { Icon } from './Icon';
 
 /**
- * Verification panel.
+ * Account checks, deliberately small.
  *
- * Every outstanding check is a real control, not a label: pressing a row does
- * the thing that check needs — send the verification mail, open the provider
- * session, or explain exactly what the operator has to do when automatic
- * verification is not connected on this deployment. Nothing here claims a check
- * is verified until the server says so.
+ * Email is the only check this deployment can actually *perform*, so it is the
+ * only row that ever claims verification. Age is **asked, not verified**: a
+ * declared date of birth is stored as an attestation and labelled "Declared" —
+ * never "Verified", and never a substitute for an identity check.
+ *
+ * Identity documents, verified jurisdiction and location are not collected here
+ * at all. They were three rows the player could not complete (no funded vendor,
+ * server refused every session), so they only produced dead ends and red toasts.
+ * They come back the day paid competitions open — and the server refuses money
+ * matches until then regardless of what this panel shows, so removing them takes
+ * nothing away from compliance.
  */
 
 interface VerificationPanelProps {
@@ -20,246 +25,168 @@ interface VerificationPanelProps {
   /** Fallbacks from the session user, used before eligibility finishes loading. */
   emailVerifiedFallback: boolean;
   ageVerifiedFallback: boolean;
-  /** A declared date of birth on record. Weaker than a verified check, and labelled as such. */
-  ageAttested?: boolean;
   busy: boolean;
-  kycStarting: boolean;
-  kycReturned: boolean;
   onSendEmail: () => void;
-  onStartKyc: () => void;
   onAttestAge: (birthDate: string) => Promise<void>;
   onRefresh: () => void;
 }
 
-type CheckKey = 'email' | 'age' | 'identity' | 'jurisdiction' | 'location';
+type CheckKey = 'email' | 'age';
 
 interface CheckRow {
   key: CheckKey;
   label: string;
-  done: boolean;
-  pending?: boolean;
+  state: 'verified' | 'declared' | 'pending' | 'missing';
   detail: string;
-  /** What pressing the row does. */
-  action: 'email' | 'provider' | 'guide';
   cta: string;
 }
 
 export function VerificationPanel({
-  steps, money, platform, emailVerifiedFallback, ageVerifiedFallback, ageAttested,
-  busy, kycStarting, kycReturned, onSendEmail, onStartKyc, onAttestAge, onRefresh,
+  steps, money, platform, emailVerifiedFallback, ageVerifiedFallback,
+  busy, onSendEmail, onAttestAge, onRefresh,
 }: VerificationPanelProps) {
-  const [guideOpen, setGuideOpen] = useState(false);
   const [openRow, setOpenRow] = useState<CheckKey | null>(null);
   const [attestDate, setAttestDate] = useState('');
   const [attesting, setAttesting] = useState(false);
   const [attestError, setAttestError] = useState<string | null>(null);
 
-  const providerConfigured = Boolean(steps?.providerConfigured);
   const pending = Boolean(steps?.pending);
   const emailVerified = Boolean(steps?.emailVerified ?? emailVerifiedFallback);
   const ageVerified = Boolean(steps?.ageVerified ?? ageVerifiedFallback);
+  const ageAttested = Boolean(steps?.ageAttested);
+
+  const declaredOn = steps?.ageAttestedAt
+    ? new Date(steps.ageAttestedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })
+    : null;
 
   const rows: CheckRow[] = [
     {
-      key: 'email', label: 'Email address', done: emailVerified,
+      key: 'email',
+      label: 'Email address',
+      state: emailVerified ? 'verified' : 'missing',
       detail: 'Confirms you can receive account, verification and settlement mail.',
-      action: 'email',
-      cta: emailVerified ? 'Verified' : busy ? 'Sending…' : 'Send verification email',
+      cta: emailVerified ? 'Recorded' : busy ? 'Sending…' : 'Send verification email',
     },
     {
-      key: 'age', label: 'Age check (18+)', done: ageVerified, pending,
-      detail: providerConfigured
-        ? 'Checked automatically by the identity provider from your verified document. A self-declared date is never accepted as proof of identity.'
+      key: 'age',
+      label: 'Age (18+)',
+      state: ageVerified ? 'verified' : pending ? 'pending' : ageAttested ? 'declared' : 'missing',
+      detail: ageVerified
+        ? 'Recorded from an operator-reviewed check. This is a verified age, not a declaration.'
         : ageAttested
-          ? `You declared ${steps?.ageAttestedAt ? new Date(steps.ageAttestedAt).toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'a date of birth'} and the server found you over the threshold. That is an attestation, not an identity check — it does not unlock money features.`
-          : 'No identity provider is funded on this deployment. Declare your date of birth instead — free, instant, and clearly marked as unverified. Free chess does not depend on it either way.',
-      action: 'provider',
-      cta: ageVerified ? 'Verified'
-        : pending ? 'Check in progress…'
-          : ageAttested ? 'Declared'
-            : providerConfigured ? 'Start age check' : 'Declare date of birth (free)',
-    },
-    {
-      key: 'identity', label: 'Government ID / identity', done: Boolean(steps?.identityVerified), pending,
-      detail: providerConfigured
-        ? 'Passport, national ID or driving licence, checked by the provider. You never email documents to us.'
-        : 'Needs an operator-approved identity check. Do not send ID documents by chat or email.',
-      action: 'provider',
-      cta: steps?.identityVerified ? 'Verified' : pending ? 'Check in progress…' : providerConfigured ? 'Start ID check' : 'What to do',
-    },
-    {
-      key: 'jurisdiction', label: 'Eligibility jurisdiction', done: Boolean(steps?.jurisdictionVerified),
-      detail: 'A verified country of eligibility. The country saved in Preferences is not verification.',
-      action: 'guide',
-      cta: steps?.jurisdictionVerified ? 'Verified' : 'How this is set',
-    },
-    {
-      key: 'location', label: 'Location', done: Boolean(steps?.locationVerified),
-      detail: 'A location check tied to the verified jurisdiction, required before real-money matches.',
-      action: 'guide',
-      cta: steps?.locationVerified ? 'Verified' : 'How this is set',
+          ? `You declared ${declaredOn ?? 'a date of birth'} and the server confirmed you are over 18. It is a declaration, not an identity check — it does not unlock money features.`
+          : 'Tell us your date of birth — it takes a few seconds. This records a declaration; no document is inspected and nothing is sent anywhere.',
+      cta: ageVerified ? 'Recorded' : ageAttested ? 'Update declaration' : 'Declare date of birth',
     },
   ];
 
-  const remaining = rows.filter((row) => !row.done);
+  const remaining = rows.filter((row) => row.state === 'missing');
   const nextRow = remaining[0] ?? null;
 
   const press = (row: CheckRow) => {
-    if (row.done) { setOpenRow(null); return; }
-    if (row.action === 'email') { onSendEmail(); return; }
-    if (row.action === 'provider' && providerConfigured && !pending) { onStartKyc(); return; }
-    // No vendor connected: the age row becomes the free declaration form rather
-    // than a dead end that tells the player to wait for an operator.
-    if (row.key === 'age' && !providerConfigured && !pending) {
-      setAttestError(null);
-      setOpenRow((current) => (current === 'age' ? null : 'age'));
-      setGuideOpen(false);
+    if (row.key === 'email') {
+      if (!emailVerified) { onSendEmail(); return; }
+      setOpenRow(null);
       return;
     }
-    // Provider not connected, or a step the player cannot trigger directly:
-    // open the written instructions instead of leaving the row inert.
-    setOpenRow((current) => (current === row.key ? null : row.key));
-    setGuideOpen(true);
+    // The age row opens the declaration form; it never starts a provider session.
+    if (ageVerified) { setOpenRow(null); return; }
+    setAttestError(null);
+    setOpenRow((current) => (current === 'age' ? null : 'age'));
   };
 
-  const showGuide = guideOpen || (!providerConfigured && remaining.length > 0);
+  const pill = (row: CheckRow) => {
+    if (row.state === 'verified') return { className: 'pill-success', label: 'Verified' };
+    if (row.state === 'declared') return { className: 'pill-accent', label: 'Declared' };
+    if (row.state === 'pending') return { className: 'pill-accent', label: 'Pending' };
+    return { className: 'pill-warning', label: row.key === 'age' ? 'Not declared' : 'Not verified' };
+  };
 
   return (
     <div className="stack">
-      {kycReturned && (
-        <div className="alert alert-warning">
-          <span className="loading" /> Waiting for the provider to confirm your check. This page updates on its own;
-          you can close it and come back — your status is stored on the server, not in this tab.
-        </div>
-      )}
-
       <div className={`alert ${remaining.length === 0 ? 'alert-success' : 'alert-warning'}`}>
-        <strong>{remaining.length === 0 ? 'All account checks recorded' : 'Next step'}:</strong>{' '}
-        {remaining.length === 0
-          ? 'Your account-level checks are complete. Money matches still depend on the platform operating mode.'
-          : nextRow!.label}
-        {remaining.length > 0 && (
-          <div className="row" style={{ marginTop: '.5rem', flexWrap: 'wrap' }}>
-            <button className="btn btn-primary btn-sm" onClick={() => press(nextRow!)} disabled={busy || kycStarting}>
-              <Icon name={nextRow!.action === 'email' ? 'mail' : nextRow!.action === 'provider' && providerConfigured ? 'shield' : 'info'} size={15} />
-              {' '}{nextRow!.cta}
+        <strong>{remaining.length === 0 ? 'Account checks recorded' : 'Next step'}:</strong>{' '}
+        {remaining.length === 0 ? nextRowCopy(ageVerified, ageAttested) : nextRow!.label}
+        <div className="row" style={{ marginTop: '.5rem', flexWrap: 'wrap' }}>
+          {nextRow && (
+            <button className="btn btn-primary btn-sm" onClick={() => press(nextRow)} disabled={busy}>
+              <Icon name={nextRow.key === 'email' ? 'mail' : 'info'} size={15} /> {nextRow.cta}
             </button>
-            <button className="btn btn-sm" onClick={onRefresh}>Check status again</button>
-          </div>
-        )}
+          )}
+          <button className="btn btn-sm" onClick={onRefresh}>Check status again</button>
+        </div>
       </div>
 
-      {providerConfigured && remaining.length > 0 && (
-        <div className="alert alert-success">
-          <strong>Verify in a couple of minutes:</strong>{' '}
-          Age and identity are checked automatically by our verification provider — no operator visit, no documents
-          sent by email.
-          <div className="row" style={{ marginTop: '.5rem' }}>
-            <button className="btn btn-primary" disabled={kycStarting || pending} onClick={onStartKyc}>
-              {pending ? 'Verification in progress…' : 'Verify age and identity now'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {!providerConfigured && remaining.length > 0 && (
-        <div className="alert alert-warning">
-          <strong>Automatic verification is not connected on this deployment.</strong>{' '}
-          Nothing here blocks you from playing: free chess needs no identity check at all. You can declare your age
-          below in a few seconds, and identity checks stay available for whenever a funded provider (or an operator)
-          is connected.
-        </div>
-      )}
-
       <ul className="verify-list">
-        {rows.map((row) => (
-          <li key={row.key}>
-            <button
-              type="button"
-              className={`verify-row${row.done ? ' is-done' : ' is-todo'}${openRow === row.key ? ' is-open' : ''}`}
-              onClick={() => press(row)}
-              aria-expanded={openRow === row.key || undefined}
-              data-check={row.key}
-            >
-              <span className="verify-row-head">
-                <strong>{row.label}</strong>
-                <span className={`pill ${row.done ? 'pill-success' : row.pending || (row.key === 'age' && ageAttested) ? 'pill-accent' : 'pill-warning'}`}>
-                  {row.done ? 'Verified' : row.pending ? 'Pending' : row.key === 'age' && ageAttested ? 'Declared' : 'Not yet recorded'}
+        {rows.map((row) => {
+          const badge = pill(row);
+          return (
+            <li key={row.key}>
+              <button
+                type="button"
+                className={`verify-row${row.state === 'verified' ? ' is-done' : ' is-todo'}${openRow === row.key ? ' is-open' : ''}`}
+                onClick={() => press(row)}
+                aria-expanded={openRow === row.key || undefined}
+                data-check={row.key}
+              >
+                <span className="verify-row-head">
+                  <strong>{row.label}</strong>
+                  <span className={`pill ${badge.className}`}>{badge.label}</span>
                 </span>
-              </span>
-              <span className="verify-row-detail">{row.detail}</span>
-              <span className="verify-row-cta">
-                {row.done ? <><Icon name="check" size={14} /> Recorded</> : <>{row.cta} <span aria-hidden="true">→</span></>}
-              </span>
-            </button>
-            {openRow === row.key && row.key === 'age' && !providerConfigured && !pending && !row.done && (
-              <div className="verify-answer" role="region" aria-label="Age check (18+) instructions — declare your date of birth">
-                <p className="small soft" style={{ marginTop: 0 }}>
-                  There is no identity provider connected yet, so no document can be inspected here. Enter the date of
-                  birth you would declare as your own: the server checks it against the platform threshold and records it
-                  as an <strong>attestation</strong> — no vendor is paid, and it never counts as identity verification for
-                  money features.
-                </p>
-                <p className="small soft">
-                  Need a document check on record? <Link to="/support?topic=verification">Send a verification request</Link>{' '}
-                  and an operator will either run the check out of band or connect the provider.
-                </p>
-                <label className="field">
-                  <span className="field-label">Date of birth</span>
-                  <input
-                    className="input"
-                    type="date"
-                    value={attestDate}
-                    max={new Date().toISOString().slice(0, 10)}
-                    onChange={(event) => setAttestDate(event.target.value)}
-                  />
-                </label>
-                {!emailVerified && (
-                  <p className="tiny muted" style={{ marginTop: 0 }}>
-                    Your email address is not confirmed yet. That does not block this declaration — confirm it later
-                    from this page so password recovery keeps working.
+                <span className="verify-row-detail">{row.detail}</span>
+                <span className="verify-row-cta">
+                  {row.state === 'verified'
+                    ? <><Icon name="check" size={14} /> Recorded</>
+                    : <>{row.cta} <span aria-hidden="true">→</span></>}
+                </span>
+              </button>
+
+              {openRow === 'age' && row.key === 'age' && !ageVerified && (
+                <div className="verify-answer" role="region" aria-label="Age (18+) — declare your date of birth">
+                  <p className="small soft" style={{ marginTop: 0 }}>
+                    Enter the date of birth you would declare as your own. The server checks it against the platform
+                    threshold and records it as an <strong>attestation</strong>: no document is inspected, no vendor is
+                    paid, and it never counts as identity verification for money features.
                   </p>
-                )}
-                {attestError && <div className="alert alert-warning">{attestError}</div>}
-                <button
-                  className="btn btn-primary btn-sm"
-                  disabled={attesting || !attestDate}
-                  onClick={() => {
-                    setAttesting(true);
-                    setAttestError(null);
-                    void onAttestAge(attestDate)
-                      .then(() => { setOpenRow(null); setAttestDate(''); })
-                      .catch((error: unknown) => {
-                        const message = error instanceof Error ? error.message : 'Could not save the declaration.';
-                        setAttestError(message);
-                      })
-                      .finally(() => setAttesting(false));
-                  }}
-                >
-                  {attesting ? 'Saving…' : 'Save declaration'}
-                </button>
-              </div>
-            )}
-            {openRow === row.key && !(row.key === 'age' && !providerConfigured && !pending && !row.done) && (
-              <div className="verify-answer" role="region" aria-label={`${row.label} instructions`}>
-                {row.action === 'guide' ? (
-                  <p className="small soft" style={{ margin: 0 }}>
-                    Jurisdiction and location are recorded from the approved verification result — they are not
-                    something you set yourself. Once the age and identity check passes, the server derives them and
-                    this row updates. If it stays open after the provider approves you, send a verification request so
-                    an operator can review the provider record.
-                  </p>
-                ) : (
-                  <p className="small soft" style={{ margin: 0 }}>
-                    {providerConfigured
-                      ? 'Continue with the verification provider to complete this check.'
-                      : 'This deployment has no identity provider connected yet, so there is nothing you can complete yourself. Send the operator a verification request using the support form and they will either run your check out of band or connect the provider.'}
-                  </p>
-                )}
-              </div>
-            )}
-          </li>
-        ))}
+                  <label className="field">
+                    <span className="field-label">Date of birth</span>
+                    <input
+                      className="input"
+                      type="date"
+                      value={attestDate}
+                      max={new Date().toISOString().slice(0, 10)}
+                      onChange={(event) => setAttestDate(event.target.value)}
+                    />
+                  </label>
+                  {!emailVerified && (
+                    <p className="tiny muted" style={{ marginTop: 0 }}>
+                      Your email address is not confirmed yet. That does not block this declaration — confirm it later
+                      from this page so password recovery keeps working.
+                    </p>
+                  )}
+                  {attestError && <div className="alert alert-warning">{attestError}</div>}
+                  <button
+                    className="btn btn-primary btn-sm"
+                    disabled={attesting || !attestDate}
+                    onClick={() => {
+                      setAttesting(true);
+                      setAttestError(null);
+                      void onAttestAge(attestDate)
+                        .then(() => { setOpenRow(null); setAttestDate(''); })
+                        .catch((error: unknown) => {
+                          const message = error instanceof Error ? error.message : 'Could not save the declaration.';
+                          setAttestError(message);
+                        })
+                        .finally(() => setAttesting(false));
+                    }}
+                  >
+                    {attesting ? 'Saving…' : 'Save declaration'}
+                  </button>
+                </div>
+              )}
+            </li>
+          );
+        })}
       </ul>
 
       <div className={`verify-money ${money.allowed ? 'is-allowed' : ''}`}>
@@ -269,43 +196,17 @@ export function VerificationPanel({
         </span>
       </div>
 
-      {showGuide && (
-        <section className="card verify-guide" aria-label="What to do to get verified">
-          <div className="card-header">
-            <h3 className="card-title">What to do</h3>
-            <button className="btn btn-sm btn-ghost" onClick={() => { setGuideOpen(false); setOpenRow(null); }}>Hide</button>
-          </div>
-          {providerConfigured ? (
-            <ol className="verify-steps">
-              <li>Press <strong>Verify age and identity now</strong> (or the Age / ID row).</li>
-              <li>Our provider opens a secure page; photograph your passport, national ID or driving licence and take the selfie it asks for.</li>
-              <li>Come back here. The signed result usually arrives within a minute — press <strong>Check status again</strong> if this page looks unchanged.</li>
-              <li>If the provider cannot decide, send a verification request and an operator will review the provider record.</li>
-            </ol>
-          ) : (
-            <ol className="verify-steps">
-              <li>Automatic verification is not enabled on this deployment, so you cannot self-verify right now.</li>
-              <li>Send a verification request from the support form — it opens with the verification category already chosen.</li>
-              <li>An operator runs the check out of band (photo ID plus a live confirmation) and records the result with an audit entry.</li>
-              <li>Then press <strong>Check status again</strong>. A request on its own never marks you verified.</li>
-            </ol>
-          )}
-          <div className="row" style={{ flexWrap: 'wrap' }}>
-            <Link className="btn btn-primary" to="/support?topic=verification">
-              <Icon name="support" size={16} /> Send a verification request
-            </Link>
-            {providerConfigured && remaining.length > 0 && (
-              <button className="btn" disabled={kycStarting || pending} onClick={onStartKyc}>
-                {pending ? 'Verification in progress…' : 'Start verification now'}
-              </button>
-            )}
-          </div>
-          <p className="tiny muted" style={{ marginBottom: 0 }}>
-            We never ask for identity documents by chat or ordinary email. Real money stays disabled until the
-            provider (or an audited operator check) actually confirms the result.
-          </p>
-        </section>
-      )}
+      <section className="card verify-guide" aria-label="What is not collected here">
+        <h3 className="card-title">Not collected on this deployment</h3>
+        <p className="small soft">
+          Identity documents, a verified jurisdiction and a location check. Free play never needs them, and paid
+          competitions stay closed until they are switched on — so leaving them out today takes nothing away.
+        </p>
+        <p className="tiny muted" style={{ marginBottom: 0 }}>
+          We never ask for identity documents by chat or email. Money matches remain blocked server-side until a real
+          verification actually confirms age, identity and location.
+        </p>
+      </section>
 
       <div className="alert">
         <strong>{platform.realMoneyEnabled ? 'Money matches available' : 'Money matches are off platform-wide'}:</strong>{' '}
@@ -322,4 +223,10 @@ export function VerificationPanel({
       )}
     </div>
   );
+}
+
+function nextRowCopy(ageVerified: boolean, ageAttested?: boolean): string {
+  if (ageVerified) return 'Your email is confirmed and your age is verified. Nothing else is collected here.';
+  if (ageAttested) return 'Your email is confirmed and your age is on record as a declaration.';
+  return 'Nothing outstanding.';
 }

@@ -84,6 +84,11 @@ test('the signed manifest can be supplied as configuration for bundle-only hosts
     // An invalid document falls back to a clear error rather than silently passing.
     process.env.COMPLIANCE_ACTIVATION = '{"schema":1}';
     assert.match(loadActivation().error ?? '', /missing/i);
+    // Base64 delivery is the same document, and is verified just as strictly.
+    process.env.COMPLIANCE_ACTIVATION = Buffer.from(JSON.stringify({ ...manifest, signature: signActivation(manifest, key) })).toString('base64');
+    assert.equal(loadActivation().error, null);
+    process.env.COMPLIANCE_ACTIVATION = Buffer.from(JSON.stringify({ ...manifest, approvedBy: 'Someone else', signature: signActivation(manifest, key) })).toString('base64');
+    assert.match(loadActivation().error ?? '', /signature/i);
   } finally {
     env.complianceSigningKey = original.key;
     env.complianceActivationPath = original.path;

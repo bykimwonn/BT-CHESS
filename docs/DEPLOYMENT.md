@@ -268,7 +268,7 @@ features touching the new columns failed. Four rules now prevent that:
   hanging. Percent-encode `# ? % / :` in the password, or copy the whole URI from
   the provider's Connect dialog.
 - **Nothing waits forever.** `DB_CONNECT_TIMEOUT_MS` (default 10 s) bounds the
-  connect attempt, `DB_STATEMENT_TIMEOUT_MS` (default 30 s) bounds a statement,
+  connect attempt, `DB_QUERY_TIMEOUT_MS` (default 30 s) bounds a statement client-side,
   and `STARTUP_DEADLINE_SECONDS` (default 120 s) makes a boot that never reaches
   `ready` exit 1 with the database target and the warnings printed. Without these
   a pooler that accepts TCP and never answers looks like "no open ports" to the

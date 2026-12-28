@@ -50,7 +50,7 @@ DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/rookstone?sslmode=require
 EMAIL_PROVIDER=gmail
 SMTP_USER=your.address@gmail.com
 SMTP_PASS=<16-character Google App Password>
-EMAIL_FROM="Rookstone Arena <your.address@gmail.com>"
+EMAIL_FROM="UniChess <your.address@gmail.com>"
 OPERATING_MODE=free
 ```
 
@@ -69,13 +69,13 @@ docker compose up --build
 Bare Docker image:
 
 ```bash
-docker build -t rookstone-arena .
+docker build -t unichess .
 docker run --rm -p 3001:3001 \
   -e DATABASE_URL='postgresql://...' \
   -e SESSION_SECRET='...' \
   -e PUBLIC_ORIGIN='https://chess.example.com' \
   -e NODE_ENV=production \
-  rookstone-arena
+  unichess
 ```
 
 ## Hosting start command compatibility
@@ -85,7 +85,7 @@ The canonical start command is `npm start`, which runs the compiled ESM entrypoi
 The shim never builds. Compiling during the start phase takes minutes and makes platform port scanners fail the deploy with `No open ports detected` before the server can bind. Compilation belongs in the build step; if the artifacts are missing the shim exits 1 immediately and prints the required settings:
 
 ```
-Rookstone Arena cannot start: the compiled server is missing.
+UniChess cannot start: the compiled server is missing.
   Build command: npm ci --include=dev && npm run build
   Start command: npm start   (this file, `node server.js`, also works)
   Node version:  22.x (verified on 22.22.3)

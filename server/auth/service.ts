@@ -83,7 +83,7 @@ export class AuthService {
       );
       await audit(tx, 'auth.register', 'user', userId, { username: data.username }, { type: 'user', id: userId });
       await notify(tx, userId, {
-        type: 'welcome', title: 'Welcome to Rookstone Arena',
+        type: 'welcome', title: 'Welcome to UniChess',
         body: 'Your account is ready. Verify your email to enable password recovery.', link: '/settings',
       });
     });

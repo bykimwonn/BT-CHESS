@@ -5,6 +5,7 @@ import { firstFieldError, validateRegistration, type FieldErrors } from '../lib/
 import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
 import { Icon } from '../components/Icon';
+import { BrandLogo } from '../components/BrandLogo';
 import { browserTimeZone, countryOptions } from '@shared/countries';
 
 type Mode = 'login' | 'register' | 'forgot' | 'reset' | 'verify' | 'mfa-reset';
@@ -149,10 +150,10 @@ export function AuthPage() {
     } catch (error) {
       if (error instanceof ApiError && error.code === 'mfa_required') {
         setMfaRequired(true);
-        setNotice('Enter the current six-digit code from the Rookstone Arena entry in your authenticator. If it is rejected, enable automatic date and time on your phone and wait for a fresh code.');
+        setNotice('Enter the current six-digit code from the UniChess entry in your authenticator. If it is rejected, enable automatic date and time on your phone and wait for a fresh code.');
       } else if (error instanceof ApiError && error.code === 'mfa_invalid') {
         setMfaRequired(true);
-        setNotice('That code was not accepted. Check that your phone uses automatic date and time, select the Rookstone Arena authenticator entry, and enter a fresh code before it changes.');
+        setNotice('That code was not accepted. Check that your phone uses automatic date and time, select the UniChess authenticator entry, and enter a fresh code before it changes.');
       } else {
         // Server-side field errors (for example a rule this client copy does not
         // yet know about) are shown next to the input that needs changing.
@@ -188,6 +189,7 @@ export function AuthPage() {
       </div>
 
       <div className="card auth-card">
+        <BrandLogo size="md" className="auth-brand" />
         <div className="tabs" role="tablist" aria-label="Account access options">
           {(['login', 'register'] as const).map((item) => (
             <button key={item} className={`tab ${mode === item ? 'active' : ''}`} role="tab" aria-selected={mode === item} onClick={() => switchMode(item)}>
@@ -195,7 +197,7 @@ export function AuthPage() {
             </button>
           ))}
         </div>
-        <h2 style={{ fontSize: '1.6rem' }}>{mode === 'login' ? 'Welcome back' : mode === 'register' ? 'Join Rookstone Arena' : mode === 'forgot' ? 'Reset your password' : mode === 'reset' ? 'Choose a new password' : mode === 'mfa-reset' ? 'Reset authenticator' : 'Verify your email'}</h2>
+        <h2 style={{ fontSize: '1.6rem' }}>{mode === 'login' ? 'Welcome back' : mode === 'register' ? 'Join UniChess' : mode === 'forgot' ? 'Reset your password' : mode === 'reset' ? 'Choose a new password' : mode === 'mfa-reset' ? 'Reset authenticator' : 'Verify your email'}</h2>
 
         <form className="stack" noValidate onSubmit={(e) => void submit(e)}>
           {(mode === 'login' || mode === 'register' || mode === 'forgot') && (

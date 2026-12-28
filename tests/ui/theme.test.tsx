@@ -29,4 +29,21 @@ describe('ThemeProvider', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Hide coordinates' }));
     expect(screen.getByTestId('coords')).toHaveTextContent('false');
   });
+
+  it('keeps the mobile browser chrome colour in step with the theme', () => {
+    const meta = document.createElement('meta');
+    meta.name = 'theme-color';
+    meta.content = '#0f1024';
+    document.head.appendChild(meta);
+    try {
+      render(<ThemeProvider><Probe /></ThemeProvider>);
+      expect(meta.content).toBe('#0f1024');
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle' }));
+      expect(meta.content).toBe('#f4f6fd');
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle' }));
+      expect(meta.content).toBe('#0f1024');
+    } finally {
+      meta.remove();
+    }
+  });
 });

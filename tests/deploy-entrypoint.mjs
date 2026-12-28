@@ -225,8 +225,8 @@ try {
   // -------------------------------------------------------------------------
   const portC = takePort();
   const renderEnv = baseEnv(portC, {
-    RENDER_EXTERNAL_URL: 'https://rookstone-arena.onrender.com',
-    RENDER_EXTERNAL_HOSTNAME: 'rookstone-arena.onrender.com',
+    RENDER_EXTERNAL_URL: 'https://unichess.onrender.com',
+    RENDER_EXTERNAL_HOSTNAME: 'unichess.onrender.com',
   });
   delete renderEnv.PUBLIC_ORIGIN;
   delete renderEnv.CORS_ORIGINS;
@@ -236,7 +236,7 @@ try {
     const ready = await waitForReady(portC);
     assert.equal(ready.body.status, 'ok');
     assert.match(onRender.log, /"publicOriginSource":"platform"/, 'origin should be derived from the platform URL');
-    assert.match(onRender.log, /"publicOrigin":"https:\/\/rookstone-arena\.onrender\.com"/);
+    assert.match(onRender.log, /"publicOrigin":"https:\/\/unichess\.onrender\.com"/);
     results.push(`platform origin derived from RENDER_EXTERNAL_URL (port ${portOpenMs} ms, ready ${ready.readyMs} ms)`);
     await stop(onRender);
   } finally {
@@ -319,7 +319,7 @@ try {
   assert.match(noBuild.log, /compiled server is missing/i);
   assert.match(noBuild.log, /npm ci --include=dev && npm run build/);
   assert.match(noBuild.log, /intentionally does not build at runtime/i);
-  assert.doesNotMatch(noBuild.log, /> rookstone-arena@1\.0\.0 build/, 'must not start a build during the start phase');
+  assert.doesNotMatch(noBuild.log, /> unichess@1\.0\.0 build/, 'must not start a build during the start phase');
   results.push('missing build exits 1 with build/start/Node guidance and performs no runtime build');
 
   // -------------------------------------------------------------------------

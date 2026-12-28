@@ -20,7 +20,7 @@ import { LegalPage } from '../pages/LegalPage';
 import { AboutPage } from '../pages/AboutPage';
 import { SupportPage } from '../pages/SupportPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
-import { SkeletonCards } from '../components/Skeleton';
+import { AppLoading } from '../components/AppLoading';
 
 // Heavy, rarely-first routes are split so the board, lobby and dashboard never
 // pay for the analysis engine, the admin tables or the wallet ledger on load.
@@ -33,7 +33,7 @@ const AgentPage = lazy(() => import('../pages/AgentPage').then((module) => ({ de
 
 export function App() {
   return (
-    <Suspense fallback={<div className="container" style={{ paddingTop: '1.5rem' }}><SkeletonCards count={2} height={140} /></div>}>
+    <Suspense fallback={<AppLoading label="Loading this screen…" />}>
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<LandingPage />} />

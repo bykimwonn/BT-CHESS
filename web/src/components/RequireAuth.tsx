@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../app/AuthProvider';
+import { AppLoading } from './AppLoading';
 
 export function RequireAuth({ children, admin = false, agent = false }: { children: ReactNode; admin?: boolean; agent?: boolean }) {
   const { user, loading } = useAuth();
   const location = useLocation();
-  if (loading) return <div className="container section"><span className="loading" /> Checking your session…</div>;
+  if (loading) return <AppLoading label="Checking your session…" compact />;
   if (!user) return <Navigate to={`/auth?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
   // The server refuses protected calls until a temporary password is rotated,
   // so mounting the page behind that dialog only produced a wall of 403s.

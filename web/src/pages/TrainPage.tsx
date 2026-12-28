@@ -249,7 +249,7 @@ export function TrainPage() {
       } catch { break; }
     }
     chess.setHeader('Event', 'Practice against Stockfish');
-    chess.setHeader('Site', 'Rookstone Arena');
+    chess.setHeader('Site', 'UniChess');
     chess.setHeader('White', playerColor === 'w' ? 'You' : `Stockfish level ${level.id}`);
     chess.setHeader('Black', playerColor === 'b' ? 'You' : `Stockfish level ${level.id}`);
     return chess.pgn({ maxWidth: 78 });

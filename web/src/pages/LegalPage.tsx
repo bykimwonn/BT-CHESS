@@ -21,7 +21,7 @@ export function LegalPage() {
   const mode = summarizeMode(status.data);
   return (
     <div className="container-narrow">
-      <PageHeader eyebrow="Legal" title="Policies &amp; compliance" description="Product policies for Rookstone Arena. These documents describe the software’s behaviour; they are not legal advice and do not grant a gaming licence." />
+      <PageHeader eyebrow="Legal" title="Policies &amp; compliance" description="Product policies for UniChess. These documents describe the software’s behaviour; they are not legal advice and do not grant a gaming licence." />
       <div className={`alert ${mode.realMoney ? 'alert-danger' : ''}`} data-testid="legal-mode">
         <strong>Current mode: {mode.label}.</strong> {mode.message}{' '}
         Age and identity provider: {status.data ? (status.data.kycEnabled ? `configured (${status.data.kycProvider})` : 'not configured — no verification flow is offered') : 'reading server status…'}.
@@ -35,7 +35,7 @@ export function LegalPage() {
         <section className="card" id="terms">
           <h2>Terms of service</h2>
           <p className="small muted">Last updated: 26 October 2026. Operator: to be supplied by the deploying organisation.</p>
-          <h3>1. Service</h3><p className="small soft">Rookstone Arena provides online chess, puzzles, learning material, an offline engine practice board, analysis, game history and optional competition features. Practice games against the engine are never rated, staked or stored server-side. Free chess is available without payment. Paid competitions are disabled unless the platform has independently verified authorisation and displays the active compliance status.</p>
+          <h3>1. Service</h3><p className="small soft">UniChess provides online chess, puzzles, learning material, an offline engine practice board, analysis, game history and optional competition features. Practice games against the engine are never rated, staked or stored server-side. Free chess is available without payment. Paid competitions are disabled unless the platform has independently verified authorisation and displays the active compliance status.</p>
           <h3>2. Eligibility</h3><p className="small soft">You must provide accurate registration details and comply with the law in your jurisdiction. Real-money competitions require provider-verified 18+ status, email verification, active account status and any additional operator checks. The service does not accept self-declared age as verification.</p>
           <h3>3. Accepted game rules</h3><p className="small soft">All games use standard chess rules as implemented by the authoritative server. The server records legal moves, clocks, results and ratings. Client-supplied results, balances, clocks and ratings are rejected. The full operational rules are in the <Link to="/help#rules">Help centre</Link>.</p>
           <h3>4. Prohibited conduct</h3><ul className="small soft"><li>Exploiting bugs, replaying messages, forging provider callbacks or bypassing rate limits.</li><li>Using another person’s account or payment instrument without authorisation.</li><li>Harassment in game chat, false disputes, chargeback fraud or money-laundering behaviour.</li><li>Circumventing self-exclusion or responsible-play controls.</li></ul>

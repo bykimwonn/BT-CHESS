@@ -34,7 +34,7 @@ const CONFIG_HELP = [
 
 function printConfigurationFailure(problems: string[]): void {
   console.error('');
-  console.error('Rookstone Arena cannot start because its production configuration is incomplete.');
+  console.error('UniChess cannot start because its production configuration is incomplete.');
   for (const problem of problems) console.error(`  - ${problem}`);
   console.error('');
   for (const line of CONFIG_HELP) console.error(line);
@@ -99,7 +99,7 @@ async function main(): Promise<void> {
   const watchdog = setTimeout(() => {
     const target = env.dbDriver === 'postgres' && env.databaseUrl ? describeDatabaseTarget(env.databaseUrl) : null;
     console.error('');
-    console.error(`Rookstone Arena did not finish starting within ${deadlineSeconds}s.`);
+    console.error(`UniChess did not finish starting within ${deadlineSeconds}s.`);
     if (target) {
       console.error(`  database target: ${formatDatabaseTarget(target)}`);
       for (const warning of target.warnings) console.error(`  - ${warning}`);
@@ -280,7 +280,7 @@ async function main(): Promise<void> {
     const databaseHints = explainDatabaseError(error);
     const persistent = isPersistentDatabaseFailure(error);
     console.error('');
-    console.error('Rookstone Arena failed during startup:', error);
+    console.error('UniChess failed during startup:', error);
     if (databaseHints.length) {
       console.error('');
       console.error('What this means:');
@@ -317,7 +317,7 @@ main().catch((error) => {
   if (error instanceof ConfigurationError) {
     printConfigurationFailure(error.problems);
   } else {
-    console.error('Failed to start Rookstone Arena:', error);
+    console.error('Failed to start UniChess:', error);
   }
   process.exit(1);
 });

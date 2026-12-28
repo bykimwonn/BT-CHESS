@@ -1,6 +1,6 @@
-# Rookstone Arena
+# UniChess
 
-Rookstone Arena is a production-oriented online chess competition application built as a complete replacement for the repository's obsolete Express/static-page implementation. It combines an authoritative Node/TypeScript game server, React/Vite/TypeScript client, PostgreSQL-compatible persistence, genuine Stockfish 19 WASM analysis, and a compliance-gated financial ledger.
+UniChess is a production-oriented online chess competition application built as a complete replacement for the repository's obsolete Express/static-page implementation. It combines an authoritative Node/TypeScript game server, React/Vite/TypeScript client, PostgreSQL-compatible persistence, genuine Stockfish 19 WASM analysis, and a compliance-gated financial ledger.
 
 > **Real-money competitions are disabled by default.** Free chess works independently. No live provider credentials, legal authorisation, operator licence, age-verification contract or compliance activation manifest is included in this repository. A configuration flag alone cannot enable real money.
 
@@ -59,6 +59,40 @@ npm run bootstrap:admin
 ```
 
 Then sign in with the admin’s verified email and password and replace the temporary password when prompted. Open `/admin` and register a device passkey before production; the device may use fingerprint, face unlock or a PIN. Once a device is enrolled the setup form closes, the dashboard shows “Device approval on”, and **Manage devices** (Admin → Settings → Registered devices) is where devices are renamed or removed. A browser refuses to register the same authenticator twice — that is expected, and the page says so instead of showing the raw browser error.
+
+## Brand
+
+UniChess is the product name everywhere a player can see it: the header and
+footer lockup, the auth card, page titles, Open Graph and Twitter cards, the PWA
+manifest, transactional email and export filenames. Backend identifiers stay
+stable on purpose — database names, migration files, `SESSION_SECRET`, the
+`rookstone.preferences.v1` localStorage keys, ledger hash seeds and the
+`application_name` of the Postgres pool are not player-facing and changing them
+would break existing sessions, saved preferences or ledger verification.
+
+The palette:
+
+| Token | Hex | Use |
+| --- | --- | --- |
+| Midnight indigo | `#0f1024` | splash, dark surfaces, `theme_color` and `background_color` |
+| Electric royal blue | `#2563eb` | primary buttons, links, active tabs, focus rings |
+| Warm amber-gold | `#f59e0b` | money, stakes, rewards and other "value" highlights |
+| Sunset coral | `#f43f5e` | destructive actions, live indicators, attention states |
+
+`--accent` / `--gold` are the fills; `--accent-text` / `--gold-text` are the
+readable variants used for text on those surfaces, so both themes stay above
+WCAG AA for body copy and controls.
+
+Brand artwork lives in `design/brand/` and the PWA icon set is generated from it:
+
+```bash
+npm run brand:assets   # writes web/public icons, maskable icon, OG card, favicon.ico/.svg
+```
+
+The pre-React splash is inline in `web/index.html` (indigo, with a light-theme
+fallback via `prefers-color-scheme`), the service worker pre-caches the shell
+under `unichess-shell-v<n>`, and `scripts/brand-shots.mjs` captures the splash,
+both themes and the signed-in routes at desktop and phone widths.
 
 ## Verification
 

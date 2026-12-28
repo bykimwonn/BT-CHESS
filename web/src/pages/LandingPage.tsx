@@ -58,7 +58,7 @@ export function LandingPage() {
         <div className="hero-copy">
           <span className="eyebrow">Original competitive chess</span>
           <h1>Every move <span>accounted for.</span></h1>
-          <p className="hero-lead">Rookstone Arena is a premium online chess arena built around an authoritative server, real-time play, genuine engine analysis and an auditable competition ledger.</p>
+          <p className="hero-lead">UniChess is competitive online chess built on an authoritative server: real-time play, genuine engine analysis and an auditable competition ledger.</p>
           <div className="hero-actions">
             {/* Staked matches are the differentiator; free chess is the guarantee.
                 Both are one tap from here. */}

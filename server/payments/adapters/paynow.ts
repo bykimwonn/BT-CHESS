@@ -87,7 +87,7 @@ export class PaynowAdapter implements PaymentAdapter {
       ['id', config.id],
       ['reference', input.reference],
       ['amount', centsToPaynowAmount(input.amountCents)],
-      ['additionalinfo', 'Rookstone Arena wallet deposit'],
+      ['additionalinfo', 'UniChess wallet deposit'],
       ['returnurl', returnUrl],
       ['resulturl', resultUrl],
       ['status', 'Message'],

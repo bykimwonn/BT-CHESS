@@ -39,14 +39,14 @@ export function AboutPage() {
   return (
     <div className="container stack about-page">
       <section className="about-hero">
-        <img className="about-mark" src="/app-icon.svg" alt="" width={72} height={72} />
+        <img className="about-mark" src="/brand-mark.png" alt="" width={72} height={72} />
         <div>
           <span className="eyebrow">About</span>
           <h1>Chess, accounted for.</h1>
           <p className="hero-lead">
-            Rookstone Arena is an independent online chess arena built around one rule: what the screen
-            shows must be what the server can prove. It is designed and built in Zimbabwe — in Bulawayo
-            and Chegutu — and plays the same everywhere.
+            UniChess is independent competitive chess built around one rule: what the screen shows
+            must be what the server can prove. It is designed and built in Zimbabwe — in Bulawayo and
+            Chegutu — and plays the same everywhere.
           </p>
           <div className="row" style={{ flexWrap: 'wrap', gap: '.5rem' }}>
             <Link className="btn btn-primary" to="/play"><Icon name="play" size={16} /> Play free</Link>
@@ -74,7 +74,7 @@ export function AboutPage() {
         <div className="about-founder-grid">
           <div>
             <p className="small soft" style={{ marginTop: 0 }}>
-              Rookstone Arena is a product of <strong>BT Software Solutions</strong>, an independent
+              UniChess is a product of <strong>BT Software Solutions</strong>, an independent
               Zimbabwean software studio founded by <strong>Bongani Tatenda Tshuma</strong> — known online
               as <span className="mono">bykimtann</span>. He plays board 1 for the Zimbabwe School of Mines
               chess team, which is where the product’s bias comes from: a chess app should feel like a

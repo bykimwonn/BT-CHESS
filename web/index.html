@@ -3,47 +3,79 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#0b1220" />
+    <meta name="theme-color" content="#0f1024" />
     <meta name="color-scheme" content="dark light" />
-    <meta name="description" content="Rookstone Arena — original competitive online chess with authoritative multiplayer, genuine Stockfish analysis and compliance-gated competitions." />
-    <link rel="icon" type="image/svg+xml" href="/app-icon.svg" />
+    <meta name="description" content="UniChess — original competitive online chess with authoritative multiplayer, genuine Stockfish analysis and compliance-gated competitions." />
+    <meta name="application-name" content="UniChess" />
+    <meta name="apple-mobile-web-app-title" content="UniChess" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="preload" as="image" href="/app-icon.svg" fetchpriority="high" />
+    <link rel="preload" as="image" href="/brand-mark.png" fetchpriority="high" />
     <link rel="preconnect" href="/api" />
-    <title>Rookstone Arena — Play with precision</title>
+    <!-- Social preview: the 1200x630 UniChess lockup on midnight indigo. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="UniChess" />
+    <meta property="og:title" content="UniChess — Play with precision" />
+    <meta property="og:description" content="Original competitive online chess with an authoritative server, genuine Stockfish analysis and an auditable competition ledger." />
+    <meta property="og:image" content="/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="UniChess — the knight in the coloured grid beside the UniChess wordmark" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="UniChess — Play with precision" />
+    <meta name="twitter:description" content="Original competitive online chess with an authoritative server, genuine Stockfish analysis and an auditable competition ledger." />
+    <meta name="twitter:image" content="/og-image.png" />
+    <title>UniChess — Play with precision</title>
     <script src="/theme-boot.js"></script>
     <style>
       /* Critical boot styles. They are inline so the first paint is paint, not
-         an unstyled white document waiting on the CSS bundle. */
-      html, body { margin: 0; background: #0b1220; color: #e8edf6; }
-      html[data-theme='light'] body { background: #f6f7fb; }
+         an unstyled white document waiting on the CSS bundle. The palette here
+         mirrors the app tokens: midnight indigo, royal blue, amber and coral. */
+      html, body { margin: 0; background: #0f1024; color: #eef1ff; }
+      html[data-theme='light'] body { background: #f5f7fd; }
       #boot-splash {
         position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center;
-        background: radial-gradient(120% 120% at 50% 0%, #131c2e 0%, #0b1220 55%, #070c15 100%);
+        background: radial-gradient(120% 120% at 50% 0%, #191c3d 0%, #0f1024 58%, #08091a 100%);
         transition: opacity 260ms ease, visibility 260ms ease;
         -webkit-tap-highlight-color: transparent;
       }
+      html[data-theme='light'] #boot-splash {
+        background: radial-gradient(120% 120% at 50% 0%, #ffffff 0%, #f5f7fd 60%, #e9edf9 100%);
+      }
       #boot-splash.is-hidden { opacity: 0; visibility: hidden; }
-      .boot-inner { display: grid; justify-items: center; gap: 18px; }
+      .boot-inner { display: grid; justify-items: center; gap: 16px; }
       .boot-mark {
-        width: 92px; height: 92px; border-radius: 22px;
-        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(197, 150, 67, 0.22);
-        animation: boot-rise 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+        width: 88px; height: 88px; border-radius: 22px;
+        box-shadow: 0 18px 48px rgba(5, 8, 25, 0.55), 0 0 0 1px rgba(37, 99, 235, 0.35);
+        animation: boot-pulse 1.8s ease-in-out infinite, boot-rise 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
       }
       .boot-word {
-        font: 600 12px/1 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-        letter-spacing: 0.36em; text-transform: uppercase; color: #c59643;
+        font: 700 1.35rem/1 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+        letter-spacing: -0.02em; color: #eef1ff;
         animation: boot-fade 520ms ease 90ms both;
       }
-      .boot-tag { font: 400 12px/1.4 ui-sans-serif, system-ui, sans-serif; color: #7c8aa3; animation: boot-fade 520ms ease 160ms both; }
-      .boot-bar { width: 136px; height: 2px; border-radius: 2px; background: #1b2740; overflow: hidden; margin-top: 6px; }
+      html[data-theme='light'] .boot-word { color: #12183a; }
+      .boot-tag {
+        font: 400 12px/1.4 ui-sans-serif, system-ui, sans-serif;
+        letter-spacing: 0.02em; color: #9aa3cc;
+        animation: boot-fade 520ms ease 160ms both;
+      }
+      html[data-theme='light'] .boot-tag { color: #5c6788; }
+      .boot-bar { width: 132px; height: 3px; border-radius: 3px; background: rgba(238, 241, 255, 0.12); overflow: hidden; margin-top: 4px; }
+      html[data-theme='light'] .boot-bar { background: rgba(18, 24, 58, 0.1); }
       .boot-bar span {
         display: block; height: 100%; transform-origin: left;
-        background: linear-gradient(90deg, #a97c2f, #e4c78e 60%, #c59643);
-        animation: boot-progress 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+        background: linear-gradient(90deg, #2563eb, #f59e0b 62%, #f43f5e);
+        animation: boot-progress 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
       }
       @keyframes boot-rise { from { opacity: 0; transform: translateY(10px) scale(0.94); } to { opacity: 1; transform: none; } }
+      @keyframes boot-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.035); } }
       @keyframes boot-fade { from { opacity: 0; } to { opacity: 1; } }
       @keyframes boot-progress { 0% { transform: scaleX(0.06); } 60% { transform: scaleX(0.82); } 100% { transform: scaleX(1); opacity: 0.35; } }
       @media (prefers-reduced-motion: reduce) {
@@ -56,17 +88,17 @@
     <div id="root"></div>
     <!-- Removed by main.tsx once React has painted the first route. Kept outside
          #root so it can fade out instead of disappearing in the same frame. -->
-    <div id="boot-splash" role="status" aria-label="Loading Rookstone Arena">
+    <div id="boot-splash" role="status" aria-label="Loading UniChess">
       <div class="boot-inner">
-        <img class="boot-mark" src="/app-icon.svg" width="92" height="92" alt="" />
-        <div class="boot-word">Rookstone Arena</div>
+        <img class="boot-mark" src="/brand-mark.png" width="88" height="88" alt="UniChess" />
+        <div class="boot-word">UniChess</div>
         <div class="boot-tag">Every move accounted for</div>
         <div class="boot-bar" aria-hidden="true"><span></span></div>
       </div>
     </div>
     <noscript>
-      <p style="padding:2rem;font-family:system-ui,sans-serif;color:#e8edf6">
-        Rookstone Arena needs JavaScript for the board and the game clock. Please enable it, or use a
+      <p style="padding:2rem;font-family:system-ui,sans-serif;color:#eef1ff">
+        UniChess needs JavaScript for the board and the game clock. Please enable it, or use a
         current browser.
       </p>
     </noscript>

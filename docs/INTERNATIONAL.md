@@ -1,6 +1,6 @@
 # International architecture and release criteria
 
-Rookstone Arena is designed for worldwide free chess from the start. Real-money competition is a separate, optional, server-gated mode.
+UniChess is designed for worldwide free chess from the start. Real-money competition is a separate, optional, server-gated mode.
 
 ## Two explicit modes
 

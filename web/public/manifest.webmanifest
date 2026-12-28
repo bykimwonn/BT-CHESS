@@ -1,6 +1,6 @@
 {
-  "name": "Rookstone Arena",
-  "short_name": "Rookstone",
+  "name": "UniChess",
+  "short_name": "UniChess",
   "description": "Competitive online chess with an authoritative server and genuine engine analysis.",
   "start_url": "/?source=pwa",
   "scope": "/",
@@ -10,8 +10,8 @@
     "games",
     "entertainment"
   ],
-  "background_color": "#0b1220",
-  "theme_color": "#0b1220",
+  "background_color": "#0f1024",
+  "theme_color": "#0f1024",
   "icons": [
     {
       "src": "/icon-192.png",

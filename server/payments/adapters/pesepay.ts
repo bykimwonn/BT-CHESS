@@ -86,7 +86,7 @@ export class PesePayAdapter implements PaymentAdapter {
     const returnUrl = input.returnUrl ?? `${env.publicOrigin}/wallet?payment=return`;
     const body = {
       amountDetails: { amount: Number(centsToDecimal(input.amountCents)), currencyCode: 'USD' },
-      reasonForPayment: 'Rookstone Arena wallet deposit',
+      reasonForPayment: 'UniChess wallet deposit',
       resultUrl, returnUrl,
       merchantReference: input.reference,
     };

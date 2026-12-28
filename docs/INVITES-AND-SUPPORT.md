@@ -71,7 +71,7 @@ notification that repeats the reference.
   `unsafe-inline` for scripts). `web/src/main.tsx` fades the splash out two
   animation frames after the first React render.
 * Static assets are cached immutably (`vercel.json` headers) and the service
-  worker shell was bumped to `rookstone-shell-v3`.
+  worker shell was bumped to `unichess-shell-v1`.
 
 ## Screenshots
 

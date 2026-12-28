@@ -39,7 +39,7 @@ export async function bootstrapDefaultAdmin(db: Database, email: string, passwor
   await db.transaction(async (tx) => {
     await tx.query(`INSERT INTO users (id,email,username,password_hash,role,status,email_verified,country,timezone,account_currency,must_change_password)
       VALUES ($1,$2,$3,$4,'admin','active',true,'ZW','Africa/Harare','USD',true)`, [id,address,username,hash]);
-    await tx.query('INSERT INTO profiles (user_id,display_name) VALUES ($1,$2)', [id, 'Rookstone Operator']);
+    await tx.query('INSERT INTO profiles (user_id,display_name) VALUES ($1,$2)', [id, 'UniChess Operator']);
     await tx.query(`INSERT INTO platform_config (key,value) VALUES ($1,$2::jsonb)
       ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value,updated_at=now(),version=platform_config.version+1`,
       [BOOTSTRAP_MARKER, JSON.stringify({email:address})]);

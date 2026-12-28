@@ -8,6 +8,7 @@ import { App } from './app/App';
 import { ApiError } from './lib/api';
 import { prefetchIdle } from './lib/prefetch';
 import { warmEngineWhenIdle } from './lib/engineWarmup';
+import { handOffBootSplash } from './lib/bootSplash';
 import './styles/app.css';
 
 const queryClient = new QueryClient({
@@ -53,12 +54,5 @@ prefetchIdle(queryClient);
 // Only on an explicitly 4g, unmetered connection (see engineWarmup).
 warmEngineWhenIdle();
 
-// Hand the boot splash over to the first React frame: two frames of rAF means
-// the shell is laid out, so the fade reveals the app rather than an empty body.
-const splash = document.getElementById('boot-splash');
-if (splash) {
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    splash.classList.add('is-hidden');
-    window.setTimeout(() => splash.remove(), 320);
-  }));
-}
+// Hand the boot splash over to the first React frame (see lib/bootSplash.ts).
+handOffBootSplash();

@@ -510,6 +510,27 @@ export function AdminPage() {
             {!kyc.data.configured && <div className="alert alert-warning">
               <strong>Users cannot self-verify yet.</strong> Set {Array.isArray(kyc.data.missing) && kyc.data.missing.length ? kyc.data.missing.join(', ') : 'the provider environment variables'} and redeploy. Until then only the audited record on the Users tab can verify an account.
             </div>}
+            {(() => {
+              // The provider's own rejection sentence, surfaced where an operator
+              // actually looks. Without this the card said only "400", and the
+              // reason lived in runtime logs that the dashboard never shows.
+              const failure = Array.isArray(kyc.data.sessions)
+                ? kyc.data.sessions.find((row: Record<string, any>) => row.status === 'failed' && row.failureReason)
+                : null;
+              if (!failure) return null;
+              const reason = String(failure.failureReason);
+              const hint = /provider_http_40[13]/.test(reason)
+                ? 'A 401/403 here is the API key: it is wrong, revoked, or from a different environment (live key, sandbox app).'
+                : /workflow_id|workflow/i.test(reason)
+                  ? 'workflow_id means that id does not exist for this key, or the workflow is still a draft — publish it and copy the UUID from the workflow itself.'
+                  : /callback/i.test(reason)
+                    ? 'callback means the provider refused the return URL: allowlist the site URL in the provider dashboard.'
+                    : 'The provider answered with the text above; compare it with the provider dashboard before changing anything else.';
+              return <div className="alert alert-warning small">
+                <strong>Last rejected request:</strong> <span className="mono tiny">{reason}</span>
+                <div className="tiny muted" style={{ marginTop: '.25rem' }}>{hint}</div>
+              </div>;
+            })()}
             <p className="small soft" style={{ margin: 0 }}>Webhook URL for the provider dashboard: <span className="mono tiny">{String(kyc.data.webhookUrl)}</span></p>
             <div className="row" style={{ gap: '.4rem' }}>
               {Object.entries(kyc.data.counts ?? {}).map(([key, value]) => <span className="pill" key={key}>{key}: {String(value)}</span>)}

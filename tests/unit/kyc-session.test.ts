@@ -73,7 +73,10 @@ test('a provider session posts the documented request and returns the hosted URL
     const body = JSON.parse(String(calls[0]!.init.body));
     assert.equal(body.workflow_id, 'wf_123');
     assert.equal(body.vendor_data, 'user-1');
-    assert.match(String(body.callback), /\/settings\?kyc=return#verification$/);
+    // No fragment: a `#` in a callback is stripped by browsers and refused by
+    // strict provider validators. The tab travels as a query parameter instead.
+    assert.match(String(body.callback), /\/settings\?kyc=return&tab=verification$/);
+    assert.doesNotMatch(String(body.callback), /#/);
 
     // The local row is created before the provider call, then linked.
     const insert = statements.find((entry) => /INSERT INTO kyc_sessions/.test(entry.sql));
@@ -96,6 +99,34 @@ test('a provider failure is a clear 503 and marks the session failed', async () 
       return true;
     });
     assert.ok(statements.some((entry) => /failure_reason/.test(entry.sql) && /provider_http_500/.test(JSON.stringify(entry.params))));
+  });
+});
+
+test('a 400 stores the vendor\'s explanation, not just the status code', async () => {
+  // This is the failure that actually happened in production: Didit answered
+  // 400, the database kept only `provider_http_400`, and the useful sentence —
+  // which field was wrong — existed only in the runtime log.
+  await withEnv(settings, async () => {
+    const { db, statements } = stubDb({ user: { email: 'p@example.com', username: 'Player', status: 'active' } });
+    const service = new KycService(db, eligibility, logger, {
+      fetchImpl: async () => new Response(
+        JSON.stringify({ workflow_id: ['Invalid pk "nope" - object does not exist.'] }),
+        { status: 400, headers: { 'content-type': 'application/json' } },
+      ),
+    });
+    await assert.rejects(service.startSession('user-1'), (error: any) => {
+      assert.equal(error.status, 503);
+      assert.match(String(error.message), /provider rejected/i);
+      return true;
+    });
+    const recorded = statements.find((entry) => /failure_reason/.test(entry.sql));
+    assert.ok(recorded, 'the failed session is recorded');
+    const reason = String((recorded!.params as unknown[])[1]);
+    assert.match(reason, /^provider_http_400: /);
+    assert.match(reason, /workflow_id/);
+    assert.match(reason, /Invalid pk/);
+    // Never the raw JSON envelope.
+    assert.doesNotMatch(reason, /[{}]/);
   });
 });
 

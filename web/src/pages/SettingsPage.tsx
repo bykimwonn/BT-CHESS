@@ -21,7 +21,12 @@ export function SettingsPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<Tab>(() => location.hash === '#verification' ? 'verification' : 'account');
+  // The hosted provider returns us to `?kyc=return&tab=verification`. The hash
+  // form is kept because older links and the in-app "Review verification"
+  // links use it.
+  const verificationRequested = location.hash === '#verification'
+    || new URLSearchParams(location.search).get('tab') === 'verification';
+  const [tab, setTab] = useState<Tab>(() => (verificationRequested ? 'verification' : 'account'));
   const [profile, setProfile] = useState({ displayName: user?.displayName ?? '', bio: '', avatarUrl: '', birthYear: '' });
   const [password, setPassword] = useState({ current: '', next: '', confirm: '' });
   const [mfa, setMfa] = useState<{ secret: string; otpauthUrl: string } | null>(null);
@@ -51,8 +56,10 @@ export function SettingsPage() {
   });
 
   useEffect(() => {
-    if (location.hash === '#verification') setTab('verification');
-  }, [location.hash]);
+    if (location.hash === '#verification' || new URLSearchParams(location.search).get('tab') === 'verification') {
+      setTab('verification');
+    }
+  }, [location.hash, location.search]);
 
   // Returning from the hosted provider: poll until the signed webhook lands.
   useEffect(() => {

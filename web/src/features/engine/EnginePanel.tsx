@@ -19,6 +19,8 @@ export interface EngineResultView {
 interface EnginePanelProps {
   fen: string;
   moves: string[];
+  /** Analyse each position automatically as the caller steps through a game. */
+  autoAnalyse?: boolean;
   onArrowsChange?: (arrows: Arrow[]) => void;
   onResult?: (result: EngineResultView) => void;
   compact?: boolean;
@@ -41,7 +43,7 @@ function evalPercent(result: BrowserEngineResult | null, server: Record<string, 
   return Math.max(2, Math.min(98, 50 + Math.tanh(scoreCp / 400) * 48));
 }
 
-export function EnginePanel({ fen, moves, onArrowsChange, onResult, compact = false }: EnginePanelProps) {
+export function EnginePanel({ fen, moves, autoAnalyse = false, onArrowsChange, onResult, compact = false }: EnginePanelProps) {
   const engine = useStockfish();
   const toast = useToast();
   const [depth, setDepth] = useState(14);
@@ -64,12 +66,14 @@ export function EnginePanel({ fen, moves, onArrowsChange, onResult, compact = fa
     } finally { setBusy(false); }
   }, [engine, fen, moves, depth, timeMs, multipv, onArrowsChange, toast]);
 
+  const autoOn = auto || autoAnalyse;
+
   useEffect(() => {
-    if (!auto || engine.status !== 'ready') return;
+    if (!autoOn || engine.status !== 'ready') return;
     const timer = window.setTimeout(() => { void request(); }, 180);
     return () => window.clearTimeout(timer);
     // request changes with engine state; auto analysis is intentionally debounced.
-  }, [auto, fen, moves.join(' '), depth, timeMs, multipv, engine.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [autoOn, fen, moves.join(' '), depth, timeMs, multipv, engine.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const serverAnalyse = useCallback(async () => {
     setBusy(true);

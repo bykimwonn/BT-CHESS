@@ -929,6 +929,15 @@ export function createApiRouter(ctx: AppContext): Router {
     res.json({ ok: true, verification });
   }));
   router.get('/admin/kyc', adminRoute, wrap(async (_req, res) => res.json(await ctx.kyc.overview())));
+  // Verification-engine detection: is the provider reachable, holding a valid
+  // key, and are open sessions being resolved without an operator? `?probe=1`
+  // forces a live check instead of the one-minute cache.
+  router.get('/admin/kyc/health', adminRoute, wrap(async (req, res) => {
+    res.json(await ctx.kyc.health({ force: req.query.probe === '1' }));
+  }));
+  router.post('/admin/kyc/reconcile', adminRoute, wrap(async (_req, res) => {
+    res.json(await ctx.kyc.reconcilePending({ olderThanMinutes: 0 }));
+  }));
   router.get('/admin/games', adminRoute, wrap(async (req, res) => res.json({ items: await ctx.admin.gameList({
     status: typeof req.query.status === 'string' ? req.query.status : undefined,
     limit: intParam(req.query.limit, 50, 200), offset: intParam(req.query.offset, 0, 10_000),

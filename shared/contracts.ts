@@ -140,6 +140,8 @@ export interface GameSnapshot {
   version: number;
   status: GameStatus;
   mode: OperatingMode;
+  /** false for a casual game: the result never touches ratings. */
+  rated: boolean;
   fen: string;
   initialFen: string;
   pgn: string;
@@ -201,6 +203,8 @@ export interface ChallengeView {
   requiresAcceptance: boolean;
   /** Colour the creator asked for; 'random' is decided at accept time. */
   creatorColor?: 'random' | 'white' | 'black';
+  /** false means a casual game: played, settled and recorded, but unrated. */
+  rated: boolean;
 }
 
 export interface PlatformStatus {

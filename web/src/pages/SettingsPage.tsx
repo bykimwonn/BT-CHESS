@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { EligibilityView, PlatformStatus } from '@shared/contracts';
 import { browserTimeZone, countryOptions, formatLocalDateTime, isValidTimeZone } from '@shared/countries';
 import { api, errorMessage } from '../lib/api';
+import { describeUserAgent } from '../lib/deviceLabel';
 import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
 import { BOARD_THEMES, PIECE_THEMES, usePreferences } from '../app/ThemeProvider';
@@ -334,10 +335,30 @@ export function SettingsPage() {
           <section className="card"><div className="card-header"><h2 className="card-title">Active sessions</h2>
             <button className="btn btn-sm" onClick={() => void api('/auth/revoke-sessions', { method: 'POST', body: {} }).then(() => sessions.refetch())}>Revoke others</button></div>
             {sessions.data?.items.length === 0 && <p className="small muted">No sessions found.</p>}
-            <div className="stack" style={{ gap: '.5rem' }}>{sessions.data?.items.map((session) => <div className="alert" key={String(session.id)}>
-              <div className="spread"><strong>{String(session.user_agent || 'Unknown browser').slice(0, 60)}</strong><span className="tiny muted">{new Date(String(session.created_at)).toLocaleString()}</span></div>
-              <button className="btn btn-sm" onClick={() => void api(`/auth/sessions/${String(session.id)}`, { method: 'DELETE' }).then(() => sessions.refetch())}>Revoke</button>
-            </div>)}</div>
+            <div className="stack" style={{ gap: '.5rem' }}>{sessions.data?.items.map((session) => {
+              const device = describeUserAgent(typeof session.user_agent === 'string' ? session.user_agent : null);
+              const current = session.current === true;
+              return (
+                <div className="alert session-row" key={String(session.id)}>
+                  <div className="spread" style={{ gap: '.5rem', flexWrap: 'wrap' }}>
+                    <span className="session-device">
+                      <Icon name={device.mobile ? 'user' : 'settings'} size={15} />
+                      <strong>{device.label}</strong>
+                      {current && <span className="pill pill-success" data-testid="current-session">This device</span>}
+                    </span>
+                    <span className="tiny muted">Started {new Date(String(session.created_at)).toLocaleString()}</span>
+                  </div>
+                  <div className="spread" style={{ gap: '.5rem', flexWrap: 'wrap', marginTop: '.35rem' }}>
+                    <span className="tiny muted">Last seen {session.last_seen_at ? new Date(String(session.last_seen_at)).toLocaleString() : '—'}</span>
+                    <button className="btn btn-sm" disabled={current}
+                      title={current ? 'Sign out to end this session' : undefined}
+                      onClick={() => void api(`/auth/sessions/${String(session.id)}`, { method: 'DELETE' }).then(() => sessions.refetch())}>
+                      {current ? 'Current' : 'Revoke'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}</div>
           </section>
         </div>
         <aside className="card"><div className="card-header"><h2 className="card-title">Multi-factor authentication</h2><span className={`pill ${mfaEnabled ? 'pill-success' : 'pill-danger'}`}>{mfaEnabled ? 'Enabled' : 'Disabled'}</span></div>

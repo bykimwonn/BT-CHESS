@@ -157,6 +157,8 @@ export class CompetitionService {
       inviteUrl: null, gameId: row.game_id ? String(row.game_id) : null,
       requiresAcceptance: Number(row.stake_cents) > 0,
       creatorColor: (row.creator_color as ChallengeView['creatorColor']) ?? 'random',
+      // Older rows predate the column; anything without an explicit false is rated.
+      rated: row.rated !== false,
     };
   }
 
@@ -195,12 +197,12 @@ export class CompetitionService {
       await tx.query(
         `INSERT INTO challenges
           (id, creator_id, opponent_id, kind, invite_token_hash, time_control, stake_cents,
-           fee_bps, terms, terms_hash, rating_range, creator_color, status, expires_at)
-         VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb,$10,$11,$12,'open',$13)`,
+           fee_bps, terms, terms_hash, rating_range, creator_color, rated, status, expires_at)
+         VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb,$10,$11,$12,$13,'open',$14)`,
         [challengeId, userId, opponentId, data.kind, inviteToken ? sha256(inviteToken) : null,
           JSON.stringify(timeControl), data.stakeCents, quote.feeBps,
           JSON.stringify(quote.terms), quote.termsHash, data.ratingRange, data.creatorColor,
-          expiresAt.toISOString()],
+          data.rated, expiresAt.toISOString()],
       );
       if (quote.terms && quote.termsHash) {
         await tx.query(
@@ -218,6 +220,7 @@ export class CompetitionService {
       }
       await audit(tx, 'challenge.created', 'challenge', challengeId, {
         kind: data.kind, stakeCents: data.stakeCents, mode: quote.mode, termsHash: quote.termsHash,
+        rated: data.rated,
       }, { type: 'user', id: userId });
     });
     const challenge = await this.getChallenge(challengeId, userId);
@@ -406,7 +409,7 @@ export class CompetitionService {
         const { whiteId, blackId } = this.assignColors(challenge, userId);
         await this.reserveStakes(tx, challengeId, whiteId, blackId, terms);
         const created = await this.games.createGame({
-          whiteId, blackId, mode: this.modeFor(stake),
+          whiteId, blackId, mode: this.modeFor(stake), rated: challenge.rated !== false,
           timeControl: challenge.time_control as TimeControl,
           challengeId, terms, termsHash: String(challenge.terms_hash),
         }, tx);
@@ -415,7 +418,7 @@ export class CompetitionService {
       }
       const { whiteId, blackId } = this.assignColors(challenge, userId);
       const created = await this.games.createGame({
-        whiteId, blackId, mode: 'free',
+        whiteId, blackId, mode: 'free', rated: challenge.rated !== false,
         timeControl: challenge.time_control as TimeControl, challengeId, terms: null,
       }, tx);
       await tx.query(`UPDATE game_invitations SET status = 'accepted', accepted_at = now() WHERE challenge_id = $1`, [challengeId]);

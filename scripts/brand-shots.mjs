@@ -110,14 +110,15 @@ const run = async () => {
     await page.locator('select').first().selectOption('ZW');
     await page.getByRole('checkbox', { name: 'Accept terms' }).check();
     await page.locator('button[type="submit"]').click();
-    await page.waitForURL('**/play', { timeout: 20000 });
+    await page.waitForSelector('[data-testid="dashboard-greeting"]', { timeout: 20000 });
 
-    await shot('03-desktop-play', '.play-friend');
+    await page.goto(`${base}/play`, { waitUntil: 'domcontentloaded' });
+    await shot('03-desktop-play', '[data-testid="quick-match"]');
     for (const [name, route, selector] of [
       ['04-desktop-puzzles', '/puzzles', '.container'],
       ['05-desktop-wallet', '/wallet', '.container'],
       ['06-desktop-settings', '/settings', '.container'],
-      ['07-desktop-dashboard', '/', '.welcome-strip'],
+      ['07-desktop-dashboard', '/', '[data-testid="dashboard-greeting"]'],
     ]) {
       await page.goto(`${base}${route}`, { waitUntil: 'domcontentloaded' });
       await shot(name, selector);
@@ -130,7 +131,7 @@ const run = async () => {
     });
     const mobile = await phone.newPage();
     await mobile.goto(base, { waitUntil: 'domcontentloaded' });
-    await mobile.waitForSelector('.welcome-strip');
+    await mobile.waitForSelector('[data-testid="dashboard-greeting"]');
     await mobile.waitForTimeout(400);
     await mobile.screenshot({ path: path.join(outDir, '08-mobile-dashboard.png') });
     console.log('shot 08-mobile-dashboard');
@@ -139,7 +140,7 @@ const run = async () => {
     await mobile.screenshot({ path: path.join(outDir, '09-mobile-menu.png') });
     console.log('shot 09-mobile-menu');
     await mobile.goto(`${base}/play`, { waitUntil: 'domcontentloaded' });
-    await mobile.waitForSelector('.play-friend');
+    await mobile.waitForSelector('[data-testid="quick-match"]');
     await mobile.waitForTimeout(400);
     await mobile.screenshot({ path: path.join(outDir, '10-mobile-play.png') });
     console.log('shot 10-mobile-play');

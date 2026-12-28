@@ -7,6 +7,7 @@ import { useToast } from '../app/ToastProvider';
 import { Icon } from '../components/Icon';
 import { BrandLogo } from '../components/BrandLogo';
 import { browserTimeZone, countryOptions } from '@shared/countries';
+import { landingPath } from '../lib/safeNext';
 
 type Mode = 'login' | 'register' | 'forgot' | 'reset' | 'verify' | 'mfa-reset';
 
@@ -29,7 +30,9 @@ export function AuthPage() {
     : location.pathname === '/reset-password' ? 'reset' : null;
   const initial = routeMode ?? (params.get('mode') as Mode | null) ?? (params.get('token') ? 'reset' : 'login');
   const token = params.get('token') ?? '';
-  const next = params.get('next') ?? '/play';
+  // `next` is user input, so it is validated (and role-checked) per account at
+  // the moment of landing — see web/src/lib/safeNext.ts.
+  const next = params.get('next');
   const [mode, setMode] = useState<Mode>(['login', 'register', 'forgot', 'reset', 'verify', 'mfa-reset'].includes(initial) ? initial : 'login');
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
@@ -98,11 +101,11 @@ export function AuthPage() {
           toast.error('Could not continue', 'Enter your email address and password.');
           return;
         }
-        await login(email, password, mfaCode || undefined);
+        const signedIn = await login(email, password, mfaCode || undefined);
         // A previous failed attempt must not stay on screen after success.
         toast.clear();
         toast.success('Welcome back', 'Your secure session is active.');
-        navigate(next, { replace: true });
+        navigate(landingPath(next, signedIn), { replace: true });
       } else if (mode === 'register') {
         const problems = validateRegistration({ username, email, password, confirmPassword, acceptTerms });
         if (Object.keys(problems).length) {
@@ -125,7 +128,7 @@ export function AuthPage() {
         } else {
           toast.info('Account created — verification email not delivered', `${result.emailDelivery.reason ?? 'The SMTP server did not accept the message.'} You can retry from Settings.`);
         }
-        navigate(next, { replace: true });
+        navigate(landingPath(next, result.user), { replace: true });
       } else if (mode === 'forgot') {
         const result = await api<{ delivered: boolean; devResetToken?: string; reason?: string }>('/auth/forgot', { method: 'POST', body: { email } });
         setNotice(result.delivered

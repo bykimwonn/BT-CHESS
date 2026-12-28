@@ -108,3 +108,25 @@ test('only failures a restart cannot fix are treated as persistent', () => {
   assert.equal(isPersistentDatabaseFailure({ code: 'ENOTFOUND' }), false, 'DNS may still come up');
   assert.equal(isPersistentDatabaseFailure({ code: '53300' }), false, 'pool exhaustion can clear on restart');
 });
+
+test('a connection string that swallowed pasted text is named as such', () => {
+  // Exactly what one Render deploy held: a note appended to the URI, so the
+  // database name became "postgres.  Is that correct structure".
+  const target = describeDatabaseTarget(
+    'postgresql://postgres.xvuredrlstxzlsxfvota:secret@aws-0-eu-central-1.pooler.supabase.com:6543/postgres.%20%20Is%20that%20correct%20structure',
+  );
+  const warnings = target.warnings.join(' ');
+  assert.match(warnings, /contains spaces/);
+  assert.match(warnings, /pasted prose/);
+  assert.match(warnings, /ssl=require|sslmode=require/);
+  assert.match(warnings, /port 5432/, 'transaction-mode pooler port is called out');
+  assert.equal(target.ssl, false);
+
+  const clean = describeDatabaseTarget(
+    'postgresql://postgres.xvuredrlstxzlsxfvota:secret@aws-0-eu-central-1.pooler.supabase.com:5432/postgres?sslmode=require',
+  );
+  assert.equal(clean.database, 'postgres');
+  assert.equal(clean.ssl, true);
+  assert.ok(!clean.warnings.join(' ').includes('pasted prose'));
+  assert.ok(!clean.warnings.join(' ').includes('port 5432'), 'session mode is the recommended port, not a warning');
+});

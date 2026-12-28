@@ -113,7 +113,7 @@ server/                 Express 4 + Socket.IO authoritative API
   admin/                dashboard, disputes, reviews, audit, compliance
 shared/                 pure contracts and validation shared by client/server
 tests/                  unit, integration, UI, E2E and real-browser tests
-docs/                   architecture, deployment, operations, payments, compliance, security, costs, API
+docs/                   architecture, deployment, operations, payments, board, compliance, security, costs, API
 ```
 
 The browser never supplies balances, results, clocks, ratings or settlements. Financial and game state transitions are committed in PostgreSQL transactions.
@@ -144,6 +144,7 @@ All adapters are unconfigured until credentials and merchant approval are suppli
 - [Architecture](docs/ARCHITECTURE.md)
 - [International architecture](docs/INTERNATIONAL.md)
 - [API](docs/API.md)
+- [Board, premoves and puzzle flow](docs/BOARD.md)
 - [Deployment](docs/DEPLOYMENT.md)
 - [Operations](docs/OPERATIONS.md)
 - [Payments](docs/PAYMENTS.md)

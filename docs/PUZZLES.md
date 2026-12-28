@@ -124,6 +124,11 @@ same reason; the reply route removes that trap.
 Correct: +8 puzzle rating. Incorrect: −5. Both are stored in `puzzle_attempts`, and the
 rating lives on `profiles.puzzle_rating`.
 
+The page is a board, not a list: one position at a time, a solved line records
+itself and the next puzzle takes the board automatically. Feedback is a line under
+the board (no toasts), and a refused move rewinds the board silently. See
+[BOARD.md](BOARD.md) for the interaction rules shared with the game board.
+
 ## Endpoints
 
 | Endpoint | Query | Notes |

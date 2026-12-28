@@ -1,10 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Chess } from 'chess.js';
 import type { GameSnapshot } from '@shared/contracts';
 import { api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../app/AuthProvider';
 import { boardDelay, chatDelay, presenceDelay } from './polling';
 
 interface ChatMessage { username: string; text: string; at: string }
+
+/**
+ * A move the player queued during the opponent's turn.
+ *
+ * One premove at a time, the Lichess rule: it is executed the instant the
+ * opponent's move arrives if it is legal in the new position, and dropped (with a
+ * one-line notice, never a dialog) if it is not. Chess.com allows several queued
+ * premoves; one is the honest default for a server-authoritative board because
+ * every queued move still has to be accepted by the server.
+ */
+export interface Premove { from: string; to: string; promotion?: string }
 
 export function useGame(gameId: string) {
   const { user } = useAuth();
@@ -14,6 +26,9 @@ export function useGame(gameId: string) {
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [replayPly, setReplayPly] = useState<number | null>(null);
   const [pendingMove, setPendingMove] = useState(false);
+  const [premove, setPremove] = useState<Premove | null>(null);
+  const [premoveNotice, setPremoveNotice] = useState<string | null>(null);
+  const premoveRef = useRef<Premove | null>(null);
   const [apiReachable, setApiReachable] = useState(false);
   const serverOffset = useRef(0);
   const pollInFlight = useRef(false);
@@ -81,7 +96,7 @@ export function useGame(gameId: string) {
     async function poll() {
       try { await refresh(); } catch { /* keep retrying while this view is mounted */ }
       if (stopped) return;
-      timer = window.setTimeout(poll, boardDelay({ status, hidden: document.hidden }));
+      timer = window.setTimeout(poll, boardDelay({ status, hidden: document.hidden, premove: !!premoveRef.current }));
     }
     void poll();
     const onVisible = () => {
@@ -164,6 +179,24 @@ export function useGame(gameId: string) {
     } finally { setPendingMove(false); }
   }, [snapshot, gameId, refresh]);
 
+  // --------------------------------------------------------------- premoves
+  const queuePremove = useCallback((from: string, to: string, promotion?: string) => {
+    setPremoveNotice(null);
+    setPremove({ from, to, promotion });
+    // Ask for a snapshot straight away: the opponent may have moved while the
+    // player was still placing the piece.
+    void refresh().catch(() => undefined);
+  }, [refresh]);
+
+  const clearPremove = useCallback(() => setPremove(null), []);
+
+  useEffect(() => { premoveRef.current = premove; }, [premove]);
+
+  // The game ended or the board is not ours to act on: nothing to wait for.
+  useEffect(() => {
+    if (snapshot && snapshot.status !== 'active') setPremove(null);
+  }, [snapshot?.status]);
+
   const action = useCallback(async (restPath: string, payload: Record<string, unknown> = {}) => {
     try {
       await api(`/games/${gameId}/${restPath}`, { method: 'POST', body: payload });
@@ -180,7 +213,7 @@ export function useGame(gameId: string) {
     setChat((list) => [...list.slice(-49), message]);
   }, [gameId]);
 
-  const viewerColor = useMemo(() => {
+  const viewerColor = useMemo<'white' | 'black' | null>(() => {
     if (!snapshot || !user) return null;
     if (snapshot.white.userId === user.id) return 'white';
     if (snapshot.black.userId === user.id) return 'black';
@@ -190,6 +223,26 @@ export function useGame(gameId: string) {
   const isMyTurn = !!snapshot && snapshot.status === 'active' && !!viewerColor &&
     ((snapshot.fen.split(' ')[1] === 'w' && viewerColor === 'white') ||
       (snapshot.fen.split(' ')[1] === 'b' && viewerColor === 'black'));
+
+  // Fire the queued premove the moment it becomes our turn. Whether it is legal
+  // is only knowable now — that is the whole point of a premove.
+  useEffect(() => {
+    if (!premove || !snapshot || snapshot.status !== 'active' || !isMyTurn || pendingMove) return;
+    const queued = premove;
+    setPremove(null);
+    let legal = false;
+    try {
+      legal = new Chess(snapshot.fen).moves({ verbose: true }).some((move) =>
+        move.from === queued.from && move.to === queued.to &&
+        (!queued.promotion || move.promotion === queued.promotion));
+    } catch { legal = false; }
+    if (!legal) {
+      setPremoveNotice('Premove dropped — it is not legal in this position.');
+      return;
+    }
+    void submitMove(queued.from, queued.to, queued.promotion)
+      .catch((error: unknown) => setPremoveNotice(`Premove dropped — ${errorMessage(error)}`));
+  }, [premove, snapshot?.fen, isMyTurn, pendingMove, submitMove]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const replayFen = replayPly === null || !snapshot
     ? snapshot?.fen ?? null
@@ -201,6 +254,7 @@ export function useGame(gameId: string) {
   return {
     snapshot, loading, error, refresh, chat, clocks: displayClocks,
     submitMove, pendingMove, resign, offerDraw, answerDraw, claimDraw, sendChat,
+    premove, queuePremove, clearPremove, premoveNotice, clearPremoveNotice: () => setPremoveNotice(null),
     viewerColor, isSpectator, isMyTurn, connected: apiReachable,
     orientation: (viewerColor ?? 'white') as 'white' | 'black',
     replayPly, setReplayPly, replayFen, replayUciMoves,

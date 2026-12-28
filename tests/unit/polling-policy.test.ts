@@ -4,6 +4,7 @@ import {
   BOARD_ACTIVE_MS,
   BOARD_HIDDEN_MS,
   BOARD_IDLE_MS,
+  BOARD_PREMOVE_MS,
   CHAT_ACTIVE_MS,
   PRESENCE_ACTIVE_MS,
   PRESENCE_HIDDEN_MS,
@@ -48,4 +49,12 @@ test('presence keeps the opponent honest while hidden, then stops when decided',
   assert.equal(presenceDelay({ status: null, hidden: false }), PRESENCE_ACTIVE_MS);
   assert.equal(presenceDelay({ status: 'finished', hidden: false }), null);
   assert.equal(presenceDelay({ status: 'aborted', hidden: true }), null);
+});
+
+test('a queued premove buys a short burst of fast polling, and nothing more', () => {
+  assert.equal(boardDelay({ status: 'active', hidden: false, premove: true }), BOARD_PREMOVE_MS);
+  assert.ok(BOARD_PREMOVE_MS < BOARD_ACTIVE_MS, 'the burst must actually be faster');
+  // The burst is bounded: it never applies to a finished game or a hidden tab.
+  assert.equal(boardDelay({ status: 'finished', hidden: false, premove: true }), BOARD_IDLE_MS);
+  assert.equal(boardDelay({ status: 'active', hidden: true, premove: true }), BOARD_HIDDEN_MS);
 });

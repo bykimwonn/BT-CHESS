@@ -195,6 +195,60 @@ export function formatDatabaseTarget(target: DatabaseTarget): string {
 }
 
 /**
+ * Problems that make connecting pointless.
+ *
+ * The warnings above are advisory; these are fatal. A connection string that
+ * was retyped with prose in it, or that lost its database name, will never
+ * authenticate no matter how long the process waits — and on a platform with a
+ * 15-minute deploy timeout, "waiting" is exactly what it used to do. Returning
+ * them before the first TCP connection lets startup fail in a second with the
+ * fix printed, instead of hanging until the platform kills the deploy with a
+ * misleading "no open ports" error.
+ */
+export function fatalDatabaseUrlProblems(url: string): string[] {
+  const problems: string[] = [];
+  if (!url) return ['DATABASE_URL is empty.'];
+
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return ['DATABASE_URL is not a parseable URL. Copy the whole postgresql:// URI from the provider instead of retyping it.'];
+  }
+
+  if (!/^postgres(ql)?:$/.test(parsed.protocol)) {
+    problems.push(`DATABASE_URL uses the scheme "${parsed.protocol}" instead of postgres:, so it cannot be a Postgres connection string.`);
+  }
+  if (!parsed.hostname) {
+    problems.push('DATABASE_URL has no host.');
+  }
+
+  const user = decodeSafe(parsed.username);
+  const password = decodeSafe(parsed.password);
+  const database = decodeSafe(parsed.pathname.replace(/^\//, ''));
+
+  if (/\s/.test(decodeSafe(url))) {
+    problems.push('DATABASE_URL contains spaces (encoded or literal). The dashboard value has extra pasted text in it.');
+  }
+  if (!database) {
+    problems.push('DATABASE_URL has no database name after the host (it should end in /postgres).');
+  } else if (/\s/.test(database) || !/^[A-Za-z_][A-Za-z0-9_$]*$/.test(database)) {
+    problems.push(`DATABASE_URL names the database "${database}", which is not a valid database name — it looks like pasted prose. The name should be exactly "postgres".`);
+  }
+  if (/\s/.test(user) || (user && !/^[A-Za-z0-9_.-]+$/.test(user))) {
+    problems.push('The user in DATABASE_URL contains spaces or characters a role name cannot have. Replace the whole value with the provider\'s connection string.');
+  }
+  if (/\s/.test(password)) {
+    problems.push('The password in DATABASE_URL contains spaces, so it was pasted with surrounding text. Copy the URI again and keep the password percent-encoded.');
+  }
+
+  if (problems.length) {
+    problems.push('Supabase: Dashboard → Connect → copy the Session pooler URI (port 5432) and paste it as the whole value. Never append prose to it.');
+  }
+  return problems;
+}
+
+/**
  * Some database failures cannot be fixed by restarting: a rejected password,
  * a wrong role or a missing database will fail identically on every attempt.
  * Those are reported as configuration errors so the platform stops cycling the

@@ -1,4 +1,5 @@
 import type { Database } from '../db/client.js';
+import type { SchemaStatus } from '../db/migrate.js';
 import { evaluateCompliance, type ComplianceState } from '../config/compliance.js';
 import { ConfigService } from './config-service.js';
 import { createLogger, type AppLogger } from './logger.js';
@@ -43,6 +44,8 @@ export interface AppContext {
   analysis: AnalysisService;
   admin: AdminService;
   realtime: RealtimeService | null;
+  /** Whether the database schema matches this build. Reported on /api/health. */
+  schema?: SchemaStatus;
 }
 
 export function createContext(db: Database, log: AppLogger = createLogger()): AppContext {

@@ -17,6 +17,7 @@ import { AppError, badRequest, forbidden, notFound, unauthorized } from '../serv
 import { uuid } from '../services/ids.js';
 import { CSRF_COOKIE, findSession, parseCookies, requireAdmin, requireAgent, requireAuth, requireCsrf, type AuthedRequest } from '../auth/session.js';
 import { validFen } from '../games/rules.js';
+import { checkSolverMoves, verifySolution } from '../puzzles/service.js';
 import type { GameEvents } from '../games/service.js';
 import { ProviderError } from '../payments/types.js';
 import { createLogger } from '../services/logger.js';
@@ -612,7 +613,7 @@ export function createApiRouter(ctx: AppContext): Router {
       'SELECT fen, solution, rating, theme FROM puzzles WHERE id = $1', [req.params.id]);
     const puzzle = result.rows[0];
     if (!puzzle) throw notFound('Puzzle not found');
-    const correct = verifyPuzzle(puzzle.fen, puzzle.solution, input.moves, puzzle.theme);
+    const correct = verifySolution(puzzle, input.moves);
     const delta = correct ? 8 : -5;
     await db.transaction(async (tx) => {
       await tx.query(
@@ -626,25 +627,35 @@ export function createApiRouter(ctx: AppContext): Router {
   }));
 
   /**
-   * Exact-solution verification.
+   * The opponent's answer, so the solver only ever plays their own moves.
    *
-   * Checkmate is required only for mate themes. Requiring it everywhere made
-   * every non-mate puzzle (forks, pins, endgames — the majority of a real puzzle
-   * set) impossible to solve: the moves matched and the answer was still marked
-   * wrong. Mate puzzles keep the strict rule, because for those the mate *is* the
-   * solution.
+   * The board used to let the player move for the opponent as well, and the
+   * attempt required one specific reply — which made a mate-in-2 with two legal
+   * defences unsolvable. Now each solver move is checked as it is played and the
+   * stored answer is returned: wrong move, immediate "not the solution"; right
+   * move, the board answers for the opponent.
+   *
+   * Public on purpose: signed-out visitors may solve puzzles, they just cannot
+   * record a rating change.
    */
-  function verifyPuzzle(fen: string, solution: string[], moves: string[], theme = ''): boolean {
-    if (moves.length !== solution.length) return false;
-    const chess = new Chess();
-    try { chess.load(fen); } catch { return false; }
-    for (let i = 0; i < moves.length; i++) {
-      if (moves[i] !== solution[i]) return false;
-      const move = chess.move({ from: moves[i].slice(0, 2) as Square, to: moves[i].slice(2, 4) as Square, promotion: moves[i][4] });
-      if (!move) return false;
-    }
-    return /^mateIn\d$/.test(theme) ? chess.isCheckmate() : true;
-  }
+  router.post('/puzzles/:id/reply', wrap(async (req, res) => {
+    const input = z.object({
+      moves: z.array(z.string().regex(/^[a-h][1-8][a-h][1-8][qrbn]?$/)).min(1).max(8),
+    }).parse(req.body);
+    const result = await db.query<{ fen: string; solution: string[]; theme: string; rating: number }>(
+      'SELECT fen, solution, theme, rating FROM puzzles WHERE id = $1', [req.params.id]);
+    const puzzle = result.rows[0];
+    if (!puzzle) throw notFound('Puzzle not found');
+    const check = checkSolverMoves(puzzle, input.moves);
+    if (!check.correct) return res.json({ correct: false, reason: check.reason, rating: puzzle.rating });
+    res.json({
+      correct: true,
+      complete: check.complete,
+      reply: check.reply ?? null,
+      fen: check.fen,
+      rating: puzzle.rating,
+    });
+  }));
 
   // -------------------------------------------------------------- account
   router.get('/me', protectedRoute, wrap(async (req, res) => {

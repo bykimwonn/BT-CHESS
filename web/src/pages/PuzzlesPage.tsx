@@ -42,8 +42,14 @@ export function PuzzlesPage() {
    */
   const [active, setActive] = useState<Puzzle | null>(null);
   const [fen, setFen] = useState('');
+  /** The solver's own moves — what the attempt endpoint verifies. */
   const [moves, setMoves] = useState<string[]>([]);
+  /** Every move on the board, including the opponent's answers played by the server. */
+  const [line, setLine] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<{ correct: boolean; delta: number; solution?: string[] } | null>(null);
+  /** A move the server rejected. The board is rewound; the player tries again. */
+  const [wrong, setWrong] = useState<string | null>(null);
+  const [lineComplete, setLineComplete] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const puzzles = useQuery({
@@ -72,6 +78,9 @@ export function PuzzlesPage() {
     if (!active) return;
     setFen(active.fen);
     setMoves([]);
+    setLine([]);
+    setWrong(null);
+    setLineComplete(false);
     setFeedback(null);
   }, [active?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -80,14 +89,53 @@ export function PuzzlesPage() {
     catch { return []; }
   }, [fen]);
 
-  const onMove = (from: string, to: string, promotion?: string) => {
-    if (feedback?.correct) return;
+  /**
+   * One move, one verdict.
+   *
+   * The player only ever moves their own pieces: the server checks the move
+   * against the stored line and answers for the opponent. A rejected move puts
+   * the board back exactly where it was, so a wrong try costs nothing but a
+   * message.
+   */
+  const onMove = async (from: string, to: string, promotion?: string) => {
+    if (!active || feedback?.correct || lineComplete || busy) return;
     const chess = new Chess(fen);
     const move = chess.move({ from: from as Square, to: to as Square, promotion });
     if (!move) return;
+    const uci = move.from + move.to + (move.promotion ?? '');
+    const before = fen;
+    const attempted = [...moves, uci];
     setFen(chess.fen());
-    setMoves((list) => [...list, move.from + move.to + (move.promotion ?? '')]);
+    setMoves(attempted);
+    setLine((list) => [...list, uci]);
+    setWrong(null);
     setFeedback(null);
+    setBusy(true);
+    try {
+      const result = await api<{ correct: boolean; complete: boolean; reply: string | null; fen: string; reason?: string }>(
+        `/puzzles/${active.id}/reply`, { method: 'POST', body: { moves: attempted } },
+      );
+      if (!result.correct) {
+        setFen(before);
+        setMoves(moves);
+        setLine((list) => list.slice(0, -1));
+        setWrong(result.reason ?? 'That is not the puzzle move.');
+        return;
+      }
+      if (result.reply) {
+        const answer = result.reply;
+        setLine((list) => [...list, answer]);
+        setFen(result.fen);
+      } else {
+        setLineComplete(true);
+      }
+    } catch (error) {
+      // Offline or the server is asleep: keep the move and let "Check solution"
+      // decide. A silent rewind would look like the board rejected a legal move.
+      toast.error('Could not verify the move', errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const check = async () => {
@@ -109,6 +157,9 @@ export function PuzzlesPage() {
     if (!active) return;
     setFen(active.fen);
     setMoves([]);
+    setLine([]);
+    setWrong(null);
+    setLineComplete(false);
     setFeedback(null);
   };
 
@@ -169,18 +220,20 @@ export function PuzzlesPage() {
               <div className="card-header">
                 <div>
                   <h2 className="card-title">{heading}</h2>
-                  <p className="card-subtitle">Find the winning move. The server validates the exact solution{/^mateIn\d$/.test(active.theme) ? ' and the mate' : ''}.</p>
+                  <p className="card-subtitle">Find the winning move{/^mateIn\d$/.test(active.theme) ? ' and force the mate' : ''}. Only your moves are yours to play — the board answers for the opponent.</p>
                 </div>
-                <span className="pill">{moves.length} move{moves.length === 1 ? '' : 's'} played</span>
+                <span className="pill">{moves.length} of your move{moves.length === 1 ? '' : 's'} played</span>
               </div>
-              <ChessBoard className="compact-board puzzle-board" fen={fen} legalMoves={legalMoves} onMove={onMove}
+              <ChessBoard className="compact-board puzzle-board" fen={fen} legalMoves={legalMoves} onMove={(from, to, promotion) => void onMove(from, to, promotion)}
                 onIllegal={(message) => toast.info('Illegal move', message)}
-                disabled={!!feedback?.correct}
-                lastMove={moves.length ? { from: moves[moves.length - 1]!.slice(0, 2), to: moves[moves.length - 1]!.slice(2, 4) } : null} />
+                disabled={!!feedback?.correct || lineComplete}
+                lastMove={line.length ? { from: line[line.length - 1]!.slice(0, 2), to: line[line.length - 1]!.slice(2, 4) } : null} />
+              {wrong && <p className="small" style={{ color: 'var(--danger, #b42318)', margin: '.6rem 0 0' }}>{wrong} Press Reset to try again.</p>}
+              {lineComplete && !feedback && <p className="small soft" style={{ margin: '.6rem 0 0' }}>Line complete — check the solution to record the attempt.</p>}
             </div>
             <div className="card">
               <div className="row-wrap">
-                <button className="btn btn-primary" onClick={() => void check()} disabled={busy || !user}>
+                <button className="btn btn-primary" onClick={() => void check()} disabled={busy || !user || !lineComplete}>
                   {busy ? <span className="loading" /> : <Icon name="check" size={16} />} Check solution
                 </button>
                 <button className="btn" onClick={reset}>Reset</button>
@@ -212,7 +265,7 @@ export function PuzzlesPage() {
           </section>
           <section className="card">
             <h2 className="card-title">How ratings work</h2>
-            <p className="small soft">The server checks every submitted move against the stored solution and, for mate puzzles, requires checkmate. Correct attempts add 8 rating points; incorrect attempts subtract 5.</p>
+            <p className="small soft">Every move is checked against the stored solution as you play it, and the board answers for the opponent. Mate puzzles also require the mate. A completed line adds 8 rating points.</p>
             <p className="tiny muted" style={{ marginBottom: 0 }}>
               Positions from the Lichess open puzzle database are CC0 (public domain) and may be redistributed. Original compositions ship with this application.
             </p>

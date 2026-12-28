@@ -249,6 +249,31 @@ below), because Render cannot deliver SMTP mail reliably.
    interval **5 minutes**, and expect a cold start of roughly 30–50 seconds after
    long idle periods. Health checks do not need authentication.
 
+### Schema, migrations and startup timeouts
+
+A production database once sat three migrations behind the deployed code: the
+Vercel function answered every request, `/api/health` said `ok`, and only the
+features touching the new columns failed. Four rules now prevent that:
+
+- **The serverless runtime runs migrations on cold start.** `runMigrations` is
+  idempotent and takes an advisory lock, so parallel cold starts are safe. The
+  SQL files are shipped with the function (`functions["api/index.ts"].includeFiles`
+  in `vercel.json`); without them the migration has nothing to read.
+- **`/api/health` reports the schema**: `{ "schema": { "state": "ready" | "behind" | "error", "current": "012_age_attestation", "expected": "012_age_attestation" } }`.
+  `behind` or `error` means the code is newer than the database — fix it before
+  trusting a green `status: "ok"`.
+- **`DATABASE_URL` is validated before the first TCP connection.** A value with
+  pasted prose, a missing database name, an unencoded space or a non-postgres
+  scheme is a configuration error: startup reports it in one second instead of
+  hanging. Percent-encode `# ? % / :` in the password, or copy the whole URI from
+  the provider's Connect dialog.
+- **Nothing waits forever.** `DB_CONNECT_TIMEOUT_MS` (default 10 s) bounds the
+  connect attempt, `DB_STATEMENT_TIMEOUT_MS` (default 30 s) bounds a statement,
+  and `STARTUP_DEADLINE_SECONDS` (default 120 s) makes a boot that never reaches
+  `ready` exit 1 with the database target and the warnings printed. Without these
+  a pooler that accepts TCP and never answers looks like "no open ports" to the
+  platform fifteen minutes later.
+
 ### Email stays on Vercel (do not move it to Render)
 
 Verification, password-reset and new-sign-in email is sent by the **Vercel

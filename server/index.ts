@@ -6,10 +6,11 @@ import { openDatabase, type Database } from './db/client.js';
 import {
   describeDatabaseTarget,
   explainDatabaseError,
+  fatalDatabaseUrlProblems,
   formatDatabaseTarget,
   isPersistentDatabaseFailure,
 } from './db/diagnostics.js';
-import { runMigrations } from './db/migrate.js';
+import { describeSchema, runMigrations } from './db/migrate.js';
 import { createContext } from './services/context.js';
 import { bootstrapDefaultAdmin } from './auth/bootstrap-admin.js';
 import { createLogger } from './services/logger.js';
@@ -90,6 +91,27 @@ async function main(): Promise<void> {
   const bootStartedAt = Date.now();
   log.info({ port: env.port, host: env.host, ready: false }, 'port bound; initializing');
 
+  // A startup that never finishes is indistinguishable from a dead service, and
+  // platforms report it as a generic timeout minutes later. Bound it: if we are
+  // not serving by the deadline, say why in one log line and exit so the deploy
+  // fails immediately with a readable cause.
+  const deadlineSeconds = Math.max(30, Number(process.env.STARTUP_DEADLINE_SECONDS ?? 0) || 120);
+  const watchdog = setTimeout(() => {
+    const target = env.dbDriver === 'postgres' && env.databaseUrl ? describeDatabaseTarget(env.databaseUrl) : null;
+    console.error('');
+    console.error(`Rookstone Arena did not finish starting within ${deadlineSeconds}s.`);
+    if (target) {
+      console.error(`  database target: ${formatDatabaseTarget(target)}`);
+      for (const warning of target.warnings) console.error(`  - ${warning}`);
+    }
+    console.error('  The port was bound but the database never answered. Check DATABASE_URL in the hosting');
+    console.error('  dashboard (host, port, database name and percent-encoded password), then redeploy.');
+    console.error('');
+    log.error({ deadlineSeconds, database: target ? formatDatabaseTarget(target) : null }, 'startup deadline exceeded');
+    process.exit(1);
+  }, deadlineSeconds * 1000);
+  watchdog.unref();
+
   let io: SocketServer | null = null;
   let db: Database | null = null;
   let ctx: ReturnType<typeof createContext> | null = null;
@@ -123,6 +145,14 @@ async function main(): Promise<void> {
   try {
     assertProductionSafety();
 
+    // A connection string that cannot possibly authenticate is a configuration
+    // error, not an infrastructure one: refuse it here, before the first TCP
+    // connection, so the deploy fails in a second instead of hanging.
+    if (env.dbDriver === 'postgres') {
+      const fatal = fatalDatabaseUrlProblems(env.databaseUrl);
+      if (fatal.length) throw new ConfigurationError(fatal);
+    }
+
     // Describe the target before the first query: a misconfigured DATABASE_URL
     // should read as a diagnosis in the log, not only as an auth failure.
     if (env.dbDriver === 'postgres' && env.databaseUrl) {
@@ -136,6 +166,10 @@ async function main(): Promise<void> {
     await bootstrapDefaultAdmin(db, process.env.DEFAULT_ADMIN_EMAIL ?? 'bykimtann@gmail.com', process.env.DEFAULT_ADMIN_PASSWORD ?? '');
     ctx = createContext(db, log);
     ctx.games.useDurablePresence = true;
+    ctx.schema = await describeSchema(db);
+    if (ctx.schema.state === 'behind') {
+      log.warn({ current: ctx.schema.current, expected: ctx.schema.expected }, 'database schema is behind this build');
+    }
 
     const emailStatus = ctx.mailer.status();
     if (!emailStatus.configured) {
@@ -211,6 +245,7 @@ async function main(): Promise<void> {
     );
     for (const timer of timers) timer.unref();
 
+    clearTimeout(watchdog);
     live = app;
     boot.phase = 'ready';
 
@@ -228,6 +263,7 @@ async function main(): Promise<void> {
       readyMs: Date.now() - bootStartedAt,
     }, 'HTTP and WebSocket server ready');
   } catch (error) {
+    clearTimeout(watchdog);
     if (error instanceof ConfigurationError) {
       boot.phase = 'error';
       boot.problems = error.problems;

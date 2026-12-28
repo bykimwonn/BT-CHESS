@@ -169,7 +169,15 @@ export function createApiRouter(ctx: AppContext): Router {
   // ---------------------------------------------------------------- health
   router.get('/health', wrap(async (_req, res) => {
     const result = await db.query('SELECT now() AS time');
-    res.json({ status: 'ok', database: db.driver, time: result.rows[0]?.time });
+    // `schema` is deliberately part of health: a database left behind the code
+    // is a real outage for the features that touch the new columns, and it is
+    // invisible from a plain "SELECT now()".
+    res.json({
+      status: 'ok',
+      database: db.driver,
+      time: result.rows[0]?.time,
+      ...(ctx.schema ? { schema: ctx.schema } : {}),
+    });
   }));
 
   router.get('/status', wrap(async (_req, res) => {

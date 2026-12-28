@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   describeDatabaseTarget,
   explainDatabaseError,
+  fatalDatabaseUrlProblems,
   formatDatabaseTarget,
   isPersistentDatabaseFailure,
 } from '../../server/db/diagnostics.js';
+import { poolOptions } from '../../server/db/client.js';
 
 /**
  * Startup failures must explain themselves. A Render deploy once answered only
@@ -129,4 +131,54 @@ test('a connection string that swallowed pasted text is named as such', () => {
   assert.equal(clean.ssl, true);
   assert.ok(!clean.warnings.join(' ').includes('pasted prose'));
   assert.ok(!clean.warnings.join(' ').includes('port 5432'), 'session mode is the recommended port, not a warning');
+});
+
+test('a DATABASE_URL that swallowed pasted prose is fatal, not merely a warning', () => {
+  // Verbatim shape of a Render deploy that hung for fifteen minutes: the value
+  // ended with prose, so the database name became 'postgres.  Is that correct...'.
+  const url = 'postgresql://postgres.xvuredrlstxzlsxfvota:pw@aws-0-eu-central-1.pooler.supabase.com:6543/postgres.%20%20Is%20that%20correct%20structure';
+  const problems = fatalDatabaseUrlProblems(url).join(' ');
+  assert.match(problems, /contains spaces/i);
+  assert.match(problems, /pasted prose/i);
+  assert.match(problems, /Session pooler/i);
+});
+
+test('an empty, unparseable or non-postgres DATABASE_URL is fatal', () => {
+  assert.match(fatalDatabaseUrlProblems('').join(' '), /empty/i);
+  assert.match(fatalDatabaseUrlProblems('not a url at all').join(' '), /not a parseable/i);
+  assert.match(fatalDatabaseUrlProblems('mysql://user:pass@host:3306/db').join(' '), /scheme/i);
+});
+
+test('a missing database name is fatal', () => {
+  assert.match(
+    fatalDatabaseUrlProblems('postgresql://postgres:pw@db.example.supabase.co:5432').join(' '),
+    /no database name/i,
+  );
+});
+
+test('a correct connection string produces no fatal problems', () => {
+  assert.deepEqual(
+    fatalDatabaseUrlProblems('postgresql://postgres.ref:pw@aws-0-eu-central-1.pooler.supabase.com:5432/postgres?sslmode=require'),
+    [],
+  );
+});
+
+test('pool timeouts are bounded so a dead database cannot hang a deploy', () => {
+  const options = poolOptions('postgresql://postgres:pw@db.example.supabase.co:5432/postgres?sslmode=require');
+  assert.equal(options.connectionTimeoutMillis, 10_000, 'node-postgres defaults to waiting forever');
+  assert.equal(options.statement_timeout, 30_000);
+  assert.equal(options.query_timeout, 30_000);
+  assert.equal(options.application_name, 'rookstone-arena');
+  assert.deepEqual(options.ssl, { rejectUnauthorized: true });
+});
+
+test('TLS is on for a remote host even when sslmode is missing, and off only when asked', () => {
+  const remoteNoMode = poolOptions('postgresql://postgres:pw@aws-0-eu-central-1.pooler.supabase.com:5432/postgres');
+  assert.deepEqual(remoteNoMode.ssl, { rejectUnauthorized: true }, 'a remote host must not connect in plaintext');
+
+  const local = poolOptions('postgresql://postgres:pw@localhost:5432/postgres');
+  assert.equal(local.ssl, undefined);
+
+  const disabled = poolOptions('postgresql://postgres:pw@db.example.supabase.co:5432/postgres?sslmode=disable');
+  assert.equal(disabled.ssl, undefined);
 });

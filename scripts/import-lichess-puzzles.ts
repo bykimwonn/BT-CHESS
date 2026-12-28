@@ -32,6 +32,7 @@ import {
   preparePuzzle,
   primaryTheme,
   selectBalanced,
+  skipSkippableFrames,
   toRow,
   type ImportRow,
   type LichessRow,
@@ -82,7 +83,7 @@ function inputStream(file: string): NodeJS.ReadableStream {
       );
       process.exit(2);
     }
-    return stream.pipe(factory());
+    return stream.pipe(skipSkippableFrames()).pipe(factory());
   }
   return stream;
 }

@@ -21,6 +21,7 @@
  * FEN and stores what remains. Getting that wrong produces puzzles that look
  * fine and are unsolvable, which is why it is asserted in the tests.
  */
+import * as streamModule from 'node:stream';
 import { Chess } from 'chess.js';
 
 /** Curated themes, in priority order: the first present becomes `puzzles.theme`. */
@@ -321,4 +322,38 @@ export function selectBalanced(rows: ImportRow[], target: number): BalancedSelec
   for (const row of selected) perTheme[row.theme] = (perTheme[row.theme] ?? 0) + 1;
 
   return { rows: selected.slice(0, target), perBucket, perTheme, shortfall };
+}
+
+/**
+ * Lichess ships the dump with a leading zstd *skippable* frame (magic
+ * 0x184D2A50–0x184D2A5F) holding metadata. libzstd ignores those frames, but
+ * Node's zstd stream refuses them with "Unknown frame descriptor" — which is
+ * what killed the first four CI import attempts on a file that was, in fact,
+ * a perfect 311,006,374-byte archive. Strip the leading skippable frames so the
+ * decompressor only ever sees a real frame.
+ *
+ * Frame layout: magic(4) · payload size(4, little-endian) · payload(size).
+ */
+export function skipSkippableFrames(): NodeJS.ReadWriteStream {
+  const { Transform } = streamModule;
+  let pending = Buffer.alloc(0);
+  let passedThrough = false;
+  return new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      if (passedThrough) { this.push(chunk); callback(); return; }
+      pending = Buffer.concat([pending, chunk]);
+      for (;;) {
+        if (pending.length < 4) break;
+        const magic = pending.readUInt32LE(0);
+        if (magic < 0x184d2a50 || magic > 0x184d2a5f) { passedThrough = true; break; }
+        if (pending.length < 8) break;
+        const size = pending.readUInt32LE(4);
+        if (pending.length < 8 + size) break;
+        pending = pending.subarray(8 + size);
+      }
+      if (passedThrough) { this.push(pending); pending = Buffer.alloc(0); }
+      callback();
+    },
+    flush(callback) { if (pending.length) this.push(pending); callback(); },
+  });
 }

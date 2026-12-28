@@ -158,3 +158,47 @@ test('the selection never exceeds the requested target', () => {
   assert.equal(selection.rows.length, 25);
   assert.equal(new Set(selection.rows.map((row) => row.id)).size, 25, 'no duplicates');
 });
+
+test('leading zstd skippable frames are stripped before decompression', async () => {
+  const { skipSkippableFrames } = await import('../../scripts/lib/lichess-puzzles.js');
+  const zlib = await import('node:zlib');
+  const { Readable } = await import('node:stream');
+
+  const csv = 'PuzzleId,FEN,Moves,Rating\n00sHx,q3k1nr/1pp1nQpp/3p4/1P2p3/4P3/B1PP1b2/B5PP/5K1 b - - 0 17,e8d7 a2e6,1760\n';
+  const compressed = zlib.zstdCompressSync(Buffer.from(csv));
+
+  // A skippable frame exactly as Lichess writes it: magic, size, payload.
+  const payload = Buffer.from('lichess metadata frame');
+  const header = Buffer.alloc(8);
+  header.writeUInt32LE(0x184d2a50, 0);
+  header.writeUInt32LE(payload.length, 4);
+  const file = Buffer.concat([header, payload, compressed]);
+
+  const decompressed = await new Promise<Buffer>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    Readable.from([file])
+      .pipe(skipSkippableFrames())
+      .pipe(zlib.createZstdDecompress())
+      .on('data', (chunk: Buffer) => chunks.push(chunk))
+      .on('end', () => resolve(Buffer.concat(chunks)))
+      .on('error', reject);
+  });
+  assert.equal(decompressed.toString(), csv);
+});
+
+test('a stream that starts with a real frame passes through untouched', async () => {
+  const { skipSkippableFrames } = await import('../../scripts/lib/lichess-puzzles.js');
+  const zlib = await import('node:zlib');
+  const { Readable } = await import('node:stream');
+  const compressed = zlib.zstdCompressSync(Buffer.from('a,b,c\n1,2,3\n'));
+  const out = await new Promise<Buffer>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    Readable.from([compressed])
+      .pipe(skipSkippableFrames())
+      .pipe(zlib.createZstdDecompress())
+      .on('data', (chunk: Buffer) => chunks.push(chunk))
+      .on('end', () => resolve(Buffer.concat(chunks)))
+      .on('error', reject);
+  });
+  assert.equal(out.toString(), 'a,b,c\n1,2,3\n');
+});

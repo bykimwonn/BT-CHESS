@@ -127,3 +127,10 @@ No failing tests were disabled or removed. No success was claimed without its ru
 - Safari, Firefox and iOS browsers; browser verification used npm-packaged Chromium.
 - Live 18+/identity/location provider callbacks from a contracted vendor; the signed integration point is tested with a local HMAC test provider.
 - Actual multi-currency deposits/payouts; currency isolation and explicit quotes are tested, but only USD is enabled for accounts.
+
+## Load testing
+
+`load/k6-read.js` and `load/k6-play.js` drive 25 → 50 → 100 virtual users against a live
+deployment, and `docs/LOAD.md` explains how to read the result — the first wall is the
+database connection budget, not CPU. These are operator tools run on demand; they are not
+part of `npm test`.

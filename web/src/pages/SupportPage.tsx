@@ -73,6 +73,9 @@ export function SupportPage() {
   const [reference, setReference] = useState<string | null>(null);
   const [latency, setLatency] = useState<number | null>(null);
   const [emailPrefilled, setEmailPrefilled] = useState(false);
+  // Consent, not a hidden default: diagnostics help enormously, but they are the
+  // player's browser data, so the box is visible and can be switched off.
+  const [attachDiagnostics, setAttachDiagnostics] = useState(true);
   const [searchParams] = useSearchParams();
   // A "verification request" link from Settings opens this form pre-aimed, so the
   // player does not have to work out which category their problem belongs to.
@@ -118,7 +121,13 @@ export function SupportPage() {
     try {
       const result = await api<{ reference: string }>('/support/tickets', {
         method: 'POST',
-        body: { category, email, message, page: location.pathname, diagnostics },
+        body: {
+          category,
+          email,
+          message,
+          page: location.pathname,
+          diagnostics: attachDiagnostics ? diagnostics : {},
+        },
       });
       setReference(result.reference);
       setMessage('');
@@ -134,8 +143,10 @@ export function SupportPage() {
           <span className="feature-icon"><Icon name="check" size={20} /></span>
           <h1>Request received</h1>
           <p className="soft">
-            Your reference is <strong className="mono">{reference}</strong>. We stored your message together
-            with this browser’s diagnostics, so there is nothing else to attach.
+            Your reference is <strong className="mono">{reference}</strong>.{' '}
+            {attachDiagnostics
+              ? 'We stored your message together with this browser’s diagnostics, so there is nothing else to attach.'
+              : 'We stored your message without browser diagnostics — expect a follow-up question if the cause is device-specific.'}
           </p>
           <p className="small muted">Expect a reply within 24 hours on working days. Keep the reference for follow-ups.</p>
           <div className="row" style={{ flexWrap: 'wrap', gap: '.5rem' }}>
@@ -201,10 +212,13 @@ export function SupportPage() {
             </label>
             {error && <p className="alert alert-danger" role="alert">{error}</p>}
             <div className="row-between" style={{ flexWrap: 'wrap', gap: '.5rem' }}>
-              <span className="tiny muted">
-                Attached automatically: page, browser, screen size{latency !== null ? `, ${latency}ms latency` : ''}
-                {user ? `, account ${user.username}` : ''}.
-              </span>
+              <label className="checkbox">
+                <input type="checkbox" checked={attachDiagnostics} onChange={(event) => setAttachDiagnostics(event.target.checked)} />
+                <span className="tiny muted">
+                  Attach diagnostics: page, browser, screen size{latency !== null ? `, ${latency}ms latency` : ''}
+                  {user ? `, account ${user.username}` : ''}.
+                </span>
+              </label>
               <button className="btn btn-primary" disabled={busy || message.trim().length < 20 || !email}>
                 {busy ? <span className="loading" /> : <Icon name="mail" size={16} />} Send request
               </button>

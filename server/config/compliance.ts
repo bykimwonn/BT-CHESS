@@ -52,12 +52,31 @@ function verifySignature(manifest: ComplianceActivation, key: string): boolean {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-export function loadActivation(): { manifest: ComplianceActivation | null; error: string | null } {
+/**
+ * The signed manifest is deliberately kept out of Git, which is awkward on hosts
+ * that build an immutable bundle from the repository (Vercel, Render): there is
+ * no writable place to drop a file. So the same document may also arrive as
+ * configuration. It is parsed and signature-checked identically either way —
+ * the env route is a delivery mechanism, not a way around verification.
+ */
+function activationText(): { text: string | null; error: string | null } {
+  const inline = (process.env.COMPLIANCE_ACTIVATION ?? '').trim();
+  if (inline) return { text: inline, error: null };
   if (!fs.existsSync(env.complianceActivationPath)) {
-    return { manifest: null, error: 'Signed compliance activation manifest is not present' };
+    return { text: null, error: 'Signed compliance activation manifest is not present' };
   }
   try {
-    const parsed = JSON.parse(fs.readFileSync(env.complianceActivationPath, 'utf8')) as ComplianceActivation;
+    return { text: fs.readFileSync(env.complianceActivationPath, 'utf8'), error: null };
+  } catch (error) {
+    return { text: null, error: `Activation manifest could not be read: ${(error as Error).message}` };
+  }
+}
+
+export function loadActivation(): { manifest: ComplianceActivation | null; error: string | null } {
+  const source = activationText();
+  if (!source.text) return { manifest: null, error: source.error };
+  try {
+    const parsed = JSON.parse(source.text) as ComplianceActivation;
     if (parsed.schema !== 1) return { manifest: null, error: 'Unsupported activation manifest schema' };
     for (const field of FIELDS) {
       const value = parsed[field];

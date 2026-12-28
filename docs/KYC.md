@@ -32,7 +32,7 @@ No player-facing endpoint can set `age_verified`, `identity_verified`,
 | `KYC_API_KEY` (or `DIDIT_API_KEY`) | Provider API key used to create sessions. |
 | `KYC_WORKFLOW_ID` (or `DIDIT_WORKFLOW_ID`) | Required for `didit`; the configured verification flow. |
 | `KYC_SESSION_URL` | Session-creation endpoint. Defaults to `https://verification.didit.me/v3/session/` for `didit`; required for `generic`. |
-| `KYC_WEBHOOK_SECRET` | Shared secret for the webhook HMAC. **Required** — without it every webhook is rejected. |
+| `KYC_WEBHOOK_SECRET` (or `DIDIT_WEBHOOK_SECRET`) | Shared secret for the webhook HMAC. Required for webhook delivery — without it the endpoint refuses every delivery, and approvals arrive by polling instead. |
 | `KYC_AUTH_HEADER` | Auth header for session creation (default `x-api-key`). |
 | `KYC_AUTH_SCHEME` | Optional scheme prefix (`Bearer`, or `none` for a raw key). |
 | `KYC_AGE_THRESHOLD` | Age threshold applied to the verified date of birth (default 18, minimum 13). |
@@ -112,7 +112,7 @@ Rules:
   `session_id`, `url` and `session_token`. Open `url` as provided.
 - Register the webhook destination in the Didit console (**API & Webhooks**) with
   `webhook_version: "v3"` and the `status.updated` event, and store the returned
-  `secret_shared_key` as `KYC_WEBHOOK_SECRET`.
+  `secret_shared_key` as `KYC_WEBHOOK_SECRET` (the vendor calls it `DIDIT_WEBHOOK_SECRET`; either name is read).
 - The hosted `callback` URL must be on the application's allowed domains in the console.
 - Didit declines sessions outside the **minimum/maximum age** configured per issuing country in
   the workflow. If your workflow enforces the age rule and the payload carries no date of birth,

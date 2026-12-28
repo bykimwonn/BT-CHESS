@@ -61,7 +61,13 @@ function verifySignature(manifest: ComplianceActivation, key: string): boolean {
  */
 function activationText(): { text: string | null; error: string | null } {
   const inline = (process.env.COMPLIANCE_ACTIVATION ?? '').trim();
-  if (inline) return { text: inline, error: null };
+  if (inline) {
+    // Hosts that store variables as single-line strings mangle braces and quotes,
+    // so base64 is accepted too. Either way the bytes end up in the same parser.
+    if (inline.startsWith('{')) return { text: inline, error: null };
+    const decoded = Buffer.from(inline, 'base64').toString('utf8').trim();
+    return { text: decoded.startsWith('{') ? decoded : inline, error: null };
+  }
   if (!fs.existsSync(env.complianceActivationPath)) {
     return { text: null, error: 'Signed compliance activation manifest is not present' };
   }

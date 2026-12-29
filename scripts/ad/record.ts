@@ -66,9 +66,6 @@ interface Scene { name: string; frames: Frame[] }
 
 const scenes: Scene[] = [];
 
-/** A short, calm pause so the UI has a frame to settle between screenshots. */
-const settle = (ms = 90) => new Promise((resolve) => setTimeout(resolve, ms));
-
 async function main() {
   if (probe) fs.rmSync(probeDir, { recursive: true, force: true });
   fs.mkdirSync(probe ? probeDir : rawDir, { recursive: true });
@@ -200,7 +197,10 @@ async function main() {
 
     // Sign in off camera: the film is about what the product does, not typing a
     // password.
-    await page.goto(`${base}/auth`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${base}/auth`, { waitUntil: 'load' });
+    // The bundle has to hydrate before the form exists; on a cold start that can
+    // take a few seconds longer than the first paint.
+    await page.waitForSelector('input[placeholder="you@example.com"]', { timeout: 45000 });
     await page.getByPlaceholder('you@example.com').fill('tendaimoyo@example.com');
     const passwords = page.locator('input[type="password"]');
     await passwords.nth(0).fill('Password123!');
@@ -230,42 +230,102 @@ async function main() {
       if (probe) return;
       scene.frames.push({ index, at: Date.now() });
     };
-    /** Screenshot in a loop for roughly `count` frames, optionally acting between. */
-    const pump = async (count: number, between?: (step: number) => Promise<void>) => {
-      for (let step = 0; step < count; step += 1) {
-        // In probe mode the interactions still run, so the still shows where the
-        // shot actually ends up; only the frames themselves are skipped.
-        if (!probe) await grab();
-        if (between) await between(step);
-        else await settle(70);
-      }
-      if (probe) await grab();
-    };
+    const endScene = async () => { if (probe) await grab(); };
+    /**
+     * Stop capturing while the next screen boots. Every hard navigation shows the
+     * app's splash for a second and, briefly, the signed-out shell — neither
+     * belongs in the film, and this way they cost nothing but time.
+     */
+    const pause = () => { scene = null; };
 
-    // S1 — the landing hero, drifting down the page.
-    begin('01-hero');
+    // ---------------------------------------------------------------- capture
+    // One screenshot per frame is far too slow — the previous cut managed six or
+    // seven frames a second, which is what made the motion read as sluggish. The
+    // compositor here paints at 60 fps, so we let Chromium stream its own frames
+    // over CDP and keep the newest one on a steady 30 fps beat. Frames keep
+    // arriving while the page is still or animating, so the picture is never
+    // starved, and the edit gets a sequence it can retime without juddering.
+    const FRAME_MS = 33;
+    let screencast: { send: (method: string, params?: Record<string, unknown>) => Promise<unknown> } | null = null;
+    let paintWriter: NodeJS.Timeout | null = null;
+    if (!probe) {
+      const cdp = await context.newCDPSession(page);
+      let newest: Buffer | null = null;
+      let last: Buffer | null = null;
+      cdp.on('Page.screencastFrame', (frame: { data: string; sessionId: number }) => {
+        newest = Buffer.from(frame.data, 'base64');
+        cdp.send('Page.screencastFrameAck', { sessionId: frame.sessionId }).catch(() => undefined);
+      });
+      await cdp.send('Page.startScreencast', {
+        format: 'jpeg', quality: 90, maxWidth: 1080, maxHeight: 1920, everyNthFrame: 1,
+      });
+      screencast = cdp;
+      paintWriter = setInterval(() => {
+        if (!scene) return;
+        const frame = newest ?? last;
+        if (!frame) return;
+        newest = null;
+        last = frame;
+        const file = path.join(rawDir, scene.name, `f${String(scene.frames.length).padStart(4, '0')}.jpg`);
+        try {
+          fs.writeFileSync(file, frame);
+        } catch {
+          return;
+        }
+        scene.frames.push({ index: scene.frames.length, at: Date.now() });
+      }, FRAME_MS);
+    }
+
+    // The capture runs in real time, so the pace has to match the narration it
+    // will be cut against. AD_PACE nudges every hold and drift without changing
+    // the storyboard.
+    const pace = Number(process.env.AD_PACE ?? '1') || 1;
+    const hold = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms * pace));
+
+    /**
+     * Scroll by `px` over `ms`, one animation frame at a time. Sent as a string
+     * expression rather than a page function: the TypeScript transform injects a
+     * helper into function bodies that Chromium cannot resolve.
+     */
+    const drift = (px: number, ms = 1100) => page.evaluate(`new Promise((resolve) => {
+      const startY = window.scrollY;
+      const began = performance.now();
+      const distance = ${px};
+      const duration = ${Math.round(ms * pace)};
+      const step = (now) => {
+        const t = Math.min(1, (now - began) / duration);
+        const eased = t < 0.5 ? 2 * t * t : 1 - ((-2 * t + 2) ** 2) / 2;
+        window.scrollTo(0, startY + distance * eased);
+        if (t < 1) requestAnimationFrame(step); else resolve();
+      };
+      requestAnimationFrame(step);
+    })`) as Promise<void>;
+
+    // S1 — the dashboard, drifting down past the hero.
+    await pause();
     await page.goto(base, { waitUntil: 'domcontentloaded' });
     // Signed in, so `/` is the player dashboard (the landing hero is the
     // signed-out view, and it can flash by before the session resolves).
     await page.waitForSelector('.dashboard-hero', { timeout: 20000 });
-    await page.waitForTimeout(900);
-    await grab();
-    await pump(26, async (step) => {
-      if (step % 4 === 0) await page.mouse.wheel(0, 26);
-      await settle(60);
-    });
+    await hold(600);
+    begin('01-hero');
+    await hold(900);
+    await drift(180, 2400);
+    await hold(700);
+    await endScene();
 
     // S2 — into the lobby.
-    begin('02-lobby');
+    await pause();
     await page.getByRole('link', { name: /^Play$/ }).first().click().catch(async () => {
       await page.goto(`${base}/play`, { waitUntil: 'domcontentloaded' });
     });
     await page.waitForSelector('[data-testid="quick-match"]', { timeout: 20000 });
-    await page.waitForTimeout(700);
-    await pump(32, async (step) => {
-      if (step % 6 === 0) await page.mouse.wheel(0, 54);
-      await settle(60);
-    });
+    await hold(400);
+    begin('02-lobby');
+    await hold(900);
+    await drift(300, 4200);
+    await hold(700);
+    await endScene();
 
     // S3 — choosing the entry, with the fair-play line on screen.
     begin('03-entry');
@@ -273,28 +333,25 @@ async function main() {
       const stake = document.querySelector('.stake-option');
       stake?.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior });
     });
-    await page.waitForTimeout(500);
+    await hold(500);
     const stakeButton = page.locator('.stake-option').filter({ hasText: /^\$5$/ }).first();
     await stakeButton.click({ timeout: 8000 }).catch(() => undefined);
-    await page.waitForTimeout(900);
+    await hold(1200);
     // Accept the disclosed terms, so the shot ends on a game that is ready to post.
     await page.locator('input[type="checkbox"]').first().check({ timeout: 6000 }).catch(() => undefined);
+    await hold(600);
+    await drift(150, 1500);
     await page.evaluate(() => {
       document.querySelector('.pot-breakdown, .pot-card, [data-testid="pot-breakdown"]')
-        ?.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior });
+        ?.scrollIntoView({ block: 'start', behavior: 'instant' as ScrollBehavior });
     });
-    await pump(70, async (step) => {
-      if (step === 18) {
-        await page.evaluate(() => {
-          const note = [...document.querySelectorAll('p, div')].find((node) => /Staked games are checked for fair play/i.test(node.textContent ?? ''));
-          note?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        });
-      }
-      await settle(55);
-    });
+    await hold(400);
+    await drift(190, 3000);
+    await hold(700);
+    await endScene();
 
     // S4 — a real game on the board, one move played by tapping.
-    begin('04-board');
+    await pause();
     // Wind both clocks back to a full fifteen minutes: the seeded moves were
     // played minutes ago, and a clock that jumps eight minutes on camera reads
     // as a glitch. From here it counts down for real.
@@ -305,66 +362,84 @@ async function main() {
     await page.goto(`${base}/game/${live.gameId}`, { waitUntil: 'domcontentloaded' });
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForSelector('.board-container', { timeout: 20000 }).catch(() => undefined);
-    await page.waitForTimeout(1200);
-    await pump(24);
+    await page.waitForSelector('[data-square="d1"]', { timeout: 20000 }).catch(() => undefined);
+    await hold(700);
+    begin('04-board');
+    await hold(900);
     // Play a real move by tapping the board: the queen steps out to b3.
     await page.locator('[data-square="d1"]').click({ timeout: 8000 }).catch(() => undefined);
-    await settle(420);
-    await pump(18);
+    await hold(700);
     await page.locator('[data-square="b3"]').click({ timeout: 8000 }).catch(() => undefined);
-    await page.waitForTimeout(900);
-    await pump(16);
+    await hold(1000);
     // Down to the move list, so the film shows the game being recorded.
-    await page.evaluate(() => window.scrollBy({ top: 460, behavior: 'smooth' }));
-    await pump(18);
+    await drift(430, 1200);
+    await hold(500);
+    await endScene();
 
-    // S5 — the result card and the settled stake.
-    begin('05-result');
+    // S5 — the result card and the settled entry.
+    await pause();
     await page.goto(`${base}/game/${finished.gameId}`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-testid="result-card"]', { timeout: 20000 }).catch(() => undefined);
-    await page.waitForTimeout(900);
-    await grab();
+    await hold(500);
     await page.evaluate(() => {
-      document.querySelector('[data-testid="result-card"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      document.querySelector('[data-testid="result-card"]')?.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior });
     });
-    await pump(34);
+    await hold(400);
+    begin('05-result');
+    await hold(600);
+    await drift(120, 900);
+    await hold(900);
+    await endScene();
 
     // S6 — the wallet: balance, then the ledger behind it.
-    begin('06-wallet');
+    await pause();
     await page.goto(`${base}/wallet`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(1500);
+    await page.waitForSelector('text=Available', { timeout: 20000 }).catch(() => undefined);
+    await hold(800);
+    begin('06-wallet');
+    await hold(700);
     await page.evaluate(() => {
       const note = document.querySelector('.wallet-mode-note');
       if (note) window.scrollBy({ top: note.getBoundingClientRect().height + 8, behavior: 'instant' as ScrollBehavior });
     });
-    await page.waitForTimeout(400);
-    await pump(18);
+    await hold(500);
     await page.getByRole('button', { name: /^Withdraw$/ }).first().click().catch(() => undefined);
-    await page.waitForTimeout(1100);
-    await pump(14);
+    await hold(900);
     await page.getByRole('button', { name: /^History$/ }).first().click().catch(() => undefined);
-    await page.waitForTimeout(1000);
+    await hold(800);
     // Past the filters, to the ledger rows themselves.
-    await page.evaluate(() => window.scrollBy({ top: 300, behavior: 'smooth' }));
-    await pump(16);
+    await drift(320, 1300);
+    await hold(600);
+    await endScene();
 
     // S7 — where the skill comes from: review, ladder, puzzles.
-    begin('07-analysis');
+    await pause();
     await page.goto(`${base}/analysis?gameId=${finished.gameId}`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(2600);
+    await page.waitForSelector('.board-container, [data-testid="analysis-board"]', { timeout: 15000 }).catch(() => undefined);
+    await hold(500);
+    begin('07-analysis');
+    await hold(200);
     // Just past the board: the review / engine / import tabs and the move list.
-    await page.evaluate(() => window.scrollBy({ top: 170, behavior: 'smooth' }));
-    await pump(18);
+    await drift(180, 900);
+    await endScene();
 
-    begin('08-ladder');
+    await pause();
     await page.goto(`${base}/leaderboard`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(2000);
-    await pump(18);
+    await page.waitForSelector('table', { timeout: 15000 }).catch(() => undefined);
+    await hold(500);
+    begin('08-ladder');
+    await hold(200);
+    await drift(220, 900);
+    await endScene();
 
-    begin('09-puzzles');
+    await pause();
     await page.goto(`${base}/puzzles`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(2400);
-    await pump(22);
+    await page.waitForSelector('.puzzle-board, [data-testid="puzzle"], .board-container', { timeout: 15000 }).catch(() => undefined);
+    await hold(500);
+    begin('09-puzzles');
+    await hold(200);
+    await drift(220, 1000);
+    await endScene();
 
     // S10 — the end card. Rendered in the browser so it matches the app's type
     // and palette, with the credit the founder asked for.
@@ -373,9 +448,10 @@ async function main() {
     await page.setContent(`<!doctype html><html><head><meta charset="utf-8"><style>
       html,body{margin:0;height:100%;background:#0d1024;color:#eef1ff;
         font-family:'DejaVu Serif',Georgia,serif;display:grid;place-items:center;overflow:hidden}
-      .wrap{text-align:center;padding:0 48px;animation:rise 900ms cubic-bezier(.2,.7,.2,1) both}
-      @keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
-      img{width:132px;height:132px;border-radius:30px}
+      .wrap{text-align:center;padding:0 48px;animation:rise 1500ms cubic-bezier(.2,.7,.2,1) both,push 12000ms linear both}
+      @keyframes rise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+      @keyframes push{from{scale:1}to{scale:1.035}}
+      img{width:132px;height:132px;border-radius:30px;animation:rise 1800ms cubic-bezier(.2,.7,.2,1) both}
       h1{margin:26px 0 8px;font-size:46px;letter-spacing:-.02em;font-weight:400}
       .tag{font-family:'DejaVu Sans',ui-sans-serif,sans-serif;font-size:15px;letter-spacing:.16em;
         text-transform:uppercase;color:#9aa3cc}
@@ -387,13 +463,16 @@ async function main() {
     </style></head><body><div class="wrap">
       <img src="data:image/png;base64,${mark}" alt="">
       <h1>UniChess</h1>
-      <div class="tag">Every move accounted for</div>
+      <div class="tag">Play for something</div>
       <div class="rule"></div>
       <div class="credit">Built in Zimbabwe by<br><b>BT Software Solutions</b><br><span style="color:#9aa3cc">founded by Bongani Tshuma</span></div>
       <div class="fine">Demo build · figures illustrative</div>
     </div></body></html>`);
-    await page.waitForTimeout(1200);
-    await pump(40);
+    await hold(9000);
+    await endScene();
+
+    if (paintWriter) clearInterval(paintWriter);
+    if (screencast) await screencast.send('Page.stopScreencast').catch(() => undefined);
   } finally {
     await browser.close().catch(() => undefined);
     await new Promise<void>((resolve) => server.close(() => resolve()));

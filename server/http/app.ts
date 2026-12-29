@@ -21,7 +21,8 @@ export function createHttpApp(ctx: AppContext, log: AppLogger, options: { serveW
         defaultSrc: ["'self'"],
         baseUri: ["'self'"],
         objectSrc: ["'none'"],
-        scriptSrc: ["'self'", "'wasm-unsafe-eval'"],
+        // The hash authorizes only the static 10s boot recovery script in web/index.html.
+        scriptSrc: ["'self'", "'wasm-unsafe-eval'", "'sha256-ty/bByJUA/+9cuofXOVv5/7zkD9L6fy0LluMhEobY4M='"],
         workerSrc: ["'self'", 'blob:'],
         styleSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: ["'self'", 'data:', 'blob:'],

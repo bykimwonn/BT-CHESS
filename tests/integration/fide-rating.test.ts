@@ -44,6 +44,56 @@ test('a finished free game is rated with FIDE arithmetic and recorded as such', 
   assert.match(String(whiteHistory.reason), /^game:white:k40$/);
 });
 
+test('the snapshot carries the rating delta for each player, and nothing for casual games', async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const { whiteId, blackId } = await makeUsers(harness, 'Delta');
+  const created = await harness.ctx.games.createGame({ whiteId, blackId, mode: 'free', timeControl: BLITZ });
+  await harness.ctx.games.resign(blackId, created.gameId);
+
+  // The post-game card reads this: the new rating and what this game did to it.
+  const winnerView = await harness.ctx.games.getSnapshot(created.gameId, whiteId);
+  const loserView = await harness.ctx.games.getSnapshot(created.gameId, blackId);
+  const spectatorView = await harness.ctx.games.getSnapshot(created.gameId, null);
+  assert.equal(winnerView.ratingDelta, 20);
+  assert.equal(loserView.ratingDelta, -20);
+  assert.equal(spectatorView.ratingDelta, null, 'a spectator is shown no private rating change');
+
+  // A casual game never touches ratings, so there is no delta to explain.
+  const casual = await harness.ctx.games.createGame({ whiteId, blackId, mode: 'free', rated: false, timeControl: BLITZ });
+  await harness.ctx.games.resign(whiteId, casual.gameId);
+  const casualView = await harness.ctx.games.getSnapshot(casual.gameId, blackId);
+  assert.equal(casualView.rated, false);
+  assert.equal(casualView.ratingDelta, null);
+});
+
+test('GET /api/games/:id hands each signed-in player their own rating change', async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const white = harness.client();
+  await white.register('DeltaWhite', 'deltawhite@example.com');
+  const black = harness.client();
+  await black.register('DeltaBlack', 'deltablack@example.com');
+  const whiteId = String((await white.get('/api/auth/session')).body.user.id);
+  const blackId = String((await black.get('/api/auth/session')).body.user.id);
+  const created = await harness.ctx.games.createGame({ whiteId, blackId, mode: 'free', timeControl: BLITZ });
+  await black.post(`/api/games/${created.gameId}/resign`, {});
+
+  // The public game route resolves the session when there is one, so the result
+  // card can show +20 / −20 without a second request.
+  const winnerView = await white.get(`/api/games/${created.gameId}`);
+  assert.equal(winnerView.status, 200);
+  assert.equal(winnerView.body.ratingDelta, 20);
+  assert.equal(winnerView.body.rated, true);
+  const loserView = await black.get(`/api/games/${created.gameId}`);
+  assert.equal(loserView.body.ratingDelta, -20);
+
+  // A visitor still reads the finished game; they just get no private numbers.
+  const spectator = await harness.client().get(`/api/games/${created.gameId}`);
+  assert.equal(spectator.status, 200);
+  assert.equal(spectator.body.ratingDelta, null);
+});
+
 test('the 1400 floor is enforced in the database and by the rating change', async (t) => {
   const harness = await createHarness();
   t.after(() => harness.close());

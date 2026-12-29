@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Chess, type Square } from 'chess.js';
 import type { Arrow } from 'react-chessboard';
@@ -242,6 +242,20 @@ export function AnalysisPage() {
   // moves, so a review always starts from what was actually played.
   const gameId = params.get('gameId');
   const sharedPgn = params.get('pgn');
+  /**
+   * One tap from the result card lands here with `autoRate=1`: the game loads and
+   * Stockfish starts rating every move without a second click. It runs once, from
+   * the top of the game, and never overrides a scan the player started by hand.
+   */
+  const autoRate = params.get('autoRate') === '1';
+  const autoRateStarted = useRef(false);
+  useEffect(() => {
+    if (!autoRate || autoRateStarted.current || !moves.length) return;
+    autoRateStarted.current = true;
+    setReplayPly(0);
+    setScanning(true);
+    toast.info('Rating every move', 'Stockfish is walking the game; the retry loop opens as soon as marks land.');
+  }, [autoRate, moves.length]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (sharedPgn) { loadPgnText(sharedPgn); return; }
     if (!gameId) return;
@@ -252,7 +266,7 @@ export function AnalysisPage() {
         if (!response.ok) throw new Error(`That game could not be loaded (${response.status}).`);
         const text = await response.text();
         if (!cancelled && text.trim()) loadPgnText(text, { announce: false });
-        if (!cancelled && text.trim()) toast.success('Game loaded', 'Press Rate whole game to analyse every move.');
+        if (!cancelled && text.trim() && !autoRate) toast.success('Game loaded', 'Press Rate whole game to analyse every move.');
       } catch (error) {
         if (!cancelled) setImportError(errorMessage(error));
       }

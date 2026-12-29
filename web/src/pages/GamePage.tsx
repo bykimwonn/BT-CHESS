@@ -5,7 +5,10 @@ import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../app/AuthProvider';
 import { usePreferences } from '../app/ThemeProvider';
 import { useToast } from '../app/ToastProvider';
-import { capturedPieces, formatCents, type ChallengeView, type TimeControl } from '@shared/contracts';
+import {
+  capturedPieces, formatCents,
+  type ChallengeView, type GameResult, type Termination, type TimeControl,
+} from '@shared/contracts';
 import { ChessBoard } from '../features/chess/ChessBoard';
 import { PlayerBar } from '../features/chess/PlayerBar';
 import { MoveList } from '../features/chess/MoveList';
@@ -13,7 +16,7 @@ import { ChatPanel } from '../features/chess/ChatPanel';
 import { useGame } from '../features/chess/useGame';
 import { ConfirmDialog, Modal } from '../components/Modal';
 import { PotBreakdown } from '../components/PotBreakdown';
-import { playSound, setSoundsEnabled, soundsEnabled } from '../lib/sounds';
+import { haptic, playSound, setSoundsEnabled, soundsEnabled } from '../lib/sounds';
 import type { CompetitionQuote } from '../components/Competition';
 import { Icon } from '../components/Icon';
 import { ErrorState } from '../components/PageHeader';
@@ -27,6 +30,55 @@ interface GameAnalysis {
   gameId: string; engine: string | null; moves: MoveQuality[];
   summary: { white: { averageLossCp: number | null; blunders: number; inaccuracies: number }; black: { averageLossCp: number | null; blunders: number; inaccuracies: number } };
   note: string;
+}
+
+type Outcome = 'win' | 'loss' | 'draw' | 'neutral';
+
+const DRAW_LABELS: Partial<Record<Termination, string>> = {
+  stalemate: 'Draw by stalemate',
+  'insufficient-material': 'Draw · insufficient material',
+  'threefold-repetition': 'Draw by repetition',
+  'fifty-move-rule': 'Draw by fifty-move rule',
+  'agreed-draw': 'Draw by agreement',
+  abandonment: 'Draw · game abandoned',
+};
+
+/** The result as the person reading it experiences it. */
+function outcomeOf(result: GameResult | null, viewerColor: 'white' | 'black' | null): Outcome {
+  if (!result || result === 'void') return 'neutral';
+  if (result === 'draw') return 'draw';
+  if (!viewerColor) return 'neutral';
+  return result === viewerColor ? 'win' : 'loss';
+}
+
+/**
+ * One line that says what happened, in the player's words. Spectators get the
+ * board's words ("White wins by resignation") because there is no "you".
+ */
+function outcomeHeadline(result: GameResult | null, termination: Termination | null, viewerColor: 'white' | 'black' | null): string {
+  if (result === 'draw') return (termination && DRAW_LABELS[termination]) ?? 'Draw';
+  if (result === 'void') return 'Game void';
+  if (!result) return 'Game over';
+  if (!viewerColor) {
+    const winner = result === 'white' ? 'White' : 'Black';
+    switch (termination) {
+      case 'checkmate': return `Checkmate · ${winner} wins`;
+      case 'resignation': return `${winner} wins by resignation`;
+      case 'timeout': return `${winner} wins on time`;
+      case 'abandonment': return `${winner} wins · opponent abandoned`;
+      case 'administrator': return `${winner} wins by decision`;
+      default: return `${winner} wins`;
+    }
+  }
+  const won = result === viewerColor;
+  switch (termination) {
+    case 'checkmate': return won ? 'Checkmate · You won!' : 'Checkmate · You lost';
+    case 'resignation': return won ? 'Opponent resigned' : 'You resigned';
+    case 'timeout': return won ? 'You won on time' : 'You ran out of time';
+    case 'abandonment': return won ? 'Opponent abandoned' : 'You abandoned the game';
+    case 'administrator': return won ? 'Win by decision' : 'Loss by decision';
+    default: return won ? 'You won!' : 'You lost';
+  }
 }
 
 function PostGameAnalysis({ gameId }: { gameId: string }) {
@@ -127,20 +179,39 @@ export function GamePage() {
   }, [game.snapshot?.fen, game.submitMove, toast]);
 
   // Move sounds follow the confirmed move list, not the optimistic frame, so
-  // a rejected move never makes a sound.
+  // a rejected move never makes a sound. Check outranks capture, capture outranks
+  // the castling double thock, and everything else is the plain wooden move.
   useEffect(() => {
     const moves = game.snapshot?.moves ?? [];
     if (moves.length > previousPly.current && previousPly.current > 0) {
       const last = moves[moves.length - 1];
-      playSound(game.snapshot?.inCheck ? 'check' : last?.san.includes('x') ? 'capture' : 'move');
+      const san = last?.san ?? '';
+      if (game.snapshot?.inCheck) playSound('check');
+      else if (san.includes('x')) playSound('capture');
+      else if (san.startsWith('O-O')) playSound('castle');
+      else playSound('move');
+      if (san.includes('x') || game.snapshot?.inCheck) haptic(12);
     }
     previousPly.current = moves.length;
   }, [game.snapshot?.moves, game.snapshot?.inCheck]);
 
+  // The end-of-game tone is for the player, in the player's terms: a win rises, a
+  // loss falls softly, a draw is neutral. Opening an already-finished game from
+  // history stays silent — only the transition out of a live game makes a sound.
+  const previousStatus = useRef<string | null>(null);
   useEffect(() => {
     if (!game.snapshot) return;
-    if (game.snapshot.status !== 'active') playSound('gameover');
-  }, [game.snapshot?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+    const wasActive = previousStatus.current === 'active';
+    const status = game.snapshot.status;
+    previousStatus.current = status;
+    if (!wasActive || status === 'active') return;
+    const result = game.snapshot.result;
+    const outcome = !result || result === 'draw' || result === 'void' || !game.viewerColor
+      ? 'draw'
+      : result === game.viewerColor ? 'win' : 'loss';
+    playSound('gameover', outcome);
+    if (outcome === 'win') haptic([12, 40, 18]);
+  }, [game.snapshot?.status, game.snapshot?.result, game.viewerColor]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const lastMoveFromServer = useMemo(() => {
     if (!game.snapshot) return null;
@@ -222,6 +293,12 @@ export function GamePage() {
     : s.result === 'white' ? 'White wins'
       : s.result === 'black' ? 'Black wins'
         : s.result === 'void' ? 'Game void' : null;
+  const outcome = outcomeOf(s.result, game.viewerColor);
+  const headline = outcomeHeadline(s.result, s.termination, game.viewerColor);
+  const ratingDelta = s.rated && game.viewerColor ? s.ratingDelta ?? null : null;
+  const myRating = game.viewerColor ? seat(game.viewerColor).rating : null;
+  /** Free games rematch in one tap; only a stake needs the terms confirmation. */
+  const freeRematch = (s.competition?.stakeCents ?? 0) <= 0;
   const drawOfferedToMe = s.drawOfferBy !== null && s.drawOfferBy !== user?.id;
 
   return (
@@ -308,25 +385,46 @@ export function GamePage() {
             </button>
           </div>
           {s.status !== 'active' && resultLabel && (
-            <section className="card result-card" aria-live="polite">
-              <h2 className="card-title">{resultLabel}</h2>
-              <p className="tiny muted" style={{ margin: 0 }}>{s.termination?.replace(/_/g, ' ')}</p>
-              {s.competition && s.competition.stakeCents > 0 ? (
+            <section className={`card result-card result-${outcome}`} aria-live="polite" data-testid="result-card" data-outcome={outcome}>
+              <div className="result-hero">
+                <span className="result-accent" aria-hidden="true" />
+                <div className="result-hero-copy">
+                  <h2 className="card-title result-headline">{headline}</h2>
+                  <p className="tiny muted result-meta">
+                    {s.rated ? 'Rated' : 'Casual'} · {s.timeControl.category} · {s.moves.length} {s.moves.length === 1 ? 'move' : 'moves'}
+                  </p>
+                </div>
+                {ratingDelta !== null && myRating !== null && (
+                  <div className="result-rating" aria-label={`Rating ${myRating}, change ${ratingDelta >= 0 ? 'up' : 'down'} ${Math.abs(ratingDelta)}`}>
+                    <span className="result-rating-value">{myRating}</span>
+                    <span className={`result-delta ${ratingDelta >= 0 ? 'is-up' : 'is-down'}`} data-testid="rating-delta">
+                      {ratingDelta >= 0 ? '+' : '−'}{Math.abs(ratingDelta)}
+                    </span>
+                  </div>
+                )}
+              </div>
+              {s.competition && s.competition.stakeCents > 0 && (
                 <div className="settlement-grid">
                   <div><span>Pot</span><strong>{formatCents(s.competition.potCents)}</strong></div>
                   <div><span>Platform fee ({(s.competition.feeBps / 100).toFixed(1)}%)</span><strong>−{formatCents(s.competition.feeCents)}</strong></div>
                   <div><span>Winner payout</span><strong>{formatCents(s.competition.payoutCents)}</strong></div>
                   <div><span>Settlement</span><strong>{s.mode === 'real' ? 'Recorded by the server' : 'Demo credits'}</strong></div>
                 </div>
-              ) : (
-                <p className="tiny muted" style={{ margin: '.4rem 0 0' }}>Free game — no funds moved.</p>
               )}
-              <div className="row" style={{ marginTop: '.75rem', flexWrap: 'wrap', gap: '.4rem' }}>
-                <button className="btn btn-sm btn-primary" onClick={() => void openRematch()}><Icon name="play" size={15} /> Rematch</button>
-                <Link className="btn btn-sm" to={`/analysis?fen=${encodeURIComponent(s.fen)}`}>
-                  <Icon name="analysis" size={15} /> Open in analysis
+              <div className="result-actions">
+                <button className="btn btn-primary" onClick={() => void (freeRematch ? sendRematch() : openRematch())} disabled={rematchBusy}>
+                  {rematchBusy ? <span className="loading" /> : <Icon name="refresh" size={15} />} Rematch
+                </button>
+                <Link className="btn" to={`/analysis?gameId=${encodeURIComponent(s.id)}&autoRate=1`}>
+                  <Icon name="analysis" size={15} /> Review &amp; retry mistakes
                 </Link>
+                <Link className="btn btn-ghost" to="/play"><Icon name="board" size={15} /> New game</Link>
               </div>
+              <p className="tiny muted result-note">
+                {s.competition && s.competition.stakeCents > 0
+                  ? 'The server settled this match; nothing else is reserved.'
+                  : 'Free game — no funds moved.'}
+              </p>
             </section>
           )}
           <MoveList game={s} replayPly={game.replayPly} setReplayPly={setReplayPly} displayFen={boardFen} />

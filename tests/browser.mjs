@@ -482,26 +482,46 @@ async function run() {
     // win between equals is +20 and the loss -20 from the 1500 seed.
     await blackPage.getByRole('button', { name: 'Resign' }).click();
     await blackPage.getByRole('dialog', { name: 'Resign this game?' }).getByRole('button', { name: 'Resign' }).click();
-    await whitePage.getByRole('heading', { name: 'White wins', exact: true }).waitFor({ timeout: 20_000 });
-    await blackPage.getByRole('heading', { name: 'White wins', exact: true }).waitFor({ timeout: 20_000 });
+    await whitePage.locator('.result-card').waitFor({ timeout: 20_000 });
+    await blackPage.locator('.result-card').waitFor({ timeout: 20_000 });
     const winnerPlate = await whitePage.locator('.player-bar[data-side="white"]').innerText();
-    const loserPlate = await whitePage.locator('.player-bar[data-side="black"]').innerText();
+    const loserPlate = await blackPage.locator('.player-bar[data-side="black"]').innerText();
     check('resignation is published to both players with the FIDE rating change (K = 40, +20 / -20)',
       /\b1520\b/.test(winnerPlate) && /\b1480\b/.test(loserPlate), { winnerPlate, loserPlate });
 
-    // The game-over panel is where a staked match explains itself: pot, fee and
-    // payout (or "free game") plus a one-tap rematch that re-uses the contract.
-    const resultCard = whitePage.locator('.result-card');
-    await resultCard.waitFor({ timeout: 10_000 });
-    check('game over shows a settlement panel and a one-tap rematch',
-      /Free game — no funds moved/.test(await resultCard.innerText())
-      && await resultCard.getByRole('button', { name: /Rematch/ }).isVisible());
-    await resultCard.getByRole('button', { name: /Rematch/ }).click();
-    const rematchDialog = whitePage.getByRole('dialog', { name: 'Rematch' });
-    await rematchDialog.waitFor({ timeout: 10_000 });
-    check('rematch dialog repeats the opponent and time control',
-      /Same opponent, same time control/.test(await rematchDialog.innerText()));
-    await rematchDialog.getByRole('button', { name: 'Cancel' }).click();
+    // The result card is the retention loop: what happened, what it did to the
+    // rating, and three one-tap doors (rematch, review, new game).
+    const whiteResultCard = whitePage.locator('.result-card');
+    const winnerCard = await whiteResultCard.innerText();
+    check('the winner reads the outcome in their own words, with the live rating delta',
+      /Opponent resigned/.test(winnerCard)
+      && /1520/.test(winnerCard) && /\+20/.test(winnerCard)
+      && (await whiteResultCard.getAttribute('data-outcome')) === 'win', winnerCard);
+    const blackResultCard = blackPage.locator('.result-card');
+    const loserCard = await blackResultCard.innerText();
+    check('the loser reads a loss and a negative delta',
+      /You resigned/.test(loserCard) && /−20/.test(loserCard)
+      && (await blackResultCard.getAttribute('data-outcome')) === 'loss', loserCard);
+    check('the result card offers Rematch, Review & retry mistakes and New game',
+      /Free game — no funds moved/.test(winnerCard)
+      && await whiteResultCard.getByRole('button', { name: /Rematch/ }).isVisible()
+      && await whiteResultCard.getByRole('link', { name: /Review & retry mistakes/ }).isVisible()
+      && await whiteResultCard.getByRole('link', { name: /New game/ }).isVisible());
+
+    // One tap from checkmate to a rated review: Stockfish starts on arrival.
+    await whiteResultCard.getByRole('link', { name: /Review & retry mistakes/ }).click();
+    await whitePage.waitForURL(/\/analysis\?gameId=.*autoRate=1/, { timeout: 15_000 });
+    await whitePage.getByRole('button', { name: /Stop rating/ }).waitFor({ timeout: 25_000 });
+    check('Review & retry mistakes lands on the analysis page with Stockfish already rating',
+      /autoRate=1/.test(whitePage.url()), whitePage.url());
+    await whitePage.goto(`${base}/game/${gameId}`, { waitUntil: 'domcontentloaded' });
+    await whitePage.locator('.result-card').waitFor({ timeout: 15_000 });
+
+    // A free rematch is one tap and no modal: terms only matter when money does.
+    await whitePage.locator('.result-card').getByRole('button', { name: /Rematch/ }).click();
+    await whitePage.waitForURL(/\/challenge\//, { timeout: 15_000 });
+    check('a free rematch sends the offer in one tap, with no confirmation dialog',
+      /\/challenge\//.test(whitePage.url()));
 
     // ---- Own challenge: cancel it from the lobby and the reserved stake goes back.
     await whitePage.goto(`${base}/play`, { waitUntil: 'domcontentloaded' });

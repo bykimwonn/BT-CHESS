@@ -12,6 +12,22 @@ import { PageHeader } from '../components/PageHeader';
 import { ConfirmDialog } from '../components/Modal';
 import { Icon } from '../components/Icon';
 import { WallpaperSettings } from '../components/WallpaperSettings';
+import { setSoundsEnabled, soundsEnabled } from '../lib/sounds';
+
+/**
+ * The one sound switch. It reads and writes the sound engine's own key, so the
+ * mute button on the board and this checkbox can never disagree.
+ */
+function SoundPreference() {
+  const [enabled, setEnabled] = useState(() => soundsEnabled());
+  return (
+    <label className="checkbox">
+      <input type="checkbox" checked={enabled}
+        onChange={(event) => { setSoundsEnabled(event.target.checked); setEnabled(event.target.checked); }} />
+      Move sound <span className="tiny muted">{enabled ? 'on' : 'off'}</span>
+    </label>
+  );
+}
 
 /**
  * Four tabs, sized for a 390px phone. Every hash that older builds and shared
@@ -390,7 +406,7 @@ export function SettingsPage() {
           <label className="checkbox"><input type="checkbox" checked={prefs.showCoordinates} onChange={(e) => prefs.set('showCoordinates', e.target.checked)} /> Show coordinates</label>
           <label className="checkbox"><input type="checkbox" checked={prefs.showLegalMoves} onChange={(e) => prefs.set('showLegalMoves', e.target.checked)} /> Highlight legal moves</label>
           <label className="checkbox"><input type="checkbox" checked={prefs.animations && !prefs.reducedMotion} disabled={prefs.reducedMotion} onChange={(e) => prefs.set('animations', e.target.checked)} /> Piece animations {prefs.reducedMotion && <span className="tiny muted">(disabled by reduced motion)</span>}</label>
-          <label className="checkbox"><input type="checkbox" checked={prefs.sound} onChange={(e) => prefs.set('sound', e.target.checked)} /> Move sound</label>
+          <SoundPreference />
           <label className="checkbox"><input type="checkbox" checked={prefs.premoves} onChange={(e) => prefs.set('premoves', e.target.checked)} /> Allow premoves in live games</label>
           <p className="tiny muted" style={{ marginBottom: 0 }}>Saved in this browser on this device.</p>
         </div></aside>

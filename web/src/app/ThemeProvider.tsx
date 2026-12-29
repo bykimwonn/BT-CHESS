@@ -65,7 +65,6 @@ interface Preferences {
   showCoordinates: boolean;
   showLegalMoves: boolean;
   animations: boolean;
-  sound: boolean;
   /** Live-game premoves. Off means the board refuses to queue one. */
   premoves: boolean;
   reducedMotion: boolean;
@@ -82,7 +81,6 @@ const defaults = {
   showCoordinates: true,
   showLegalMoves: true,
   animations: true,
-  sound: false,
   premoves: true,
 };
 

@@ -99,6 +99,18 @@ export async function findSession(
   };
 }
 
+/**
+ * Optional auth for public reads that are richer for a signed-in viewer (the game
+ * snapshot carries your own rating change, for example). Never fails: a visitor
+ * without a session, or with a stale one, is simply anonymous.
+ */
+export async function attachSession(db: Database, req: AuthedRequest, _res: Response, next: NextFunction): Promise<void> {
+  try {
+    req.auth = (await findSession(db, req.headers)) ?? undefined;
+    next();
+  } catch (error) { next(error); }
+}
+
 export async function requireAuth(db: Database, req: AuthedRequest, _res: Response, next: NextFunction): Promise<void> {
   try {
     const user = await findSession(db, req.headers);

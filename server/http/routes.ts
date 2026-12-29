@@ -17,7 +17,7 @@ import type { Row } from '../db/client.js';
 import { audit } from '../services/audit.js';
 import { AppError, badRequest, conflict, forbidden, notFound, unauthorized } from '../services/errors.js';
 import { uuid } from '../services/ids.js';
-import { CSRF_COOKIE, findSession, parseCookies, requireAdmin, requireAgent, requireAuth, requireCsrf, type AuthedRequest } from '../auth/session.js';
+import { CSRF_COOKIE, attachSession, findSession, parseCookies, requireAdmin, requireAgent, requireAuth, requireCsrf, type AuthedRequest } from '../auth/session.js';
 import { validFen } from '../games/rules.js';
 import { checkSolverMoves, solverMoveCount, verifySolution } from '../puzzles/service.js';
 import { pickNextPuzzle } from '../puzzles/queue.js';
@@ -195,6 +195,9 @@ export function createApiRouter(ctx: AppContext): Router {
     next();
   });
   const csrfMiddleware = (req: Request, res: Response, next: NextFunction) => requireCsrf(db, req, res, next);
+  /** Session when there is one, anonymous otherwise — never a 401. */
+  const optionalAuth = (req: Request, res: Response, next: NextFunction) =>
+    attachSession(db, req as AuthedRequest, res, next);
   const adminMiddleware = (req: Request, res: Response, next: NextFunction) => requireAdmin(db, req, res, (error?: unknown) => {
     if (error) return next(error);
     if ((req as AuthedRequest).auth?.mustChangePassword) return next(new AppError(403, 'MUST_CHANGE_PASSWORD', 'Change your temporary password before using administrator controls.'));
@@ -500,7 +503,9 @@ export function createApiRouter(ctx: AppContext): Router {
       timeCategory: typeof req.query.timeCategory === 'string' ? req.query.timeCategory : undefined,
     }) });
   }));
-  router.get('/games/:id', wrap(async (req, res) => {
+  // Public, but reader-aware: a signed-in player sees their own seat, their own
+  // rating change and their own connection state in the snapshot.
+  router.get('/games/:id', optionalAuth, wrap(async (req, res) => {
     if (!UUID_PATTERN.test(req.params.id)) throw notFound('Game not found');
     const id = z.string().uuid().parse(req.params.id);
     // Serverless requests replace the process-local timeout worker: adjudicate

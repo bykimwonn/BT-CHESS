@@ -1477,8 +1477,8 @@ export function createApiRouter(ctx: AppContext): Router {
   // Keeping a review open is its own audited step: it re-asserts the payout hold
   // without pretending a decision has been made.
   router.post('/admin/reviews/:id/hold', adminRoute, wrap(async (req, res) => {
-    const input = adminActionSchema.extend({ notes: z.string().min(8).optional() }).parse(req.body);
-    await ctx.admin.holdReview(user(req).id, req.params.id, input.notes ?? input.reason);
+    const input = adminActionSchema.extend({ notes: z.string().trim().max(500).optional() }).parse(req.body);
+    await ctx.admin.holdReview(user(req).id, req.params.id, input.notes?.trim() || input.reason);
     res.json({ ok: true });
   }));
   router.post('/admin/reviews/:id/close', adminRoute, wrap(async (req, res) => {

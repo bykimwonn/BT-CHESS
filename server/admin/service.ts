@@ -17,6 +17,7 @@ import type { EngineService } from '../engine/service.js';
 import type { Mailer, MailStatus } from '../services/mailer.js';
 import { testEmail } from '../services/email-templates.js';
 import type { AnalysisService } from '../engine/analysis.js';
+import type { FairPlayAutomation, PlayerStateRow } from '../fairplay/automation.js';
 import type { CompetitionTerms, GameResult } from '../../shared/contracts.js';
 
 function maskEmail(email: string): string {
@@ -38,7 +39,24 @@ export class AdminService {
     private readonly analysis: AnalysisService,
     private readonly mailer: Mailer,
     private readonly log: AppLogger,
+    private readonly fairPlay: FairPlayAutomation,
   ) {}
+
+
+  /** Accounts the automated screen has anything to say about, worst first. */
+  async fairPlayPlayers(): Promise<PlayerStateRow[]> {
+    return this.fairPlay.queue();
+  }
+
+  /** A person overrules the model, and the decision is logged against them. */
+  async fairPlayDecision(
+    userId: string, actorId: string,
+    input: { decision: 'clear' | 'watch' | 'restrict'; reason: string },
+  ): Promise<PlayerStateRow | null> {
+    const target = await this.db.query<Row>('SELECT id FROM users WHERE id = $1', [userId]);
+    if (!target.rows.length) throw notFound('Player not found');
+    return this.fairPlay.decide(userId, actorId, input.decision, input.reason);
+  }
 
   private async count(sql: string, params: unknown[] = []): Promise<number> {
     const result = await this.db.query<Row>(sql, params);

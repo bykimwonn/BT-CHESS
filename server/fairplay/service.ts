@@ -16,6 +16,7 @@ import type { GameService } from '../games/service.js';
 import type { FairPlayReportReason, FairPlayTelemetryEvent } from '../../shared/contracts.js';
 import { focusOf, recordFocusTelemetry, signalsForGame, type FocusDelta } from './store.js';
 import type { FocusSummary } from './signals.js';
+import type { FairPlayAutomation } from './automation.js';
 
 const REPORT_LABELS: Record<FairPlayReportReason, string> = {
   'engine-use': 'Suspected engine use',
@@ -51,6 +52,8 @@ export class FairPlayService {
     private readonly games: GameService,
     private readonly analysis: AnalysisService,
     private readonly log: AppLogger,
+    /** Phase 2: the statistical screen that decides what needs a person at all. */
+    private readonly automation?: FairPlayAutomation,
   ) {}
 
   /**
@@ -147,7 +150,15 @@ export class FairPlayService {
       'SELECT id FROM match_reviews WHERE game_id = $1 LIMIT 1', [gameId],
     );
     if (existing.rows.length) return { reviewed: false, reason: 'already-reviewed' };
-    await this.analysis.runFairPlayReview(gameId, null, { automatic: true });
+    // One engine pass feeds both halves: the Phase 1 signals an administrator
+    // reads, and the Phase 2 screen that decides whether anyone needs to read them.
+    const analysis = await this.analysis.analyseGame(gameId, { depth: 14, timeMs: 600, maxMoves: 60 });
+    await this.analysis.runFairPlayReview(gameId, null, { automatic: true, analysis });
+    if (this.automation) {
+      await this.automation.screenGame(gameId, { analysis }).catch((error) => {
+        this.log.warn({ gameId, err: (error as Error).message }, 'fair-play screening failed');
+      });
+    }
     return { reviewed: true };
   }
 

@@ -1,3 +1,4 @@
+import { Chess } from 'chess.js';
 import { START_FEN } from '../games/rules.js';
 import type { Database, Queryable, Row } from '../db/client.js';
 import type { AppLogger } from '../services/logger.js';
@@ -17,7 +18,12 @@ export interface MoveQuality {
   san: string;
   uci: string;
   bestMove: string | null;
+  /** The engine's second choice, used to judge how narrow the position was. */
+  secondMove: string | null;
   bestScoreCp: number | null;
+  secondScoreCp: number | null;
+  /** Legal moves in the position, before the move was played. */
+  legalMoves: number;
   playedScoreCp: number | null;
   lossCp: number | null;
   quality: 'best' | 'excellent' | 'good' | 'inaccuracy' | 'mistake' | 'blunder' | 'not-analysed';
@@ -81,6 +87,14 @@ export class AnalysisService {
     const timeMs = Math.min(options.timeMs ?? 350, 2_000);
     const qualities: MoveQuality[] = [];
     let engineName: string | null = null;
+    // One replay of the game supplies the branching factor of every position,
+    // which is half of what makes a move hard to find.
+    const board = new Chess();
+    const legalMoveCounts: number[] = [];
+    for (const move of history) {
+      legalMoveCounts.push(board.moves().length);
+      board.move({ from: move.uci.slice(0, 2) as never, to: move.uci.slice(2, 4) as never, promotion: move.uci[4] });
+    }
     for (let i = 0; i < history.length; i++) {
       const played = history[i];
       const beforeMoves = history.slice(0, i).map((m) => m.uci);
@@ -102,17 +116,24 @@ export class AnalysisService {
           playedScore = afterScore === null ? null : -afterScore;
         }
         const lossCp = bestScore !== null && playedScore !== null ? Math.max(0, bestScore - playedScore) : null;
+        const second = before.lines[1] ?? null;
         qualities.push({
           ply: played.ply, san: played.san, uci: played.uci,
-          bestMove: before.bestMove, bestScoreCp: bestScore, playedScoreCp: playedScore,
-          lossCp, quality: lossCp === null ? 'not-analysed' : classify(lossCp),
+          bestMove: before.bestMove,
+          secondMove: second?.pv[0] ?? null,
+          bestScoreCp: bestScore,
+          secondScoreCp: mateToCp(second?.mate ?? null, second?.scoreCp ?? null),
+          legalMoves: legalMoveCounts[i] ?? 0,
+          playedScoreCp: playedScore, lossCp,
+          quality: lossCp === null ? 'not-analysed' : classify(lossCp),
           depth: before.depth, engine: before.engine,
         });
       } catch (error) {
         this.log.warn({ gameId, ply: played.ply, err: (error as Error).message }, 'move analysis failed');
         qualities.push({
           ply: played.ply, san: played.san, uci: played.uci,
-          bestMove: null, bestScoreCp: null, playedScoreCp: null, lossCp: null,
+          bestMove: null, secondMove: null, bestScoreCp: null, secondScoreCp: null,
+          legalMoves: legalMoveCounts[i] ?? 0, playedScoreCp: null, lossCp: null,
           quality: 'not-analysed', depth: 0, engine: null,
         });
       }
@@ -134,7 +155,7 @@ export class AnalysisService {
   async runFairPlayReview(
     gameId: string,
     actorId: string | null,
-    options: { automatic?: boolean } = {},
+    options: { automatic?: boolean; analysis?: GameAnalysis } = {},
   ): Promise<{
     reviewId: string | null;
     gameId: string;
@@ -143,7 +164,7 @@ export class AnalysisService {
     players: ReviewPlayerSummary[];
   }> {
     const snapshot = await this.games.getSnapshot(gameId);
-    const analysis = await this.analyseGame(gameId, { depth: 14, timeMs: 600, maxMoves: 60 });
+    const analysis = options.analysis ?? await this.analyseGame(gameId, { depth: 14, timeMs: 600, maxMoves: 60 });
     const timing = await this.db.query<Row>(
       'SELECT ply, color, clock_ms, created_at FROM moves WHERE game_id = $1 ORDER BY ply',
       [gameId],

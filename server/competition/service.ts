@@ -121,6 +121,20 @@ export class CompetitionService {
   private async assertEligible(userId: string, stakeCents: number): Promise<void> {
     const mode = stakeCents === 0 ? 'free' : this.modeFor(stakeCents);
     await this.eligibility.assertCompetitionAllowed(userId, mode, stakeCents);
+    if (stakeCents > 0) {
+      // Fair-play enforcement. A restriction pauses staked play only: free games,
+      // puzzles and analysis stay open, so an innocent player can keep playing
+      // while a review is settled. The reason is deliberately not the evidence.
+      const restricted = await this.db.query<Row>(
+        `SELECT 1 FROM player_fair_play_state
+          WHERE user_id = $1 AND status = 'restricted'
+            AND (restricted_until IS NULL OR restricted_until > now()) LIMIT 1`,
+        [userId],
+      );
+      if (restricted.rows.length) {
+        throw forbidden('Staked games are paused on this account while a fair-play review is open. Free games, puzzles and analysis are unaffected, and support can look at the case with you.');
+      }
+    }
     if (stakeCents === 0) return;
     await this.auth.assertNotRestricted(userId, stakeCents);
     const currency = await this.eligibility.userCurrency(userId);

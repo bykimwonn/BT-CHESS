@@ -1473,6 +1473,31 @@ export function createApiRouter(ctx: AppContext): Router {
   router.post('/admin/fair-play/:gameId/review', adminRoute, wrap(async (req, res) => {
     res.json(await ctx.admin.fairPlayReview(req.params.gameId, user(req).id));
   }));
+  // The account-level queue the automated screen maintains. The per-game reviews
+  // above are what a person reads; this is who the system already thinks needs one.
+  router.get('/admin/fair-play/players', adminRoute, wrap(async (_req, res) => {
+    res.json({ players: await ctx.admin.fairPlayPlayers() });
+  }));
+  router.post('/admin/fair-play/players/:userId/decision', adminRoute, wrap(async (req, res) => {
+    const input = z.object({
+      decision: z.enum(['clear', 'watch', 'restrict']),
+      reason: z.string().trim().min(8).max(500),
+      confirm: z.literal(true),
+    }).parse(req.body ?? {});
+    res.json(await ctx.admin.fairPlayDecision(req.params.userId, user(req).id, input));
+  }));
+
+  // A player is entitled to know where their own account stands, without being
+  // shown the evidence or the numbers behind it.
+  router.get('/me/fair-play', protectedRoute, wrap(async (req, res) => {
+    const state = await ctx.fairPlayAutomation.state(user(req).id);
+    res.json({
+      status: state?.status ?? 'clear',
+      tier: state?.tier ?? 'none',
+      restricted: state?.status === 'restricted',
+      updatedAt: state?.updatedAt ?? null,
+    });
+  }));
   router.get('/admin/reviews', adminRoute, wrap(async (_req, res) => res.json({ items: await ctx.admin.reviews() })));
   // Keeping a review open is its own audited step: it re-asserts the payout hold
   // without pretending a decision has been made.

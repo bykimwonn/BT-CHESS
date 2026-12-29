@@ -72,7 +72,7 @@ export function GamePage() {
   const navigate = useNavigate();
   const game = useGame(id);
   const [initialPlyApplied, setInitialPlyApplied] = useState(false);
-  const [confirm, setConfirm] = useState<'resign' | 'claim' | null>(null);
+  const [confirm, setConfirm] = useState<'resign' | 'claim' | 'abort' | null>(null);
   const [rematchOpen, setRematchOpen] = useState(false);
   const [rematchQuote, setRematchQuote] = useState<CompetitionQuote | null>(null);
   const [rematchAccepted, setRematchAccepted] = useState(false);
@@ -114,7 +114,7 @@ export function GamePage() {
         if (!move) return;
         // Legal locally, so draw it immediately; the server still has the say.
         setOptimistic({ fen: chess.fen(), lastMove: { from, to } });
-      } catch { /* fall through to the server for the authoritative answer */ }
+      } catch { /* fall through to the server for the confirmed answer */ }
     }
     try {
       await game.submitMove(from, to, promotion);
@@ -126,7 +126,7 @@ export function GamePage() {
     }
   }, [game.snapshot?.fen, game.submitMove, toast]);
 
-  // Move sounds follow the authoritative move list, not the optimistic frame, so
+  // Move sounds follow the confirmed move list, not the optimistic frame, so
   // a rejected move never makes a sound.
   useEffect(() => {
     const moves = game.snapshot?.moves ?? [];
@@ -178,7 +178,7 @@ export function GamePage() {
     const stakeCents = game.snapshot.competition?.stakeCents ?? 0;
     if (stakeCents > 0) {
       if (!rematchQuote?.allowed) { toast.error('Stakes are closed', rematchQuote?.blockers[0] ?? 'The server has not enabled money play.'); return; }
-      if (!rematchAccepted || !rematchQuote.termsHash) { toast.error('Accept the terms', 'The hashed terms must be accepted again for a new staked game.'); return; }
+      if (!rematchAccepted || !rematchQuote.termsHash) { toast.error('Accept the terms', 'Accept the match terms again for a new staked game.'); return; }
     }
     setRematchBusy(true);
     try {
@@ -278,7 +278,11 @@ export function GamePage() {
             <div className="play-controls">
               <button className="btn btn-sm" onClick={() => void game.offerDraw()} disabled={!!s.drawOfferBy}><Icon name="flag" size={15} /> Draw</button>
               <button className="btn btn-sm" onClick={() => setConfirm('claim')}>Claim draw</button>
-              <button className="btn btn-sm btn-danger" onClick={() => setConfirm('resign')}>Resign</button>
+              {/* Before real play the honest exit is an abort (refunds, no rating);
+                  once moves are on the board only a resignation is allowed. */}
+              {s.moves.length < 2
+                ? <button className="btn btn-sm btn-danger-outline" onClick={() => setConfirm('abort')}><Icon name="close" size={15} /> Abort</button>
+                : <button className="btn btn-sm btn-danger" onClick={() => setConfirm('resign')}>Resign</button>}
             </div>
           )}
         </div>
@@ -354,7 +358,7 @@ export function GamePage() {
               {rematchQuote?.allowed && (
                 <label className="check-row">
                   <input type="checkbox" checked={rematchAccepted} onChange={(event) => setRematchAccepted(event.target.checked)} />
-                  <span className="tiny">I accept these hashed terms for the new game.</span>
+                  <span className="tiny">Accept match terms &amp; stake</span>
                 </label>
               )}
             </>
@@ -365,10 +369,16 @@ export function GamePage() {
         </div>
       </Modal>
 
+      <ConfirmDialog open={confirm === 'abort'} onClose={() => setConfirm(null)} onConfirm={async () => {
+        try { await game.abort(); toast.success('Game aborted', 'No rating changed and any stake went back to both players.'); }
+        catch { /* game.error already explains why */ }
+        setConfirm(null);
+      }}
+        title="Abort this game?" message="Use this before real play starts. Nothing is rated and both stakes are returned in full; the game is recorded as void." confirmLabel="Abort game" danger />
       <ConfirmDialog open={confirm === 'resign'} onClose={() => setConfirm(null)} onConfirm={async () => { await game.resign(); setConfirm(null); }}
         title="Resign this game?" message="The result is final and the opponent wins." confirmLabel="Resign" danger />
       <ConfirmDialog open={confirm === 'claim'} onClose={() => setConfirm(null)} onConfirm={async () => { await game.claimDraw(); setConfirm(null); }}
-        title="Claim a draw?" message="The server checks for a real threefold repetition or fifty-move position before ending the game." confirmLabel="Claim draw" />
+        title="Claim a draw?" message="We check the position is a genuine threefold repetition or a fifty-move draw before ending the game." confirmLabel="Claim draw" />
     </div>
   );
 }

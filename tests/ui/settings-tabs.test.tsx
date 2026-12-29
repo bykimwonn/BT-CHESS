@@ -7,6 +7,7 @@ import { SettingsPage } from '../../web/src/pages/SettingsPage';
 import { AuthProvider } from '../../web/src/app/AuthProvider';
 import { ToastProvider } from '../../web/src/app/ToastProvider';
 import { ThemeProvider } from '../../web/src/app/ThemeProvider';
+import { WallpaperProvider } from '../../web/src/app/WallpaperProvider';
 
 const baseUser: PublicUser = {
   id: 'user-1', username: 'Sibongile', displayName: 'Sibongile', role: 'player', status: 'active',
@@ -59,7 +60,7 @@ function renderSettings(options: { entry?: string; user?: PublicUser; railEnable
   render(
     <MemoryRouter initialEntries={[options.entry ?? '/settings']}>
       <QueryClientProvider client={queryClient}>
-        <ToastProvider><ThemeProvider><AuthProvider><SettingsPage /><LocationSpy /></AuthProvider></ThemeProvider></ToastProvider>
+        <ToastProvider><ThemeProvider><WallpaperProvider><AuthProvider><SettingsPage /><LocationSpy /></AuthProvider></WallpaperProvider></ThemeProvider></ToastProvider>
       </QueryClientProvider>
     </MemoryRouter>,
   );

@@ -177,6 +177,9 @@ describe('signed-in dashboard', () => {
     await waitFor(() => expect(within(panel).getAllByRole('link', { name: 'Analyze' }).length).toBe(3));
     expect(within(panel).getByRole('link', { name: /History/ }).getAttribute('href')).toBe('/history');
     expect(within(panel).queryByText('zoe')).toBeNull();
+    // The review page reads the query string as `gameId`; `game` opened a blank board.
+    expect(within(panel).getAllByRole('link', { name: 'Analyze' })[0].getAttribute('href'))
+      .toBe('/analysis?gameId=g2');
   });
 
   it('keeps the daily puzzle compact with a solve link', async () => {

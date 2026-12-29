@@ -11,6 +11,7 @@ import { BOARD_THEMES, PIECE_THEMES, usePreferences } from '../app/ThemeProvider
 import { PageHeader } from '../components/PageHeader';
 import { ConfirmDialog } from '../components/Modal';
 import { Icon } from '../components/Icon';
+import { WallpaperSettings } from '../components/WallpaperSettings';
 
 /**
  * Four tabs, sized for a 390px phone. Every hash that older builds and shared
@@ -306,7 +307,7 @@ export function SettingsPage() {
                 <select className="select" value={international.accountCurrency} onChange={(e) => setInternational((v) => ({ ...v, accountCurrency: e.target.value }))}>
                   <option value="USD">USD — US dollar</option>
                 </select>
-                <span className="field-hint">Display preference only. The ledger is denominated in USD cents; no silent conversion occurs.</span></label>
+                <span className="field-hint">Display preference only. Your balance stays in USD; nothing is converted behind your back.</span></label>
               <button className="btn btn-primary" onClick={() => void saveInternational()} disabled={busy}>Save regional preferences</button>
             </div>
           </section>
@@ -391,8 +392,11 @@ export function SettingsPage() {
           <label className="checkbox"><input type="checkbox" checked={prefs.animations && !prefs.reducedMotion} disabled={prefs.reducedMotion} onChange={(e) => prefs.set('animations', e.target.checked)} /> Piece animations {prefs.reducedMotion && <span className="tiny muted">(disabled by reduced motion)</span>}</label>
           <label className="checkbox"><input type="checkbox" checked={prefs.sound} onChange={(e) => prefs.set('sound', e.target.checked)} /> Move sound</label>
           <label className="checkbox"><input type="checkbox" checked={prefs.premoves} onChange={(e) => prefs.set('premoves', e.target.checked)} /> Allow premoves in live games</label>
-          <p className="tiny muted" style={{ marginBottom: 0 }}>Preferences are stored locally in this browser. The server remains authoritative for game state.</p>
+          <p className="tiny muted" style={{ marginBottom: 0 }}>Saved in this browser on this device.</p>
         </div></aside>
+        <div style={{ gridColumn: '1 / -1' }}>
+          <WallpaperSettings />
+        </div>
       </div>}
 
       {tab === 'limits' && <div className="split" id="limits" role="tabpanel" aria-labelledby="settings-tab-limits">

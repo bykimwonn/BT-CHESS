@@ -3,23 +3,23 @@ import { PageHeader } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
 
 const FAQS = [
-  { q: 'Is real money enabled?', a: 'Not by default. Free chess works independently. Paid competitions require a signed compliance activation manifest, verified legal authorisation, operator licensing, provider merchant approval, 18+ verification, AML/KYC controls and production provider credentials. A configuration flag alone is not enough.' },
-  { q: 'How are games decided?', a: 'The server uses chess.js for legal moves and detects checkmate, stalemate, insufficient material, claimable threefold repetition and the fifty-move rule, resignation, agreed draws, timeout and abandonment. Clients never submit results, clocks or ratings.' },
-  { q: 'What happens if I disconnect?', a: 'Your game remains persisted. Reconnect to restore the authoritative state. A one-sided disconnection starts a 90-second abandonment deadline; the connected player may win if the opponent does not return. If neither player returns, the game is voided and stakes are refunded. Server restarts pause clocks after a short recovery window rather than allowing downtime to drain them.' },
-  { q: 'Can I claim a draw?', a: 'Yes, when the actual position has a threefold repetition or the fifty-move rule is available. The server verifies the claim; it does not trust a client-side button alone.' },
-  { q: 'How is a winner paid?', a: 'Both stakes are reserved atomically before the game. A decisive result releases the pot minus the configured commission to the winner. A draw or void refunds each stake with no commission. Posted ledger entries are immutable; corrections use separate audited journals.' },
-  { q: 'Why does my deposit still say pending?', a: 'A browser redirect is never proof of payment. The server verifies the outcome with the provider API, checks amount and currency, and only then posts a deposit journal. Use “Verify status” on the Wallet page or wait for the reconciliation job.' },
-  { q: 'Can I practise against the engine?', a: 'Yes. Open Practice and choose one of eight strengths. The opponent is the same GPL-licensed Stockfish 19 WebAssembly build used by the analysis board, running entirely in your browser. Lower levels use the engine Skill Level option and, at the three easiest settings, deliberate random legal moves so the game feels human. Practice games are never rated, staked, submitted to the server or recorded against your account, and Hint or Review last move always search at full strength.' },
-  { q: 'Is engine analysis used to ban players?', a: 'No automatic ban or confiscation is imposed solely because moves resemble engine suggestions. Engine similarity creates a review signal only; a human administrator must review the case and record a decision.' },
-  { q: 'Which payment providers are supported?', a: 'The codebase contains server-side adapters for Paynow, EcoCash and PesePay based on their published documentation, plus an explicit disabled OneMoney adapter because no verified public direct merchant API contract was available. All are disabled until credentials and merchant approval are supplied. OneMoney may be available through an approved aggregator.' },
-  { q: 'How do I reset my password?', a: 'Use Forgot password on the sign-in page. A one-time, expiring token is sent by SMTP. If SMTP is not configured, production password recovery is unavailable; local development exposes the token only in development responses, never as a delivered email.' },
-  { q: 'What data is stored?', a: 'Accounts, sessions, games, moves, ratings, puzzles, notifications, disputes, audit logs, provider events and financial journals are stored in PostgreSQL. Chat messages are ephemeral and limited to the current server process. See the Privacy notice for details.' },
+  { q: 'Are cash matches available?', a: 'Only where UniChess has completed the legal and payment checks it needs to run them. Until then free chess works exactly as it always does. A settings switch alone never turns cash play on.' },
+  { q: 'How are games decided?', a: 'UniChess checks the legal moves and detects checkmate, stalemate, insufficient material, threefold repetition, the fifty-move rule, resignation, agreed draws, timeouts and abandonment. Your browser can never report a result, a clock or a rating.' },
+  { q: 'What happens if I disconnect?', a: 'Come back and the game is exactly where you left it. If you stay away for 90 seconds while your opponent is online, they may claim the win. If neither player returns, the game is voided and any stake is refunded. During maintenance clocks pause instead of running down.' },
+  { q: 'Can I claim a draw?', a: 'Yes \u2014 on threefold repetition or after fifty moves without a capture or pawn move. UniChess checks the real position before it accepts the claim.' },
+  { q: 'How is the winner paid?', a: 'Both stakes are held from the moment the game starts. When someone wins, the pot is released to them minus the 5% fee; a draw or a void match returns both stakes in full with no fee. Every movement is recorded and can be reviewed.' },
+  { q: 'Why does my deposit still say pending?', a: 'A browser redirect is not proof of payment. UniChess confirms the payment with the provider and checks the amount before crediting your wallet. Use “Verify status” on the Wallet page, or wait a moment for the automatic check.' },
+  { q: 'Can I practise against the engine?', a: 'Yes. Open Practice and pick one of eight strengths. The engine runs inside your browser, so practice is instant and private: those games are never rated, never staked and never recorded against your account. Hint and Review last move always use full strength.' },
+  { q: 'Is engine analysis used to ban players?', a: 'No. Using engine suggestions is never enough for a ban or a confiscation by itself \u2014 it can only flag a game for a person to review, and that person records the decision.' },
+  { q: 'Which payment methods are supported?', a: 'EcoCash, InnBucks and card or mobile payments through Paynow are wired up, and each becomes available once that provider approves UniChess. The wallet always shows what is usable right now.' },
+  { q: 'How do I reset my password?', a: 'Choose Forgot password on the sign-in page and follow the one-time link we email you. If the email does not arrive, open a support ticket and a person will help.' },
+  { q: 'What do you keep about me?', a: 'Your account details, games, moves, ratings, wallet movements and support history, all so that results and payouts can be checked later. Game chat is not kept after the server restarts. The Privacy notice explains this in full.' },
 ];
 
 export function HelpPage() {
   return (
     <div className="container-narrow">
-      <PageHeader eyebrow="Support" title="Help centre" description="Concrete rules, honest limitations and the exact behaviour implemented by the server." />
+      <PageHeader eyebrow="Support" title="Help centre" description="Clear answers about games, ratings, money and fair play." />
       <div className="stack">
         <section className="card">
           <h2 className="card-title"><Icon name="help" size={18} /> Frequently asked questions</h2>
@@ -41,14 +41,14 @@ export function HelpPage() {
                 <li>A gap over 400 points counts as 400 below 2650; from 2650 the true gap is used. K × games per month is capped at 700.</li>
                 <li>Changes round to the nearest whole point (.5 away from zero). The lowest rating is 1400 and new accounts start at 1500.</li>
               </ul>
-              <h3>Integrity</h3><ul className="small soft"><li>Every move carries a unique client nonce and expected state version.</li><li>Stale versions, duplicate nonces, out-of-turn moves and illegal moves are rejected.</li><li>Ratings and statistics are updated only from persisted finished games.</li></ul>
-              <h3>Disputes</h3><ul className="small soft"><li>Open a dispute from a game. Unresolved disputes block settlement.</li><li>Administrators can reject, keep under review, or void with an audited compensating correction.</li><li>No client can submit a custom winner or result.</li></ul></div>
+              <h3>Fair play</h3><ul className="small soft"><li>Every move is checked against the position on the board.</li><li>Out-of-turn, illegal and repeated moves are refused, so nobody can jump the queue.</li><li>Ratings and statistics only ever come from finished games.</li></ul>
+              <h3>Disputes</h3><ul className="small soft"><li>Open a dispute from a game; the money waits until it is resolved.</li><li>A reviewer can reject the claim, keep it open, or void the game and refund both sides.</li><li>No player can declare their own winner or result.</li></ul></div>
           </div>
         </section>
 
         <section className="card" id="disputes">
           <h2 className="card-title">Dispute &amp; fair-play workflow</h2>
-          <ol className="small soft"><li>Open a dispute with a reason and details from the game page.</li><li>The game status and settlement are blocked while the dispute is open.</li><li>An administrator reviews the persisted moves, clocks, provider events and audit logs.</li><li>The administrator records a decision and notes; high-impact actions require explicit confirmation and a device passkey approval in production.</li><li>A posted payout is never silently edited. A void after payout creates a separate compensating journal and a settlement correction record.</li></ol>
+          <ol className="small soft"><li>Open a dispute with a reason and details from the game page.</li><li>The result and the payout wait while the dispute is open.</li><li>A person reviews the moves, clocks and payment records.</li><li>That person records the decision and the reasoning; sensitive actions need a second confirmation.</li><li>A payout is never quietly rewritten. If a paid game is later voided, the correction is recorded separately and shown to both players.</li></ol>
           <p className="small muted">Engine-analysis signals are advisory. No automatic ban, confiscation or rating penalty follows from engine similarity alone.</p>
         </section>
 

@@ -1046,6 +1046,9 @@ export function createApiRouter(ctx: AppContext): Router {
     }));
   };
   gameAction('resign', (id, userId) => ctx.games.resign(userId, id));
+  // Aborting is only possible before real play starts (fewer than two plies);
+  // the service refunds both stakes with no fee and no rating change.
+  gameAction('abort', (id, userId) => ctx.games.abort(userId, id));
   gameAction('draw-offer', (id, userId) => ctx.games.offerDraw(userId, id));
   gameAction('claim-draw', (id, userId) => ctx.games.claimDraw(userId, id));
   router.post('/games/:id/draw-answer', protectedRoute, wrap(async (req, res) => {

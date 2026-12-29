@@ -44,7 +44,7 @@ export function ChallengePage() {
     // Return to exactly the link the friend was sent, so the short URL survives sign-in.
     if (!user) { navigate(`/auth?next=${encodeURIComponent(location.pathname)}`); return; }
     if (challenge.data.stakeCents > 0 && (!accepted || !quote.data?.termsHash)) {
-      toast.error('Accept the exact terms', 'Review and accept the hashed competition terms before entering.');
+      toast.error('Accept the terms', 'Review and accept the match terms before entering.');
       return;
     }
     setBusy(true);
@@ -127,7 +127,7 @@ export function ChallengePage() {
               : challenge.data.stakeCents > 0 ? `Accept stake & play · ${formatCents(challenge.data.stakeCents)}`
                 : 'Accept & play'}
           </button>
-          <p className="tiny muted" style={{ marginBottom: 0, marginTop: '.6rem' }}>A game is created only after the authoritative server has validated every condition.</p>
+          <p className="tiny muted" style={{ marginBottom: 0, marginTop: '.6rem' }}>Confirm the terms to start. The game begins as soon as both sides are settled.</p>
         </div>
       </div>}
     </div>

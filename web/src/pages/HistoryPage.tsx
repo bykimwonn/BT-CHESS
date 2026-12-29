@@ -39,7 +39,7 @@ export function HistoryPage() {
 
   return (
     <div className="container">
-      <PageHeader eyebrow="Archive" title="Game history" description="Every finished game, straight from the server. Results, rating movement and PGN come from persisted rows — no local-only games are invented."
+      <PageHeader eyebrow="Archive" title="Game history" description="Your finished games, with results, rating movement and downloadable PGN."
         actions={<Link className="btn btn-sm" to="/analysis"><Icon name="analysis" size={15} /> Analysis board</Link>} />
       <div className="stat-grid" style={{ marginBottom: '1.5rem' }}>
         <div className="stat"><div className="stat-label">Games shown</div><div className="stat-value">{summary.total}</div></div>
@@ -70,13 +70,13 @@ export function HistoryPage() {
         </div>
       </section>
 
-      {games.isLoading && <div className="empty-state"><span className="loading" /> Loading persisted games…</div>}
+      {games.isLoading && <div className="empty-state"><span className="loading" /> Loading games…</div>}
       {games.error && <ErrorState message={errorMessage(games.error)} retry={() => void games.refetch()} />}
-      {!games.isLoading && !games.error && rows.length === 0 && <EmptyState title="No games match these filters">Play a real game or broaden the filters. No synthetic history is shown.</EmptyState>}
+      {!games.isLoading && !games.error && rows.length === 0 && <EmptyState title="No games match these filters">Play a game or widen the filters to see your history.</EmptyState>}
       {rows.length > 0 && <section className="card" style={{ marginTop: '1.5rem' }}>
         <div className="card-header"><h2 className="card-title">Games</h2><span className="pill">{rows.length} rows</span></div>
         <div className="table-wrap">
-          <table className="table"><GameHistoryHead />
+          <table className="table history-table"><GameHistoryHead />
             <tbody>{rows.map((game) => <tr key={game.id}><GameHistoryCells game={game} /></tr>)}</tbody></table>
         </div>
       </section>}

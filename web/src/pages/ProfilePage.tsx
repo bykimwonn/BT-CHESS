@@ -43,7 +43,7 @@ function RatingChart({ points }: { points: Array<{ rating: number; at: string }>
   );
 }
 
-/** W/D/L as one bar; widths come from the profile's persisted counts. */
+/** W/D/L as one bar; widths come from the profile's stored counts. */
 function ResultBar({ wins, draws, losses }: { wins: number; draws: number; losses: number }) {
   const total = wins + draws + losses;
   if (!total) return <div className="result-bar" aria-label="No finished games"><span className="result-bar-empty">No finished games yet</span></div>;
@@ -69,7 +69,7 @@ export function ProfilePage() {
     timeFilter === 'all' ? true : game.time_control?.category === timeFilter
   )), [games.data, timeFilter]);
 
-  // Head-to-head is counted from the same persisted rows the table shows. It is
+  // Head-to-head is counted from the same stored rows the table shows. It is
   // the viewer's record, so the owner's losses are the viewer's wins.
   const headToHead = useMemo(() => {
     if (!viewer || !data || viewer.username.toLowerCase() === data.username.toLowerCase()) return null;
@@ -88,7 +88,7 @@ export function ProfilePage() {
 
   return (
     <div className="container">
-      <PageHeader eyebrow="Player profile" title={data?.displayName ?? username} description="Statistics are computed from persisted, server-adjudicated games and rating history. No placeholder achievements or fabricated win streaks."
+      <PageHeader eyebrow="Player profile" title={data?.displayName ?? username} description="Stats & match history"
         actions={<Link className="btn btn-sm" to="/leaderboard"><Icon name="leaderboard" size={15} /> Leaderboard</Link>} />
       {profile.isLoading && <SkeletonProfile />}
       {profile.error && <ErrorState message={errorMessage(profile.error)} retry={() => void profile.refetch()} />}
@@ -118,7 +118,7 @@ export function ProfilePage() {
             </div>
             {headToHead && <div className="alert small" data-testid="head-to-head">
               <strong>You vs @{data.username}:</strong> {headToHead.wins}W – {headToHead.draws}D – {headToHead.losses}L
-              <span className="tiny muted"> · from {headToHead.total} persisted game{headToHead.total === 1 ? '' : 's'} in the last 50</span>
+              <span className="tiny muted"> · from {headToHead.total} game{headToHead.total === 1 ? '' : 's'} in the last 50</span>
             </div>}
           </div>
         </section>
@@ -126,11 +126,11 @@ export function ProfilePage() {
         <div className="split">
           <div className="stack">
             <section className="card">
-              <div className="card-header"><h2 className="card-title">Rating history</h2><span className="pill">{history.length} persisted changes</span></div>
+              <div className="card-header"><h2 className="card-title">Rating history</h2>{history.length > 0 && <span className="pill">{history.length} games</span>}</div>
               <RatingChart points={history} />
             </section>
             <section className="card">
-              <div className="card-header"><h2 className="card-title">Game history</h2><Link className="btn btn-sm" to="/history">Your full history</Link></div>
+              <div className="card-header"><h2 className="card-title">Game history</h2><Link className="btn btn-sm btn-pill" to="/history"><Icon name="clock" size={14} /> Full history</Link></div>
               <div className="segmented" role="group" aria-label="Filter games by time control">
                 {TIME_FILTERS.map((value) => (
                   <button key={value} aria-pressed={timeFilter === value} onClick={() => setTimeFilter(value)}>
@@ -140,15 +140,15 @@ export function ProfilePage() {
               </div>
               {games.isLoading && <span className="loading" />}
               {games.error && <ErrorState message={errorMessage(games.error)} retry={() => void games.refetch()} />}
-              {!games.isLoading && !games.error && rows.length === 0 && <EmptyState title="No games in this time control">This player has no persisted games matching that filter.</EmptyState>}
+              {!games.isLoading && !games.error && rows.length === 0 && <EmptyState title="No games here yet">This player has no games in that time control.</EmptyState>}
               {!!rows.length && <div className="table-wrap" style={{ marginTop: '.75rem' }}>
-                <table className="table"><GameHistoryHead />
+                <table className="table history-table"><GameHistoryHead />
                   <tbody>{rows.map((game) => <tr key={game.id}><GameHistoryCells game={game} /></tr>)}</tbody></table>
               </div>}
             </section>
           </div>
           <aside className="card">
-            <div className="card-header"><h2 className="card-title">Achievements</h2><span className="pill">From persisted games</span></div>
+            <div className="card-header"><h2 className="card-title">Achievements</h2></div>
             <div className="stack" style={{ gap: '.5rem' }}>
               {profile.data?.achievements.map((achievement) => <div className={`alert ${achievement.earnedAt ? 'alert-success' : ''}`} key={achievement.id}>
                 <div className="spread"><strong>{achievement.title}</strong><Icon name={achievement.earnedAt ? 'check' : 'lock'} size={16} /></div>

@@ -3,6 +3,7 @@ import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from './app/ToastProvider';
 import { ThemeProvider } from './app/ThemeProvider';
+import { WallpaperProvider } from './app/WallpaperProvider';
 import { AuthProvider } from './app/AuthProvider';
 import { App } from './app/App';
 import { ApiError } from './lib/api';
@@ -39,11 +40,13 @@ createRoot(root).render(
   <QueryClientProvider client={queryClient}>
     <ToastProvider>
       <ThemeProvider>
+        <WallpaperProvider>
         <AuthProvider>
           <BrowserRouter>
             <App />
           </BrowserRouter>
         </AuthProvider>
+        </WallpaperProvider>
       </ThemeProvider>
     </ToastProvider>
   </QueryClientProvider>,

@@ -115,7 +115,7 @@ export function WalletPage() {
 
   return (
     <div className="container">
-      <PageHeader eyebrow="Wallet" title="Balance &amp; transactions" description="Every balance and row comes from the authoritative double-entry ledger. Manual mobile-money deposits are credited only after administrator verification."
+      <PageHeader eyebrow="Wallet" title="Balance &amp; transactions" description="Your balance and every movement in one place. Manual mobile-money deposits are credited once they are verified."
         actions={<a className="btn btn-sm" href={apiUrl(`/wallet/statement.csv?${query}`)}><Icon name="download" size={15} /> CSV</a>} />
 
       {mode !== 'real' && <div className="alert wallet-mode-note" style={{ marginBottom: '1rem' }}>
@@ -197,7 +197,7 @@ export function WalletPage() {
           </div>}
           {transactions.isLoading && <SkeletonCards count={4} height={56} />}
           {transactions.error && <ErrorState message={errorMessage(transactions.error)} retry={() => void transactions.refetch()} />}
-          {transactions.isSuccess && rows.length === 0 && <EmptyState title="No transactions match these filters">Deposits, stakes, settlements and withdrawals appear here only after a posted ledger journal.</EmptyState>}
+          {transactions.isSuccess && rows.length === 0 && <EmptyState title="No transactions match these filters">Deposits, stakes, settlements and withdrawals appear here once they are recorded.</EmptyState>}
           {!!rows.length && <div className="table-wrap">
             <table className="table"><thead><tr><th>Date</th><th>Type</th><th>Status</th><th className="text-right">Amount</th><th>Receipt</th></tr></thead>
               <tbody>{rows.map((row) => <tr key={row.id}>

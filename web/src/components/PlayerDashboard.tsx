@@ -95,7 +95,7 @@ export function PlayerDashboard() {
               <h2 className="card-title">Recent games</h2>
               <p className="card-subtitle">Your last three finished games.</p>
             </div>
-            <Link className="small" to="/history">History →</Link>
+            <Link className="btn btn-sm btn-pill" to="/history"><Icon name="clock" size={14} /> History</Link>
           </div>
           <div className="mini-list">
             {recent.map((row) => (
@@ -103,7 +103,9 @@ export function PlayerDashboard() {
                 <span className={`pill ${row.outcome === 'win' ? 'pill-success' : row.outcome === 'loss' ? 'pill-danger' : ''}`}>{row.outcome}</span>
                 <span className="mini-name">{row.played_white ? row.black_name : row.white_name}</span>
                 <span className="tiny muted">{row.time_control.category}</span>
-                <Link className="tiny" to={`/analysis?game=${row.id}`}>Analyze</Link>
+                <Link className="btn btn-sm btn-ghost" to={`/analysis?gameId=${row.id}`} title="Open this game in the analysis board">
+                  <Icon name="analysis" size={14} /> Analyze
+                </Link>
               </div>
             ))}
             {!recent.length && (
@@ -120,7 +122,7 @@ export function PlayerDashboard() {
               <h2 className="card-title">Daily puzzle</h2>
               <p className="card-subtitle">One position, one idea.</p>
             </div>
-            <Link className="small" to="/puzzles">All puzzles</Link>
+            <Link className="btn btn-sm btn-pill" to="/puzzles"><Icon name="puzzle" size={14} /> All puzzles</Link>
           </div>
           {puzzle.data?.items[0] ? (
             <>

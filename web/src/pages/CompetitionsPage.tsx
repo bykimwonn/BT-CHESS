@@ -9,20 +9,22 @@ import { api } from '../lib/api';
 import { PageHeader, EmptyState } from '../components/PageHeader';
 import { CompetitionRules, QuoteDisclosure, type CompetitionQuote } from '../components/Competition';
 import { Icon } from '../components/Icon';
+import { useAuth } from '../app/AuthProvider';
 
 const ACTIVATION_STEPS = [
-  'Obtain a written legal opinion for the exact competition format in each target jurisdiction.',
-  'Verify the current Zimbabwe gaming statute, regulator rules and any remote/skill-game licence requirements.',
-  'Obtain operator licensing/permissions and record the issued licence reference.',
-  'Obtain written payment-provider approval for the specific merchant, product and wagering/competition use case.',
-  'Integrate an approved 18+ identity provider before activation; until one is configured no verification flow is offered and self-declared age is never treated as verified.',
-  'Implement AML/KYC, sanctions screening, tax treatment, responsible-play and dispute procedures with named officers.',
-  'Have a human compliance officer sign and independently store the HMAC activation manifest.',
-  'Run sandbox reconciliation, signed webhook, refund, chargeback and ledger-recovery tests before enabling production keys.',
+  'Legal authorisation for the exact competition format, in every jurisdiction we accept players from.',
+  'An operator licence, recorded with its reference.',
+  'Written approval from each payment provider for competition entries.',
+  'An approved 18+ identity check, so a self-declared date of birth never counts as verified.',
+  'Responsible-play tools, dispute handling and a named compliance officer.',
+  'A final end-to-end rehearsal of entries, refunds, payouts and reversals before going live.',
 ];
 
 export function CompetitionsPage() {
   const [stake, setStake] = useState(100);
+  // The activation checklist is an operator's to-do list, not a player's: it is
+  // shown to staff only, while players get one plain sentence.
+  const { user: viewer } = useAuth();
   const status = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
   const challenges = useQuery({
     queryKey: ['competition-challenges'],
@@ -30,6 +32,7 @@ export function CompetitionsPage() {
     refetchInterval: 20_000,
   });
   const feeBps = status.data?.feeBps ?? 500;
+  const operator = viewer?.role === 'admin' || viewer?.role === 'agent';
   const quote = useQuery({
     queryKey: ['competition-fee-preview', stake, feeBps],
     queryFn: () => api<{ quote: ReturnType<typeof quoteTerms>; explanation: string }>('/competitions/fee-preview', { method: 'POST', body: { stakeCents: stake, feeBps } }),
@@ -52,7 +55,7 @@ export function CompetitionsPage() {
 
   return (
     <div className="container">
-      <PageHeader eyebrow="Competitions" title="Competition centre" description="Transparent entry conditions, exact fee math and server-enforced settlement. Paid competitions are separate from free chess and are disabled until independently verified authorisation exists."
+      <PageHeader eyebrow="Competitions" title="Competition centre" description="Clear entry conditions, an exact 5% fee and payouts you can check. Cash matches stay separate from free chess and open only once every approval is in place."
         actions={<Link className="btn btn-primary" to="/play"><Icon name="play" size={17} /> Browse live lobby</Link>} />
 
       <div className="grid-3" style={{ marginBottom: '1.5rem' }}>
@@ -64,19 +67,19 @@ export function CompetitionsPage() {
         <div className="card">
           <div className="stat-label">Configured commission</div>
           <div className="stat-value">{(feeBps / 100).toFixed(2)}%</div>
-          <div className="small soft">Illustrative default 5% of the pot. Administrators may change it only with a documented reason and audit log.</div>
+          <div className="small soft">Illustrative default of 5% of the pot. It only ever changes with a written reason on record.</div>
         </div>
         <div className="card">
           <div className="stat-label">Real-money status</div>
           <div className="stat-value" style={{ color: status.data?.realMoneyEnabled ? 'var(--success)' : 'var(--warning)' }}>{status.data?.realMoneyEnabled ? 'Enabled' : 'Disabled'}</div>
-          <div className="small soft">A configuration flag alone cannot enable it; a signed compliance manifest is also required.</div>
+          <div className="small soft">Cash matches open only where they are authorised — never by flipping a switch.</div>
         </div>
       </div>
 
       <div className="split" style={{ marginBottom: '1.5rem' }}>
         <div className="stack">
           <section className="card" id="fee-calculator">
-            <div className="card-header"><div><h2 className="card-title">Fee &amp; prize calculator</h2><p className="card-subtitle">Integer USD-cent arithmetic. No floating-point balances.</p></div><span className="pill">{(feeBps / 100).toFixed(2)}% fee</span></div>
+            <div className="card-header"><div><h2 className="card-title">Fee &amp; prize calculator</h2><p className="card-subtitle">Every amount is counted in whole cents, so the numbers always add up.</p></div><span className="pill">{(feeBps / 100).toFixed(2)}% fee</span></div>
             <div className="stake-grid">
               {ALLOWED_STAKES_CENTS.slice(0, 8).map((amount) => <button className="stake-option" key={amount} aria-pressed={stake === amount} onClick={() => setStake(amount)}>{formatMoney(amount)}</button>)}
             </div>
@@ -108,11 +111,11 @@ export function CompetitionsPage() {
 
         <div className="sidebar">
           <section className="card">
-            <div className="card-header"><h2 className="card-title"><Icon name="shield" size={18} /> Activation blockers</h2></div>
+            <div className="card-header"><h2 className="card-title"><Icon name="shield" size={18} /> Before cash matches open</h2></div>
             {status.data?.realMoneyEnabled ? <div className="alert alert-danger"><strong>Authorised mode.</strong> Verify the active licence and provider approval references before each competition cycle.</div> : (
               <>
-                <div className="alert alert-warning"><strong>Real money is disabled.</strong> {status.data?.realMoneyBlockers.join(' ')}</div>
-                <ol className="small soft" style={{ paddingLeft: '1.2rem' }}>{ACTIVATION_STEPS.map((step) => <li key={step}>{step}</li>)}</ol>
+                <div className="alert alert-warning"><strong>Real money is disabled.</strong> Cash matches open only where they are authorised. Free chess, puzzles and analysis are unaffected, and nothing here can take a deposit.</div>
+                {operator && <ol className="small soft" style={{ paddingLeft: '1.2rem' }}>{ACTIVATION_STEPS.map((step) => <li key={step}>{step}</li>)}</ol>}
               </>
             )}
             <Link className="btn btn-sm" to="/legal#compliance">Read compliance policy</Link>

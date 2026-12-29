@@ -205,6 +205,8 @@ export function useGame(gameId: string) {
   }, [gameId, refresh]);
 
   const resign = useCallback(() => action('resign'), [action]);
+  /** Only offered by the board before real play starts; the server re-checks. */
+  const abort = useCallback(() => action('abort'), [action]);
   const offerDraw = useCallback(() => action('draw-offer'), [action]);
   const answerDraw = useCallback((accept: boolean) => action('draw-answer', { accept }), [action]);
   const claimDraw = useCallback(() => action('claim-draw'), [action]);
@@ -253,7 +255,7 @@ export function useGame(gameId: string) {
 
   return {
     snapshot, loading, error, refresh, chat, clocks: displayClocks,
-    submitMove, pendingMove, resign, offerDraw, answerDraw, claimDraw, sendChat,
+    submitMove, pendingMove, resign, abort, offerDraw, answerDraw, claimDraw, sendChat,
     premove, queuePremove, clearPremove, premoveNotice, clearPremoveNotice: () => setPremoveNotice(null),
     viewerColor, isSpectator, isMyTurn, connected: apiReachable,
     orientation: (viewerColor ?? 'white') as 'white' | 'black',

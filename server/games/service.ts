@@ -366,6 +366,44 @@ export class GameService {
     return out;
   }
 
+  /**
+   * Abort a game nobody has really played yet: at most one move has been made.
+   * It is the honest way out of an accidental or instant mismatch, so it refunds
+   * both stakes with no fee, changes no rating and is audited with the ply count.
+   * Once real play is under way the only exit is resignation.
+   */
+  async abort(userId: string, gameId: string): Promise<GameEvents> {
+    const out = events();
+    await this.db.transaction(async (tx) => {
+      const game = await this.lockGame(tx, gameId);
+      this.assertPlayer(userId, game);
+      if (!['waiting', 'active'].includes(String(game.status))) throw conflict('This game is already finished');
+      const plies = await tx.query<Row>('SELECT COUNT(*)::int AS n FROM moves WHERE game_id = $1', [gameId]);
+      const played = Number(plies.rows[0]?.n ?? 0);
+      if (played >= 2) {
+        throw conflict('This game has already been played — resign it instead of aborting.');
+      }
+      await audit(tx, 'game.aborted', 'game', gameId, {
+        plies: played, statusAtAbort: String(game.status),
+        stakeCents: Number((game.terms as CompetitionTerms | null)?.stakeCents ?? 0),
+      }, { type: 'user', id: userId });
+      if (String(game.status) === 'waiting') {
+        // Nothing was ever reserved before an opponent sat down, so there is no
+        // settlement to post: the seat is simply closed.
+        await tx.query(
+          `UPDATE games SET status = 'finished', result = 'void', termination = 'void',
+             ended_at = now(), turn_started_at = NULL, version = version + 1 WHERE id = $1`,
+          [gameId],
+        );
+        out.stateGameIds.push(gameId);
+        return;
+      }
+      // `void` is the settlement path that refunds both stakes and skips ratings.
+      await this.finishInTx(tx, gameId, 'void', 'void', out, userId);
+    });
+    return out;
+  }
+
   async offerDraw(userId: string, gameId: string): Promise<GameEvents> {
     const out = events();
     await this.db.transaction(async (tx) => {
@@ -561,6 +599,8 @@ export class GameService {
       SELECT g.id, g.status, g.result, g.termination, g.mode, g.time_control, g.started_at, g.ended_at,
              g.pgn, g.current_fen, g.white_id, g.black_id, t.name AS tournament_name,
              wu.username AS white_name, bu.username AS black_name,
+             mv.ply_count,
+             (g.status IN ('waiting', 'active') AND mv.ply_count < 2) AS abortable,
              rh.delta AS rating_delta, op.rating AS opponent_rating,
              CASE WHEN g.white_id = $1 THEN TRUE ELSE FALSE END AS played_white,
              CASE WHEN g.result = 'draw' THEN 'draw'
@@ -573,6 +613,7 @@ export class GameService {
         WHERE game_id = g.id AND user_id = $1
         ORDER BY created_at DESC LIMIT 1
       ) rh ON TRUE
+      LEFT JOIN LATERAL (SELECT COUNT(*)::int AS ply_count FROM moves m WHERE m.game_id = g.id) mv ON TRUE
       LEFT JOIN profiles op ON op.user_id = CASE WHEN g.white_id = $1 THEN g.black_id ELSE g.white_id END
       WHERE ${clauses.join(' AND ')} ORDER BY g.started_at DESC
       LIMIT $${params.length - 1} OFFSET $${params.length}`, params);

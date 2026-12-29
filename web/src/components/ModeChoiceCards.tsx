@@ -51,7 +51,7 @@ export function ModeChoiceCards({ compact = false }: { compact?: boolean }) {
         </div>
         <ul className="small soft">
           <li><Icon name="check" size={14} /> Stakes from USD $0.50 per player, whole-dollar buttons.</li>
-          <li><Icon name="check" size={14} /> Hashed terms: time control, stake, colour and fee.</li>
+          <li><Icon name="check" size={14} /> Terms you see first: time control, stake, colour and fee.</li>
           <li><Icon name="check" size={14} /> Exactly-once audited settlement; a cancelled match refunds both sides.</li>
         </ul>
         {!moneyAllowed && (

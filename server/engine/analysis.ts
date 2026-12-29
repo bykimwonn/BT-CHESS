@@ -1,10 +1,16 @@
 import { START_FEN } from '../games/rules.js';
-import type { Database } from '../db/client.js';
+import type { Database, Queryable, Row } from '../db/client.js';
 import type { AppLogger } from '../services/logger.js';
-import { adminAction } from '../services/audit.js';
-import { uuid } from '../services/ids.js';
+import { adminAction, audit } from '../services/audit.js';
 import type { GameService } from '../games/service.js';
 import type { EngineService } from './service.js';
+import {
+  compositeRiskScore, engineSimilarityScore, focusScore, moveTimingScore, needsHumanReview,
+  pacingSummary, postOpeningVerdict, thinkTimes, POST_OPENING_PLIES,
+} from '../fairplay/signals.js';
+import {
+  focusOf, openReviewIfNeeded, signalsForGame, writeSignal, type ReviewPlayerSummary,
+} from '../fairplay/store.js';
 
 export interface MoveQuality {
   ply: number;
@@ -118,44 +124,93 @@ export class AnalysisService {
     };
   }
 
-  /** Administrative fair-play signal generation. All sanctions require human review. */
-  async runFairPlayReview(gameId: string, actorId: string): Promise<{ reviewId: string; gameId: string; signals: unknown[]; requiresHumanReview: boolean }> {
+  /**
+   * Fair-play signal generation for one game.
+   *
+   * Signals only route a staked game to a human administrator; nothing here bans,
+   * confiscates or transfers anything. Run automatically when a staked game ends,
+   * or by hand from the admin queue.
+   */
+  async runFairPlayReview(
+    gameId: string,
+    actorId: string | null,
+    options: { automatic?: boolean } = {},
+  ): Promise<{
+    reviewId: string | null;
+    gameId: string;
+    signals: unknown[];
+    requiresHumanReview: boolean;
+    players: ReviewPlayerSummary[];
+  }> {
     const snapshot = await this.games.getSnapshot(gameId);
-    const analysis = await this.analyseGame(gameId, { depth: 14, timeMs: 600, maxMoves: 40 });
-    const signals: Array<{ userId: string; score: number; detail: Record<string, unknown> }> = [];
-    for (const [color, userId, summary] of [
-      ['white', snapshot.white.userId, analysis.summary.white],
-      ['black', snapshot.black.userId, analysis.summary.black],
-    ] as const) {
-      const moves = analysis.moves.filter((_, i) => (i % 2 === 0 ? 'white' : 'black') === color);
-      const analysed = moves.filter((m) => m.bestMove !== null);
-      const engineMatches = analysed.filter((m) => m.bestMove === m.uci).length;
-      const matchRate = analysed.length ? engineMatches / analysed.length : 0;
-      const averageLoss = summary.averageLossCp;
-      // A deliberately conservative composite signal. Exact weights are not
-      // returned in player-facing responses.
-      const lossComponent = averageLoss === null ? 0 : Math.max(0, 1 - averageLoss / 120);
-      const score = Math.round(Math.min(100, (matchRate * 0.65 + lossComponent * 0.35) * 100));
-      await this.games.fairPlaySignal(gameId, userId, 'engine_similarity', score, {
-        analysedMoves: analysed.length, engineMatches, averageLossCp: averageLoss,
-        depth: 14, engine: analysis.engine,
-      });
-      signals.push({ userId, score, detail: { analysedMoves: analysed.length, engineMatches, averageLossCp: averageLoss } });
-    }
-    const requiresHumanReview = signals.some((s) => s.score >= 80);
-    const reviewId = uuid();
-    await this.db.transaction(async (tx) => {
-      await tx.query(
-        `INSERT INTO match_reviews (id, game_id, status, reason) VALUES ($1,$2,'open',$3)`,
-        [reviewId, gameId, 'Administrative engine-similarity review requested'],
-      );
-      await adminAction(tx, {
-        actorId, action: 'fair_play.review', targetType: 'game', targetId: gameId,
-        reason: 'Engine-analysis signal generation for human review',
-        outcome: requiresHumanReview ? 'flagged for review' : 'no elevated signal',
-        metadata: { reviewId, signals },
-      });
+    const analysis = await this.analyseGame(gameId, { depth: 14, timeMs: 600, maxMoves: 60 });
+    const timing = await this.db.query<Row>(
+      'SELECT ply, color, clock_ms, created_at FROM moves WHERE game_id = $1 ORDER BY ply',
+      [gameId],
+    );
+    const stored = await signalsForGame(this.db, gameId);
+    const sides = [
+      ['white', snapshot.white.userId, snapshot.white.username] as const,
+      ['black', snapshot.black.userId, snapshot.black.username] as const,
+    ];
+    const players: ReviewPlayerSummary[] = [];
+    const signals: Array<ReviewPlayerSummary & { username: string }> = [];
+    await this.db.transaction(async (tx: Queryable) => {
+      for (const [color, userId, username] of sides) {
+        const verdict = postOpeningVerdict(analysis.moves, color === 'white' ? 'w' : 'b');
+        const engineScore = engineSimilarityScore(verdict);
+        const samples = thinkTimes(
+          timing.rows
+            .filter((move) => (String(move.color) === 'w' ? 'white' : 'black') === color)
+            .map((move) => ({
+              ply: Number(move.ply), color: String(move.color) as 'w' | 'b',
+              clockMs: Number(move.clock_ms), createdAt: String(move.created_at),
+            })),
+          { baseMs: snapshot.timeControl.baseMs, incrementMs: snapshot.timeControl.incrementMs, skipPlies: 2 },
+        );
+        const pacing = pacingSummary(samples);
+        const timingScore = moveTimingScore(pacing, verdict.averageLossCp);
+        const focus = focusOf(stored.get(userId));
+        // A game with no telemetry must not be scored as if it had some, so an
+        // absent row contributes zero rather than a recomputed baseline.
+        const focusTelemetry = stored.get(userId)?.focus_telemetry?.score ?? (focus.awayEvents ? focusScore(focus) : 0);
+        const parts = { engineSimilarity: engineScore, moveTiming: timingScore, focusTelemetry };
+        const riskScore = compositeRiskScore(parts);
+        const flagged = needsHumanReview(parts);
+        await writeSignal(tx, gameId, userId, 'engine_similarity', engineScore, {
+          analysedMoves: verdict.analysedMoves, engineMatches: verdict.engineMatches,
+          matchRate: verdict.analysedMoves ? Number((verdict.engineMatches / verdict.analysedMoves).toFixed(3)) : 0,
+          averageLossCp: verdict.averageLossCp, skippedOpeningPlies: POST_OPENING_PLIES,
+          depth: 14, engine: analysis.engine,
+        });
+        await writeSignal(tx, gameId, userId, 'move_timing', timingScore, {
+          moves: pacing.moves, averageMs: pacing.averageMs, stdDevMs: pacing.stdDevMs,
+          coefficientOfVariation: pacing.coefficientOfVariation,
+          narrowWindowShare: pacing.narrowWindowShare, narrowWindowMoves: pacing.narrowWindowMoves,
+          averageLossCp: verdict.averageLossCp, suspicious: timingScore > 0,
+        });
+        await writeSignal(tx, gameId, userId, 'risk_score', riskScore, { ...parts, automatic: Boolean(options.automatic) });
+        players.push({ userId, username, color, engineSimilarity: engineScore, moveTiming: timingScore, focusTelemetry, riskScore, flagged });
+        signals.push({ ...players[players.length - 1], username });
+      }
     });
-    return { reviewId, gameId, signals, requiresHumanReview };
+    const { reviewId, flagged } = await openReviewIfNeeded(this.db, gameId, players, {
+      actorId, automatic: options.automatic,
+    });
+    await this.db.transaction(async (tx) => {
+      if (actorId) {
+        await adminAction(tx, {
+          actorId, action: 'fair_play.review', targetType: 'game', targetId: gameId,
+          reason: 'Fair-play signal generation for human review',
+          outcome: flagged.length ? 'flagged for review' : 'no elevated signal',
+          metadata: { reviewId, players },
+        });
+      } else {
+        await audit(tx, 'fair_play.automatic_review', 'game', gameId, {
+          reviewId, flagged: flagged.map((player) => player.username), players,
+        }, { type: 'system', id: null });
+      }
+    });
+    return { reviewId, gameId, signals, requiresHumanReview: flagged.length > 0, players };
   }
 }

@@ -114,7 +114,7 @@ export function ProfilePage() {
               <span className="positive">{data.wins}W</span>
               <span>{data.draws}D</span>
               <span className="negative">{data.losses}L</span>
-              <span className="muted">of {data.gamesPlayed} games · {data.winPercentage}% win rate · puzzle {data.puzzleRating}</span>
+              <span className="muted">of {data.gamesPlayed} {data.gamesPlayed === 1 ? 'game' : 'games'} · {data.winPercentage}% win rate · puzzle {data.puzzleRating}</span>
             </div>
             {headToHead && <div className="alert small" data-testid="head-to-head">
               <strong>You vs @{data.username}:</strong> {headToHead.wins}W – {headToHead.draws}D – {headToHead.losses}L
@@ -126,7 +126,7 @@ export function ProfilePage() {
         <div className="split">
           <div className="stack">
             <section className="card">
-              <div className="card-header"><h2 className="card-title">Rating history</h2>{history.length > 0 && <span className="pill">{history.length} games</span>}</div>
+              <div className="card-header"><h2 className="card-title">Rating history</h2>{history.length > 0 && <span className="pill">{history.length} {history.length === 1 ? 'game' : 'games'}</span>}</div>
               <RatingChart points={history} />
             </section>
             <section className="card">

@@ -15,7 +15,7 @@ import { env } from '../config/env.js';
 import type { AppContext } from '../services/context.js';
 import type { Row } from '../db/client.js';
 import { audit } from '../services/audit.js';
-import { AppError, badRequest, conflict, forbidden, notFound, unauthorized } from '../services/errors.js';
+import { AppError, badRequest, conflict, forbidden, isUniqueViolation, notFound, unauthorized } from '../services/errors.js';
 import { uuid } from '../services/ids.js';
 import { CSRF_COOKIE, attachSession, findSession, parseCookies, requireAdmin, requireAgent, requireAuth, requireCsrf, type AuthedRequest } from '../auth/session.js';
 import { validFen } from '../games/rules.js';
@@ -57,6 +57,26 @@ const updateProfileSchema = z.object({
 });
 const notificationReadSchema = z.object({ id: z.string().uuid() });
 const gameChatSchema = z.object({ text: z.string().trim().min(1).max(300) });
+const fairPlayTelemetrySchema = z.object({
+  events: z.array(z.object({
+    type: z.enum([
+      'visibility_hidden', 'visibility_visible', 'window_blur', 'window_focus',
+      'viewport_resize', 'copy_attempt', 'contextmenu',
+    ]),
+    at: z.string().datetime().optional(),
+    durationMs: z.number().int().min(0).max(6 * 3_600_000).optional(),
+    detail: z.object({
+      significant: z.boolean().optional(),
+      hasFocusedInput: z.boolean().optional(),
+      width: z.number().int().min(0).max(20_000).optional(),
+      height: z.number().int().min(0).max(20_000).optional(),
+    }).partial().optional(),
+  })).max(40),
+});
+const gameReportSchema = z.object({
+  reason: z.enum(['engine-use', 'abuse', 'other']),
+  note: z.string().trim().max(500).optional(),
+});
 const disputeSchema = z.object({ reason: z.string().trim().min(8).max(200), detail: z.string().trim().max(2000).default('') });
 const analysisSchema = z.object({
   fen: z.string().trim().min(20).max(120),
@@ -177,6 +197,12 @@ export function createApiRouter(ctx: AppContext): Router {
   });
   const analysisLimiter = rateLimit({
     windowMs: 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false,
+  });
+  // Telemetry is batched by the browser (a few events per batch), so this only
+  // bounds a client that is behaving badly.
+  const fairPlayTelemetryLimiter = rateLimit({
+    windowMs: 60_000, limit: 90, standardHeaders: 'draft-7', legacyHeaders: false,
+    message: { error: { code: 'rate_limited', message: 'Too many telemetry batches' } },
   });
   // A compromised administrator session must not be able to use the platform as
   // a bulk mail sender.
@@ -511,7 +537,11 @@ export function createApiRouter(ctx: AppContext): Router {
     // Serverless requests replace the process-local timeout worker: adjudicate
     // this game's expired clock while serving authoritative state.
     await ctx.games.adjudicateTimeout(id);
-    res.json(await ctx.games.getSnapshot(id, (req as AuthedRequest).auth?.id ?? null));
+    const snapshot = await ctx.games.getSnapshot(id, (req as AuthedRequest).auth?.id ?? null);
+    // A clock that just ran out finishes the game here, so this is one of the
+    // paths that has to queue the (non-blocking) automatic fair-play check.
+    if (snapshot.status !== 'active') ctx.fairPlay.scheduleAutoReview(id);
+    res.json(snapshot);
   }));
   router.post('/games/:id/presence', protectedRoute, wrap(async (req, res) => {
     const gameId = z.string().uuid().parse(req.params.id);
@@ -552,6 +582,25 @@ export function createApiRouter(ctx: AppContext): Router {
       return { username: String(name.rows[0]?.username ?? 'Player'), text, at: new Date(String(inserted.rows[0].created_at)).toISOString() };
     });
     res.status(201).json(message);
+  }));
+  /**
+   * Focus telemetry from a live board. Signals only: a spectator or a finished
+   * game is acknowledged and dropped, and nothing here can sanction a player.
+   */
+  router.post('/games/:id/fair-play/telemetry', protectedRoute, fairPlayTelemetryLimiter, wrap(async (req, res) => {
+    const gameId = z.string().uuid().parse(req.params.id);
+    const input = fairPlayTelemetrySchema.parse(req.body ?? {});
+    res.status(202).json(await ctx.fairPlay.ingestTelemetry(gameId, user(req).id, input.events));
+  }));
+  /** A participant's report on a finished game. One per player per game. */
+  router.post('/games/:id/report', protectedRoute, wrap(async (req, res) => {
+    const gameId = z.string().uuid().parse(req.params.id);
+    const input = gameReportSchema.parse(req.body ?? {});
+    res.status(201).json(await ctx.fairPlay.reportGame(user(req).id, gameId, input));
+  }));
+  router.get('/games/:id/report', protectedRoute, wrap(async (req, res) => {
+    const gameId = z.string().uuid().parse(req.params.id);
+    res.json(await ctx.fairPlay.reportState(user(req).id, gameId));
   }));
   router.get('/games/:id/pgn', wrap(async (req, res) => {
     if (!UUID_PATTERN.test(req.params.id)) throw notFound('Game not found');
@@ -888,13 +937,22 @@ export function createApiRouter(ctx: AppContext): Router {
   }));
   router.patch('/me', protectedRoute, wrap(async (req, res) => {
     const input = updateProfileSchema.parse(req.body);
+    // Display names are one case-insensitive namespace across the whole site.
+    if (input.displayName !== undefined) await ctx.auth.assertDisplayNameFree(input.displayName, user(req).id);
     const fields: string[] = [];
     const params: unknown[] = [user(req).id];
     for (const [key, column] of [['displayName', 'display_name'], ['bio', 'bio'], ['avatarUrl', 'avatar_url'], ['birthYear', 'birth_year']] as const) {
       if (input[key] !== undefined) { params.push(input[key]); fields.push(`${column} = $${params.length}`); }
     }
     if (!fields.length) throw badRequest('No profile fields supplied');
-    await db.query(`UPDATE profiles SET ${fields.join(', ')}, updated_at = now() WHERE user_id = $1`, params);
+    try {
+      await db.query(`UPDATE profiles SET ${fields.join(', ')}, updated_at = now() WHERE user_id = $1`, params);
+    } catch (error) {
+      if (isUniqueViolation(error, 'profiles_display_name_key')) {
+        throw conflict('That display name is already taken. Please choose another.', { field: 'displayName' });
+      }
+      throw error;
+    }
     res.json({ ok: true });
   }));
   router.get('/notifications', protectedRoute, wrap(async (req, res) => {
@@ -1170,12 +1228,23 @@ export function createApiRouter(ctx: AppContext): Router {
     const input = moveSchema.parse({ ...(req.body as Record<string, unknown>), gameId: req.params.id });
     const result = await ctx.games.submitMove(user(req).id, input);
     await ctx.realtime?.publishEvents(result.events);
+    afterGameEvents(result.events);
     res.json({ snapshot: result.snapshot, duplicate: result.duplicate });
   }));
+  /**
+   * The automatic fair-play check is queued from the request path, never inside the
+   * transaction that finishes the game: the result screen must not wait for an
+   * engine pass, and a review failure must never affect a result.
+   */
+  const afterGameEvents = (events: GameEvents | null | undefined) => {
+    if (events?.terminal) ctx.fairPlay.scheduleAutoReview(events.terminal.gameId);
+  };
   const gameAction = (path: string, fn: (id: string, userId: string) => Promise<GameEvents>) => {
     router.post(`/games/:id/${path}`, protectedRoute, wrap(async (req, res) => {
       const id = z.string().uuid().parse(req.params.id);
-      await ctx.realtime?.publishEvents(await fn(id, user(req).id));
+      const events = await fn(id, user(req).id);
+      await ctx.realtime?.publishEvents(events);
+      afterGameEvents(events);
       res.json({ ok: true });
     }));
   };
@@ -1188,7 +1257,9 @@ export function createApiRouter(ctx: AppContext): Router {
   router.post('/games/:id/draw-answer', protectedRoute, wrap(async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
     const { accept } = z.object({ accept: z.boolean() }).parse(req.body);
-    await ctx.realtime?.publishEvents(await ctx.games.answerDraw(user(req).id, id, accept));
+    const events = await ctx.games.answerDraw(user(req).id, id, accept);
+    await ctx.realtime?.publishEvents(events);
+    afterGameEvents(events);
     res.json({ ok: true });
   }));
   router.post('/games/:id/dispute', protectedRoute, wrap(async (req, res) => {
@@ -1403,6 +1474,13 @@ export function createApiRouter(ctx: AppContext): Router {
     res.json(await ctx.admin.fairPlayReview(req.params.gameId, user(req).id));
   }));
   router.get('/admin/reviews', adminRoute, wrap(async (_req, res) => res.json({ items: await ctx.admin.reviews() })));
+  // Keeping a review open is its own audited step: it re-asserts the payout hold
+  // without pretending a decision has been made.
+  router.post('/admin/reviews/:id/hold', adminRoute, wrap(async (req, res) => {
+    const input = adminActionSchema.extend({ notes: z.string().min(8).optional() }).parse(req.body);
+    await ctx.admin.holdReview(user(req).id, req.params.id, input.notes ?? input.reason);
+    res.json({ ok: true });
+  }));
   router.post('/admin/reviews/:id/close', adminRoute, wrap(async (req, res) => {
     const input = adminActionSchema.extend({ decision: z.string().min(3), notes: z.string().min(8) }).parse(req.body);
     await ctx.admin.closeReview(user(req).id, req.params.id, input.decision, input.notes, input.confirm);
@@ -1454,8 +1532,15 @@ export function createApiRouter(ctx: AppContext): Router {
     // The operator sends the money from their own EcoCash/InnBucks app — no merchant
     // rail exists to push a payout — so they must record the provider's confirmation
     // code, which the player can check against their own SMS.
-    const input = manualReviewSchema.extend({ payoutCode: z.string().trim().min(4).max(80) }).parse(req.body);
-    await ctx.manualMoney.markWithdrawalPaid(user(req).id, z.string().uuid().parse(req.params.id), input.reason, input.payoutCode);
+    const input = manualReviewSchema.extend({
+      payoutCode: z.string().trim().min(4).max(80),
+      // Explicit acknowledgement of an open fair-play review on a staked win.
+      confirmFairPlay: z.boolean().optional(),
+    }).parse(req.body);
+    await ctx.manualMoney.markWithdrawalPaid(
+      user(req).id, z.string().uuid().parse(req.params.id), input.reason, input.payoutCode,
+      { confirmFairPlay: input.confirmFairPlay },
+    );
     res.json({ ok: true });
   }));
   router.post('/admin/withdrawals/:id/reject', adminRoute, wrap(async (req, res) => {

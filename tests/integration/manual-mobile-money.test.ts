@@ -44,7 +44,7 @@ test('a payout shows the player a server-computed summary to agree to, and the o
  const {fundUser}=await import('../helpers.js');
  const real={...harness.ctx.compliance,realMoneyEnabled:true,competitionsEnabled:true,blockers:[] as string[],testMode:false};
  const eligibility=new EligibilityService(harness.db,real,harness.ctx.log);
- const money=new ManualMobileMoneyService(harness.db,harness.ctx.ledger,real,eligibility,harness.ctx.auth);
+ const money=new ManualMobileMoneyService(harness.db,harness.ctx.ledger,real,eligibility,harness.ctx.auth,harness.ctx.fairPlay);
 
  const player=harness.client();
  const reg=await player.register('PayoutPlayer','payout-player@example.com');

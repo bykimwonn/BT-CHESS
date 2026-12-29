@@ -297,6 +297,7 @@ html[data-theme='light'] .brand-mark { box-shadow: 0 6px 16px rgba(15, 23, 52, .
 .pill-teal { border-color: var(--teal); color: var(--teal); }
 .pill-danger { border-color: var(--danger); color: var(--danger); }
 .pill-success { border-color: var(--success); color: var(--success); }
+.pill-warning { border-color: var(--warning); color: var(--warning); }
 
 .card {
   border: 1px solid var(--border); border-radius: var(--radius);
@@ -620,6 +621,19 @@ html[data-theme='light'] .brand-mark { box-shadow: 0 6px 16px rgba(15, 23, 52, .
 .result-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .9rem; }
 .result-actions .btn { flex: 1 1 auto; justify-content: center; }
 .result-note { margin: .55rem 0 0; }
+.result-report { margin-top: .6rem; display: flex; justify-content: center; }
+.report-game { gap: .3rem; }
+.report-sent { display: inline-flex; align-items: center; gap: .3rem; }
+/* Live staked games: the score sheet is readable but not liftable. */
+.move-list-locked { user-select: none; -webkit-user-select: none; }
+
+/* Fair play, admin side: two players' signals side by side, then the decision. */
+.fair-play-players { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin-top: .5rem; }
+.fair-play-player { border: 1px solid var(--border); border-radius: var(--radius-sm, 10px); background: var(--surface-2); padding: .55rem .65rem; }
+.fair-play-facts { margin: .35rem 0 0; padding-left: 1rem; display: grid; gap: .15rem; font-size: .78rem; color: var(--text-soft); }
+.fair-play-hold { display: flex; gap: .5rem; align-items: flex-start; margin-top: .5rem; padding: .55rem .65rem; border: 1px solid var(--danger); border-radius: var(--radius-sm, 10px); background: var(--danger-soft, rgba(220, 38, 38, .08)); }
+.fair-play-hold strong { color: var(--danger); display: block; font-size: .85rem; }
+.fair-play-hold .check-row { margin-top: .4rem; }
 @keyframes result-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes result-delta-pop {
   from { opacity: 0; transform: translateY(4px) scale(.92); }

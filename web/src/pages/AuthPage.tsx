@@ -11,6 +11,12 @@ import { landingPath } from '../lib/safeNext';
 
 type Mode = 'login' | 'register' | 'forgot' | 'reset' | 'verify' | 'mfa-reset';
 
+/** The server marks a display-name clash with `{ field: 'displayName' }`. */
+function displayNameClash(error: ApiError): boolean {
+  return error.status === 409
+    && (error.detail as { field?: string } | undefined)?.field === 'displayName';
+}
+
 const PASSWORD_RULES = [
   { label: 'At least 10 characters', test: (value: string) => value.length >= 10 },
   { label: 'One uppercase letter', test: (value: string) => /[A-Z]/.test(value) },
@@ -163,6 +169,11 @@ export function AuthPage() {
         if (error instanceof ApiError && error.code === 'validation_error' && error.fields) {
           setFieldErrors(error.fields);
         }
+        // A taken display name is a fact about one input, so it belongs under
+        // that input rather than only in a toast that disappears.
+        if (error instanceof ApiError && displayNameClash(error)) {
+          setFieldErrors((current) => ({ ...current, displayName: error.message }));
+        }
         toast.error('Could not continue', errorMessage(error));
       }
     } finally { submittingRef.current = false; setBusy(false); }
@@ -229,7 +240,11 @@ export function AuthPage() {
                 {fieldErrors.username && <span className="field-error" id="username-error" role="alert">{fieldErrors.username}</span>}
               </label>
               <label className="field"><span className="field-label">Display name (optional)</span>
-                <input className="input" maxLength={48} value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="How others see you" />
+                <input className="input" maxLength={48} value={displayName}
+                  aria-invalid={fieldErrors.displayName ? true : undefined}
+                  aria-describedby={fieldErrors.displayName ? 'display-name-error' : undefined}
+                  onChange={(e) => { setDisplayName(e.target.value); clearFieldError('displayName'); }} placeholder="How others see you" />
+                {fieldErrors.displayName && <span className="field-error" id="display-name-error" role="alert">{fieldErrors.displayName}</span>}
               </label>
               <label className="field"><span className="field-label">Country of residence (optional)</span>
                 <select className="select" value={country} onChange={(e) => { setCountry(e.target.value); if (e.target.value === 'ZZ') setCountryShared(false); }}>

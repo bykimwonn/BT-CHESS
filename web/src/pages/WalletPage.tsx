@@ -129,7 +129,7 @@ export function WalletPage() {
         <div>
           <div className="stat-label">Available balance</div>
           <div className="stat-value wallet-balance-value">{formatMoney(wallet.data?.availableCents ?? 0)}</div>
-          <div className="stat-foot">USD · posted ledger entries only</div>
+          <div className="stat-foot">USD · available to play or withdraw</div>
         </div>
         {(reserved !== 0 || pendingIn !== 0 || pendingOut !== 0) && <div className="wallet-balance-pills">
           {reserved !== 0 && <span className="pill pill-muted">{formatMoney(reserved)} reserved</span>}
@@ -217,7 +217,7 @@ export function WalletPage() {
             <div className="tiny muted">Ledger type: <span className="mono">{receipt.transaction.type}</span> · status {receipt.transaction.status}</div></div>
           <table className="table"><thead><tr><th>Line</th><th>Account</th><th>Purpose</th><th className="text-right">Delta</th></tr></thead>
             <tbody>{receipt.entries.map((entry) => <tr key={entry.line_no}><td>{entry.line_no}</td><td>{entry.owner_type}</td><td>{entry.purpose}</td><td className={`text-right mono ${entry.amount_cents >= 0 ? 'positive' : 'negative'}`}>{entry.amount_cents >= 0 ? '+' : ''}{formatMoney(entry.amount_cents)}</td></tr>)}</tbody></table>
-          <p className="tiny muted" style={{ marginBottom: 0 }}>Posted entries are immutable. Corrections are separate compensating journals.</p>
+          <p className="tiny muted" style={{ marginBottom: 0 }}>Completed transactions are permanent. Adjustments appear as separate entries.</p>
         </div>}
       </Modal>
     </div>

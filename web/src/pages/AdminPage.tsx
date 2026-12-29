@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { FairPlayReviewCard, type FairPlayReviewRow } from '../components/AdminFairPlayCard';
 import { formatMoney, type PayoutFeeRuleView, type PlatformStatus } from '@shared/contracts';
 import { api, errorMessage, type ApiOptions } from '../lib/api';
 import { useToast } from '../app/ToastProvider';
@@ -51,6 +52,8 @@ export function AdminPage() {
   const [inspection, setInspection] = useState<Record<string, unknown> | null>(null);
   const [decision, setDecision] = useState('reject');
   const [reviewDecision, setReviewDecision] = useState('no action required');
+  /** Payout overrides, keyed by withdrawal id: only set after a human cleared the review. */
+  const [fairPlayOverrides, setFairPlayOverrides] = useState<Record<string, boolean>>({});
   const [restriction, setRestriction] = useState({ userId: '', type: 'daily_deposit_limit', value: '100', expiresAt: '' });
   const [commission, setCommission] = useState('500');
   const [testEmailTo, setTestEmailTo] = useState('');
@@ -310,12 +313,12 @@ export function AdminPage() {
         </section>
         {inspection && <section className="card"><div className="card-header"><h2 className="card-title">Game inspection</h2><button className="btn btn-sm" onClick={() => setInspection(null)}>Close</button></div><pre className="mono small" style={{ overflowX: 'auto', maxHeight: 420 }}>{JSON.stringify(inspection, null, 2)}</pre></section>}
         {tab === 'fairplay' && <section className="card"><div className="card-header"><h2 className="card-title">Match reviews</h2><button className="btn btn-sm btn-primary" disabled={busy || !gameId} onClick={() => void action(`/admin/fair-play/${gameId}/review`)}>Run engine-similarity review</button></div>
-          <p className="small muted">A review signal is advisory only. No automatic ban, confiscation or rating penalty is applied.</p>
-          {reviews.data?.items.length === 0 && <EmptyState title="No match reviews">Run a review on a persisted game to generate an audited human-review item.</EmptyState>}
-          <div className="stack">{reviews.data?.items.map((row) => <div className="alert" key={String(row.id)}><div className="spread"><strong>{String(row.reason)}</strong><span className="pill">{String(row.status)}</span></div>
-            <div className="small">Game {String(row.game_id).slice(0, 8)} · decision: {String(row.decision ?? 'pending')}</div>
-            {row.status !== 'closed' && <div className="row-wrap" style={{ marginTop: '.5rem' }}><input className="input" placeholder="Decision" value={reviewDecision} onChange={(e) => setReviewDecision(e.target.value)} /><button className="btn btn-sm" disabled={busy} onClick={() => void action(`/admin/reviews/${String(row.id)}/close`, { decision: reviewDecision, notes: reason })}>Close review</button></div>}
-          </div>)}</div></section>}
+          <p className="small muted">Signals are advisory. Nothing is banned, forfeited or confiscated here — a person decides, and the decision is recorded.</p>
+          {reviews.data?.items.length === 0 && <EmptyState title="No match reviews">Staked games open a review automatically when a signal is elevated. You can also run one on any finished game.</EmptyState>}
+          <div className="stack">{reviews.data?.items.map((row) => <FairPlayReviewCard key={String(row.id)} row={row as unknown as FairPlayReviewRow} busy={busy}
+            decision={reviewDecision} onDecisionChange={setReviewDecision}
+            onClear={() => void action(`/admin/reviews/${String(row.id)}/close`, { decision: `cleared — ${reviewDecision}`, notes: reviewDecision })}
+            onHold={() => void action(`/admin/reviews/${String(row.id)}/hold`, { notes: reviewDecision.trim() || undefined })} />)}</div></section>}
       </div>}
 
       {adminReady && tab === 'disputes' && <section className="card"><div className="card-header"><h2 className="card-title">Disputes</h2><span className="pill">Human review required</span></div>
@@ -479,13 +482,26 @@ export function AdminPage() {
                 <PayoutInstruction payout={payout} onCopy={(value,label)=>{
                   void navigator.clipboard.writeText(value).then(()=>toast.success(label ?? 'Copied')).catch(()=>toast.error('Could not copy','Copy it manually.'));
                 }} />
+                {Number(row.fair_play_holds ?? 0) > 0 && <div className="fair-play-hold" data-testid="fair-play-hold">
+                  <Icon name="lock" size={15} />
+                  <div>
+                    <strong>Open fair-play review on staked win — hold payout until reviewed</strong>
+                    <p className="tiny muted" style={{ margin: 0 }}>
+                      {Number(row.fair_play_holds)} open review{Number(row.fair_play_holds) === 1 ? '' : 's'} on a staked game this player won. Clear or uphold it under Fair play first.
+                    </p>
+                    <label className="check-row tiny">
+                      <input type="checkbox" checked={!!fairPlayOverrides[payout.id]} onChange={(event) => setFairPlayOverrides({ ...fairPlayOverrides, [payout.id]: event.target.checked })} />
+                      I reviewed this case and release the payout anyway
+                    </label>
+                  </div>
+                </div>}
                 <div className="row-wrap" style={{ marginTop: '.6rem' }}>
                   {ownRequest(row)
                     ? <span className="tiny muted" data-testid="own-request">Your own payout — a second administrator must review it.</span>
                     : <>
-                        <button className="btn btn-sm btn-primary" disabled={busy||approvalLocked||payoutCode.trim().length<4}
-                          title={approvalLocked?approvalHint:payoutCode.trim().length<4?'Record the payout confirmation code above first.':''}
-                          onClick={()=>void action(`/admin/withdrawals/${payout.id}/mark-paid`,{payoutCode:payoutCode.trim()})}>Mark paid</button>
+                        <button className="btn btn-sm btn-primary" disabled={busy||approvalLocked||payoutCode.trim().length<4||(Number(row.fair_play_holds ?? 0)>0&&!fairPlayOverrides[payout.id])}
+                          title={approvalLocked?approvalHint:payoutCode.trim().length<4?'Record the payout confirmation code above first.':Number(row.fair_play_holds ?? 0)>0&&!fairPlayOverrides[payout.id]?'Release the fair-play hold deliberately before paying.':''}
+                          onClick={()=>void action(`/admin/withdrawals/${payout.id}/mark-paid`,{payoutCode:payoutCode.trim(),...(Number(row.fair_play_holds ?? 0)>0?{confirmFairPlay:true}:{})})}>Mark paid</button>
                         <button className="btn btn-sm" disabled={busy||approvalLocked} title={approvalLocked?approvalHint:''}
                           onClick={()=>void action(`/admin/withdrawals/${payout.id}/reject`)}>Reject</button>
                       </>}
@@ -501,7 +517,7 @@ export function AdminPage() {
             <span className="field-hint">Send the money from your own EcoCash/InnBucks app first, then record the code the provider gave you. The player sees it against their payout and can match it to their SMS.</span>
           </label>
           <div className="table-wrap"><table className="table"><thead><tr><th>Player</th><th>Legal name</th><th>Phone</th><th>Provider</th><th>Amount</th><th>Payout reference</th><th>Requested</th><th>Actions</th></tr></thead><tbody>
-            {mobileMoneyQueue.data?.withdrawals.map(row=><tr key={String(row.id)}><td>@{String(row.username)}</td><td>{String(row.legal_name)}</td><td className="mono">{String(row.mobile_money_number)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td><button className="btn btn-sm" onClick={()=>void navigator.clipboard.writeText(String(row.payout_reference))}>{String(row.payout_reference)} · Copy</button></td><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="row-wrap">{ownRequest(row) ? <span className="tiny muted" data-testid="own-request">Your own payout — a second administrator must review it.</span> : <><button className="btn btn-sm btn-primary" disabled={busy||approvalLocked||payoutCode.trim().length<4} title={approvalLocked?approvalHint:payoutCode.trim().length<4?'Record the payout confirmation code above first.':''} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/mark-paid`,{payoutCode:payoutCode.trim()})}>Mark paid</button><button className="btn btn-sm" disabled={busy||approvalLocked} title={approvalLocked?approvalHint:''} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/reject`)}>Reject</button></>}</td></tr>)}
+            {mobileMoneyQueue.data?.withdrawals.map(row=><tr key={String(row.id)}><td>@{String(row.username)}</td><td>{String(row.legal_name)}</td><td className="mono">{String(row.mobile_money_number)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td><button className="btn btn-sm" onClick={()=>void navigator.clipboard.writeText(String(row.payout_reference))}>{String(row.payout_reference)} · Copy</button></td><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="row-wrap">{ownRequest(row) ? <span className="tiny muted" data-testid="own-request">Your own payout — a second administrator must review it.</span> : <>{Number(row.fair_play_holds ?? 0)>0 && <span className="pill pill-danger" title="An open fair-play review is holding this payout">Fair-play hold ({Number(row.fair_play_holds)})</span>}<button className="btn btn-sm btn-primary" disabled={busy||approvalLocked||payoutCode.trim().length<4||(Number(row.fair_play_holds ?? 0)>0&&!fairPlayOverrides[String(row.id)])} title={approvalLocked?approvalHint:payoutCode.trim().length<4?'Record the payout confirmation code above first.':Number(row.fair_play_holds ?? 0)>0&&!fairPlayOverrides[String(row.id)]?'Open fair-play review — release the hold above first.':''} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/mark-paid`,{payoutCode:payoutCode.trim(),...(Number(row.fair_play_holds ?? 0)>0?{confirmFairPlay:true}:{})})}>Mark paid</button><button className="btn btn-sm" disabled={busy||approvalLocked} title={approvalLocked?approvalHint:''} onClick={()=>void action(`/admin/withdrawals/${String(row.id)}/reject`)}>Reject</button></>}</td></tr>)}
             {!mobileMoneyQueue.data?.withdrawals.length&&<tr><td colSpan={8} className="muted">No pending payouts.</td></tr>}
           </tbody></table></div></>}
         </section>}

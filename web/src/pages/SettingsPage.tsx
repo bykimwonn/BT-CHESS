@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { EligibilityView, PlatformStatus } from '@shared/contracts';
 import { browserTimeZone, countryOptions, formatLocalDateTime, isValidTimeZone } from '@shared/countries';
-import { api, errorMessage } from '../lib/api';
+import { ApiError, api, errorMessage } from '../lib/api';
 import { describeUserAgent } from '../lib/deviceLabel';
 import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
@@ -66,6 +66,8 @@ export function SettingsPage() {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<Tab>(() => settingsTabFrom(location.hash, location.search));
   const [profile, setProfile] = useState({ displayName: user?.displayName ?? '', bio: '', avatarUrl: '', birthYear: '' });
+  /** A taken display name belongs under the field, not in a vanishing toast. */
+  const [displayNameError, setDisplayNameError] = useState<string | null>(null);
   const [password, setPassword] = useState({ current: '', next: '', confirm: '' });
   const [mfa, setMfa] = useState<{ secret: string; otpauthUrl: string } | null>(null);
   const [mfaCode, setMfaCode] = useState('');
@@ -179,8 +181,14 @@ export function SettingsPage() {
         },
       });
       await refresh();
+      setDisplayNameError(null);
       toast.success('Profile updated');
-    } catch (error) { toast.error('Could not update profile', errorMessage(error)); }
+    } catch (error) {
+      const clash = error instanceof ApiError && error.status === 409
+        && (error.detail as { field?: string } | undefined)?.field === 'displayName';
+      setDisplayNameError(clash ? error.message : null);
+      toast.error('Could not update profile', errorMessage(error));
+    }
     finally { setBusy(false); }
   };
 
@@ -280,7 +288,13 @@ export function SettingsPage() {
           <section className="card"><div className="card-header"><h2 className="card-title">Profile</h2>
             <span className={`pill ${emailVerified ? 'pill-success' : 'pill-accent'}`} data-testid="email-status">Email: {emailVerified ? 'verified' : 'unverified'}</span></div>
             <div className="stack">
-              <label className="field"><span className="field-label">Display name</span><input className="input" value={profile.displayName} onChange={(e) => setProfile((p) => ({ ...p, displayName: e.target.value }))} maxLength={48} /></label>
+              <label className="field"><span className="field-label">Display name</span>
+                <input className="input" value={profile.displayName} maxLength={48}
+                  aria-invalid={displayNameError ? true : undefined}
+                  aria-describedby={displayNameError ? 'profile-display-name-error' : undefined}
+                  onChange={(e) => { setProfile((p) => ({ ...p, displayName: e.target.value })); setDisplayNameError(null); }} />
+                {displayNameError && <span className="field-error" id="profile-display-name-error" role="alert">{displayNameError}</span>}
+              </label>
               <label className="field"><span className="field-label">Bio</span><textarea className="textarea" value={profile.bio} onChange={(e) => setProfile((p) => ({ ...p, bio: e.target.value }))} maxLength={500} /></label>
               <label className="field"><span className="field-label">Avatar URL (optional)</span><input className="input" type="url" value={profile.avatarUrl} onChange={(e) => setProfile((p) => ({ ...p, avatarUrl: e.target.value }))} placeholder="https://…" /></label>
               <label className="field"><span className="field-label">Year of birth (optional)</span>

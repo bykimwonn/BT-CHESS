@@ -77,7 +77,7 @@ export function HistoryPage() {
         <div className="card-header"><h2 className="card-title">Games</h2><span className="pill">{rows.length} rows</span></div>
         <div className="table-wrap">
           <table className="table history-table"><GameHistoryHead />
-            <tbody>{rows.map((game) => <tr key={game.id}><GameHistoryCells game={game} /></tr>)}</tbody></table>
+            <tbody>{rows.map((game) => <tr key={game.id}><GameHistoryCells game={game} canReport /></tr>)}</tbody></table>
         </div>
       </section>}
     </div>

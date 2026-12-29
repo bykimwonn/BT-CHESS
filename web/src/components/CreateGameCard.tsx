@@ -417,7 +417,7 @@ export function CreateGameCard({
 
       <p className="tiny muted create-game-note">
         {rated
-          ? 'Rated: the result moves both ratings under the server’s FIDE-style rules.'
+          ? "Rated: updates both players' ratings after the game."
           : 'Casual: the game is recorded and staked normally, but no rating moves.'}
       </p>
 
@@ -431,6 +431,9 @@ export function CreateGameCard({
             terms={quote.data?.terms ?? null}
             note={quote.data?.label ?? (quote.isLoading ? 'Checking the server quote…' : null)}
           />
+          <p className="tiny muted create-game-fairplay" data-testid="fair-play-notice">
+            Staked games are checked for fair play before payouts are sent. Confirmed engine use forfeits winnings.
+          </p>
           {quote.error && (
             <p className="tiny muted" style={{ margin: '.35rem 0 0' }}>
               The server quote could not be loaded; posting stays disabled until it can.
@@ -468,7 +471,7 @@ export function CreateGameCard({
         <span className="tiny muted">
           {stakeCents > 0
             ? 'Staked: both stakes are escrowed by the server the moment it is accepted.'
-            : 'Free: no wallet, no fee, no payment method.'}
+            : 'Free: no money staked, no fee.'}
         </span>
       </div>
       {!user && <p className="tiny muted" style={{ margin: 0 }}>Sign in to post a challenge.</p>}

@@ -3,6 +3,7 @@ import { env } from '../config/env.js';
 import type { ComplianceState } from '../config/compliance.js';
 import type { EligibilityService } from '../eligibility/service.js';
 import type { AuthService } from '../auth/service.js';
+import type { FairPlayService } from '../fairplay/service.js';
 import { LedgerService } from '../finance/ledger.js';
 import { audit, notify } from '../services/audit.js';
 import { badRequest, conflict, forbidden, notFound, unavailable } from '../services/errors.js';
@@ -51,6 +52,17 @@ export interface WithdrawalPreview {
   maxCents: number;
 }
 const PROVIDER_LABEL: Record<MobileProvider, string> = { ecocash: 'EcoCash', innbucks: 'InnBucks' };
+/**
+ * How many open fair-play reviews sit on staked games this player won. A payout is
+ * held while any exist: money leaving the platform is the one moment a review must
+ * be looked at, and deposits or free games are never affected.
+ */
+const FAIR_PLAY_HOLD_COUNT = `(
+  SELECT COUNT(*)::int FROM match_reviews mr JOIN games g ON g.id = mr.game_id
+   WHERE mr.status IN ('open','reviewing') AND g.status = 'finished'
+     AND g.terms IS NOT NULL AND COALESCE((g.terms->>'stakeCents')::int, 0) > 0
+     AND ((g.white_id = u.id AND g.result = 'white') OR (g.black_id = u.id AND g.result = 'black'))
+)`;
 const phoneValid = /^\+2637\d{8}$/;
 const providerValid = (value: unknown): value is MobileProvider => value === 'ecocash' || value === 'innbucks';
 
@@ -70,7 +82,9 @@ function rowToRule(row: Row): PayoutFeeRuleView {
 
 export class ManualMobileMoneyService {
   constructor(private readonly db: Database, private readonly ledger: LedgerService, private readonly compliance: ComplianceState,
-    private readonly eligibility: EligibilityService, private readonly auth: AuthService) {}
+    private readonly eligibility: EligibilityService, private readonly auth: AuthService,
+    /** Optional so a payout service can be built without the fair-play wiring in tests. */
+    private readonly fairPlay?: FairPlayService) {}
 
   enabled(): boolean { return env.mobileMoneyManualEnabled; }
 
@@ -426,7 +440,8 @@ export class ManualMobileMoneyService {
       this.db.query<Row>(`SELECT d.*,u.username FROM deposit_requests d JOIN users u ON u.id=d.user_id
         WHERE d.status='pending' AND ($1='' OR d.approval_code ILIKE $2 OR d.legal_name ILIKE $2 OR d.mobile_money_number ILIKE $2 OR u.username ILIKE $2)
         ORDER BY d.created_at ASC LIMIT 250`,[search.trim(),term]),
-      this.db.query<Row>(`SELECT w.*,u.username FROM withdrawal_requests w JOIN users u ON u.id=w.user_id
+      this.db.query<Row>(`SELECT w.*,u.username,${FAIR_PLAY_HOLD_COUNT} AS fair_play_holds
+        FROM withdrawal_requests w JOIN users u ON u.id=w.user_id
         WHERE w.status='pending' AND ($1='' OR w.payout_reference ILIKE $2 OR w.legal_name ILIKE $2 OR w.mobile_money_number ILIKE $2 OR u.username ILIKE $2)
         ORDER BY w.created_at ASC LIMIT 250`,[search.trim(),term]),
     ]);
@@ -466,10 +481,18 @@ export class ManualMobileMoneyService {
     });
   }
 
-  async markWithdrawalPaid(actorId:string,id:string,reason:string,payoutCode:string):Promise<void>{
+  async markWithdrawalPaid(actorId:string,id:string,reason:string,payoutCode:string,options:{confirmFairPlay?:boolean}={}):Promise<void>{
     const code = String(payoutCode ?? '').trim();
     if (code.length < 4) throw badRequest('Record the mobile-money confirmation code from the payout receipt (at least 4 characters).');
     if(!this.compliance.realMoneyEnabled) throw forbidden(`Manual payouts remain blocked: ${this.compliance.blockers.join('; ')}`);
+    // A payout is the last chance to notice an open fair-play review. The
+    // administrator sees the hold and has to confirm it explicitly; the review
+    // itself is never resolved automatically by paying.
+    const owner = await this.db.query<Row>('SELECT user_id FROM withdrawal_requests WHERE id=$1',[id]);
+    const holds = owner.rows.length && this.fairPlay ? await this.fairPlay.openStakedWinReviews(String(owner.rows[0].user_id)) : [];
+    if (holds.length && !options.confirmFairPlay) {
+      throw conflict(`This player has an open fair-play review on a staked win (${holds.length}). Review it, then confirm the hold to release this payout.`);
+    }
     await this.db.transaction(async(tx)=>{
       const result=await tx.query<Row>('SELECT * FROM withdrawal_requests WHERE id=$1 FOR UPDATE',[id]); const row=result.rows[0];
       if(!row) throw notFound('Withdrawal request not found'); if(String(row.user_id)===actorId) throw forbidden('You cannot pay your own withdrawal request.');
@@ -484,7 +507,7 @@ export class ManualMobileMoneyService {
         metadata:{manualMobileMoney:true,payoutReference:row.payout_reference,provider:row.provider,netSendCents:Number(row.net_send_cents),feeCents:Number(row.fee_cents)}},tx);
       await tx.query(`UPDATE withdrawal_requests SET status='paid',reviewed_by=$2,review_reason=$3,reviewed_at=now(),ledger_transaction_id=$4,approval_code=$5 WHERE id=$1`,[id,actorId,reason,journal.id,code]);
       await notify(tx,String(row.user_id),{type:'withdrawal_paid',title:'Mobile-money payout sent',body:`${formatMoney(Number(row.net_send_cents))} was sent to ${String(row.provider)}. Confirmation code ${code}.`,link:'/wallet'});
-      await audit(tx,'manual_withdrawal.paid','withdrawal_request',id,{amountCents:amount,netSendCents:Number(row.net_send_cents),feeCents:Number(row.fee_cents),reason,payoutCode:code,payoutReference:row.payout_reference,ledgerTransactionId:journal.id},{type:'admin',id:actorId});
+      await audit(tx,'manual_withdrawal.paid','withdrawal_request',id,{amountCents:amount,netSendCents:Number(row.net_send_cents),feeCents:Number(row.fee_cents),reason,payoutCode:code,payoutReference:row.payout_reference,ledgerTransactionId:journal.id,fairPlayHolds:holds.length,fairPlayOverride:holds.length>0&&options.confirmFairPlay===true},{type:'admin',id:actorId});
     });
   }
 

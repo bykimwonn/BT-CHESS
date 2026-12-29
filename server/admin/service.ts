@@ -288,13 +288,97 @@ export class AdminService {
     return this.analysis.runFairPlayReview(gameId, actorId);
   }
 
+  /**
+   * The fair-play queue. Each review carries a plain summary per player — accuracy
+   * after the opening, move-time consistency, and what the board's focus telemetry
+   * saw — so an administrator can decide without reading raw JSON.
+   *
+   * Nothing here is a verdict: every row waits for a human decision.
+   */
   async reviews(): Promise<Row[]> {
     const result = await this.db.query<Row>(`
-      SELECT mr.*, g.result, g.termination, u.username AS reviewer
+      SELECT mr.*, g.result, g.termination, g.status AS game_status,
+             COALESCE((g.terms->>'stakeCents')::int, 0) AS stake_cents,
+             g.white_id, g.black_id, wu.username AS white_username, bu.username AS black_username,
+             u.username AS reviewer
       FROM match_reviews mr JOIN games g ON g.id = mr.game_id
       LEFT JOIN users u ON u.id = mr.reviewer_id
+      LEFT JOIN users wu ON wu.id = g.white_id
+      LEFT JOIN users bu ON bu.id = g.black_id
       ORDER BY mr.created_at DESC LIMIT 200`);
-    return result.rows;
+    if (!result.rows.length) return [];
+    const gameIds = [...new Set(result.rows.map((row) => String(row.game_id)))];
+    const signals = await this.db.query<Row>(`
+      SELECT fps.game_id, fps.user_id, fps.kind, fps.score, fps.detail
+        FROM fair_play_signals fps
+       WHERE fps.game_id = ANY($1::uuid[]) ORDER BY fps.id`, [gameIds]);
+    const byGame = new Map<string, Map<string, Map<string, { score: number; detail: Record<string, unknown> }>>>();
+    for (const row of signals.rows) {
+      const gameId = String(row.game_id);
+      const perUser = byGame.get(gameId) ?? new Map();
+      const perKind = perUser.get(String(row.user_id)) ?? new Map();
+      perKind.set(String(row.kind), { score: Number(row.score), detail: (row.detail ?? {}) as Record<string, unknown> });
+      perUser.set(String(row.user_id), perKind);
+      byGame.set(gameId, perUser);
+    }
+    const number = (detail: Record<string, unknown> | undefined, key: string): number | null => {
+      const value = Number(detail?.[key]);
+      return Number.isFinite(value) ? value : null;
+    };
+    return result.rows.map((row) => {
+      const perUser = byGame.get(String(row.game_id)) ?? new Map();
+      const players = [
+        [String(row.white_id), String(row.white_username ?? 'White'), 'white'],
+        [String(row.black_id), String(row.black_username ?? 'Black'), 'black'],
+      ].map(([userId, username, color]) => {
+        const kinds = perUser.get(userId);
+        const engine = kinds?.get('engine_similarity');
+        const timing = kinds?.get('move_timing');
+        const focus = kinds?.get('focus_telemetry');
+        const risk = kinds?.get('risk_score');
+        const report = kinds?.get('player_report');
+        return {
+          userId, username, color,
+          engineSimilarity: engine?.score ?? 0,
+          matchRate: number(engine?.detail, 'matchRate'),
+          averageLossCp: number(engine?.detail, 'averageLossCp'),
+          analysedMoves: number(engine?.detail, 'analysedMoves'),
+          moveTimingScore: timing?.score ?? 0,
+          averageMoveMs: number(timing?.detail, 'averageMs'),
+          moveTimingCv: timing?.detail?.coefficientOfVariation === undefined
+            ? null : number(timing.detail, 'coefficientOfVariation'),
+          focusScore: focus?.score ?? 0,
+          awayEvents: number(focus?.detail, 'awayEvents'),
+          awayMs: number(focus?.detail, 'awayMs'),
+          turnSyncedSwitches: number(focus?.detail, 'turnSyncedSwitches'),
+          splitScreenFlags: number(focus?.detail, 'splitScreenFlags'),
+          copyAttempts: number(focus?.detail, 'copyAttempts'),
+          riskScore: risk?.score ?? 0,
+          reportReason: (report?.detail?.reason as string | undefined) ?? null,
+          reportNote: (report?.detail?.note as string | undefined) ?? null,
+        };
+      });
+      return { ...row, players };
+    });
+  }
+
+  /**
+   * Record that a human is still looking at a review. The row stays open, so any
+   * staked-win payout for this player remains on hold.
+   */
+  async holdReview(actorId: string, reviewId: string, notes: string): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const result = await tx.query(
+        `UPDATE match_reviews SET status = 'reviewing', reviewer_id = $2
+          WHERE id = $1 AND status IN ('open','reviewing') RETURNING id`,
+        [reviewId, actorId],
+      );
+      if (!result.rows.length) throw notFound('Review not found or already closed');
+      await adminAction(tx, {
+        actorId, action: 'fair_play.hold_review', targetType: 'match_review', targetId: reviewId,
+        reason: notes, outcome: 'kept open under review',
+      });
+    });
   }
 
   async closeReview(actorId: string, reviewId: string, decision: string, notes: string, confirmed: boolean): Promise<void> {
@@ -348,7 +432,13 @@ export class AdminService {
 
   async withdrawals(limit = 100): Promise<Row[]> {
     const result = await this.db.query<Row>(`
-      SELECT w.*, u.username FROM withdrawals w JOIN users u ON u.id = w.user_id
+      SELECT w.*, u.username,
+        (SELECT COUNT(*)::int FROM match_reviews mr JOIN games g ON g.id = mr.game_id
+          WHERE mr.status IN ('open','reviewing') AND g.status = 'finished'
+            AND COALESCE((g.terms->>'stakeCents')::int, 0) > 0
+            AND ((g.white_id = w.user_id AND g.result = 'white') OR (g.black_id = w.user_id AND g.result = 'black'))
+        ) AS fair_play_holds
+      FROM withdrawals w JOIN users u ON u.id = w.user_id
       ORDER BY w.requested_at DESC LIMIT $1`, [Math.min(limit, 500)]);
     return result.rows;
   }

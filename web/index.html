@@ -74,13 +74,26 @@
         background: linear-gradient(90deg, #2563eb, #f59e0b 62%, #f43f5e);
         animation: boot-progress 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
       }
+      .boot-recovery {
+        display: grid; justify-items: center; gap: 10px; max-height: 0; overflow: hidden;
+        visibility: hidden; opacity: 0; text-align: center;
+        transition: opacity 260ms ease, max-height 260ms ease, visibility 260ms ease;
+      }
+      .boot-recovery.is-visible { max-height: 110px; visibility: visible; opacity: 1; }
+      .boot-recovery p { margin: 8px 0 0; font: 500 14px/1.45 ui-sans-serif, system-ui, sans-serif; color: #dce3ff; }
+      html[data-theme='light'] .boot-recovery p { color: #283152; }
+      .boot-recovery button {
+        appearance: none; border: 0; border-radius: 999px; padding: 9px 16px;
+        background: #2563eb; color: white; font: 700 14px/1.2 ui-sans-serif, system-ui, sans-serif; cursor: pointer;
+      }
+      .boot-recovery button:focus-visible { outline: 3px solid #f59e0b; outline-offset: 3px; }
       @keyframes boot-rise { from { opacity: 0; transform: translateY(10px) scale(0.94); } to { opacity: 1; transform: none; } }
       @keyframes boot-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.035); } }
       @keyframes boot-fade { from { opacity: 0; } to { opacity: 1; } }
       @keyframes boot-progress { 0% { transform: scaleX(0.06); } 60% { transform: scaleX(0.82); } 100% { transform: scaleX(1); opacity: 0.35; } }
       @media (prefers-reduced-motion: reduce) {
         .boot-mark, .boot-word, .boot-tag, .boot-bar span { animation: none; }
-        #boot-splash { transition: none; }
+        #boot-splash, .boot-recovery { transition: none; }
       }
     </style>
   </head>
@@ -94,8 +107,41 @@
         <div class="boot-word">UniChess</div>
         <div class="boot-tag">Every move accounted for</div>
         <div class="boot-bar" aria-hidden="true"><span></span></div>
+        <div id="boot-recovery" class="boot-recovery" aria-live="assertive">
+          <p>Taking longer than expected. Tap to reload.</p>
+          <button id="boot-recovery-reload" type="button">Clear site cache and reload</button>
+        </div>
       </div>
     </div>
+    <!-- Independent boot failsafe: this classic inline script still runs when
+         the app's module entry or any hashed bundle cannot be downloaded. -->
+    <script>
+      (() => {
+        const splash = document.getElementById('boot-splash');
+        const recovery = document.getElementById('boot-recovery');
+        const reloadButton = document.getElementById('boot-recovery-reload');
+        if (!splash || !recovery || !reloadButton) return;
+        window.setTimeout(() => {
+          if (!document.getElementById('boot-splash') || splash.classList.contains('is-hidden')) return;
+          recovery.classList.add('is-visible');
+        }, 10000);
+        reloadButton.addEventListener('click', async () => {
+          reloadButton.disabled = true;
+          reloadButton.textContent = 'Clearing site data…';
+          try {
+            if ('serviceWorker' in navigator) {
+              const registrations = await navigator.serviceWorker.getRegistrations();
+              await Promise.all(registrations.map((registration) => registration.unregister()));
+            }
+            if ('caches' in window) {
+              const keys = await window.caches.keys();
+              await Promise.all(keys.map((key) => window.caches.delete(key)));
+            }
+          } catch { /* Reload even if browser storage APIs are unavailable. */ }
+          window.location.reload();
+        });
+      })();
+    </script>
     <noscript>
       <p style="padding:2rem;font-family:system-ui,sans-serif;color:#eef1ff">
         UniChess needs JavaScript for the board and the game clock. Please enable it, or use a

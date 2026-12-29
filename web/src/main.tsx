@@ -12,6 +12,33 @@ import { warmEngineWhenIdle } from './lib/engineWarmup';
 import { handOffBootSplash } from './lib/bootSplash';
 import './styles/app.css';
 
+const PRELOAD_RECOVERY_FLAG = 'unichess:preload-recovery-attempted';
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault();
+  try {
+    if (window.sessionStorage.getItem(PRELOAD_RECOVERY_FLAG) === '1') return;
+    // Set this before any async cleanup so a failed reload cannot recurse.
+    window.sessionStorage.setItem(PRELOAD_RECOVERY_FLAG, '1');
+  } catch {
+    // If session storage is blocked, don't auto-reload in a loop; the inline
+    // splash fallback still offers a manual cache-clearing recovery button.
+    return;
+  }
+  void (async () => {
+    try {
+      if ('serviceWorker' in navigator) {
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(registrations.map((registration) => registration.unregister()));
+      }
+      if ('caches' in window) {
+        const keys = await window.caches.keys();
+        await Promise.all(keys.map((key) => window.caches.delete(key)));
+      }
+    } catch { /* Reload even when browser storage cleanup is unavailable. */ }
+    window.location.reload();
+  })();
+});
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

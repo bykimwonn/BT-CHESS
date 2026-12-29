@@ -48,11 +48,41 @@ test('the service worker caches the UniChess shell under a new cache name', () =
   const worker = readFileSync('web/public/sw.js', 'utf8');
   const cacheName = /const CACHE='([^']+)'/.exec(worker)?.[1];
   assert.ok(cacheName, 'sw.js must define a cache name');
-  assert.match(cacheName!, /^unichess-shell-v\d+$/, 'cache name must be UniChess and versioned');
+  assert.equal(cacheName, 'unichess-shell-v2', 'deploy recovery must use a fresh cache namespace');
   for (const asset of ['/icon-192.png', '/icon-512.png', '/icon-512-maskable.png', '/apple-touch-icon.png', '/brand-mark.png', '/manifest.webmanifest']) {
     assert.ok(worker.includes(`'${asset}'`), `sw.js shell must pre-cache ${asset}`);
   }
+  assert.doesNotMatch(worker.match(/const SHELL=\[([^\]]+)\]/)?.[1] ?? '', /['\"]\/['\"]/,
+    'the current index.html must not be precached as a permanent shell entry');
+  assert.match(worker, /request\.mode==='navigate'[\s\S]*?fetch\(request\)/, 'navigation must be network-first');
+  assert.match(worker, /SCRIPT_ASSET[\s\S]*?isUsableScript\(response\)/, 'JS assets must be checked before being cached or served');
+  assert.match(worker, /isUsableScript\(cached\)/, 'offline fallback may only use a verified JavaScript response');
+  assert.match(worker, /startsWith\('unichess-shell-'\)/, 'activation clears old UniChess shell caches');
   assert.doesNotMatch(worker, /rookstone/i);
+});
+
+test('HTML has an independent ten-second boot splash recovery action', () => {
+  const html = readFileSync('web/index.html', 'utf8');
+  const failsafe = html.indexOf('Independent boot failsafe');
+  const moduleEntry = html.indexOf('<script type="module" src="/src/main.tsx"></script>');
+  assert.ok(failsafe > html.indexOf('id="boot-splash"') && failsafe < moduleEntry, 'inline failsafe belongs after the splash and before the bundle');
+  assert.match(html, /setTimeout\([\s\S]*?10000\)/);
+  assert.match(html, /classList\.contains\('is-hidden'\)/);
+  assert.match(html, /Taking longer than expected\. Tap to reload\./);
+  assert.match(html, /serviceWorker\.getRegistrations\(\)/);
+  assert.match(html, /caches\.delete\(key\)/);
+  assert.match(html, /window\.location\.reload\(\)/);
+});
+
+test('Vite preload failures clear stale client data and only auto-reload once per tab', () => {
+  const main = readFileSync('web/src/main.tsx', 'utf8');
+  assert.match(main, /addEventListener\('vite:preloadError'/);
+  assert.match(main, /unichess:preload-recovery-attempted/);
+  assert.match(main, /sessionStorage\.getItem\(PRELOAD_RECOVERY_FLAG\)/);
+  assert.match(main, /sessionStorage\.setItem\(PRELOAD_RECOVERY_FLAG, '1'\)/);
+  assert.match(main, /registration\.unregister\(\)/);
+  assert.match(main, /window\.caches\.delete\(key\)/);
+  assert.match(main, /window\.location\.reload\(\)/);
 });
 
 test('brand asset generator is wired into the package scripts', () => {

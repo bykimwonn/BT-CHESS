@@ -88,7 +88,7 @@ export function TrainPage() {
 
   useEffect(() => { levelRef.current = levelId; }, [levelId]);
 
-  /** Republish React state from the authoritative local chess.js instance. */
+  /** Republish React state from the local chess.js instance, the source of truth. */
   const publish = useCallback(() => {
     const chess = chessRef.current;
     setFen(chess.fen());

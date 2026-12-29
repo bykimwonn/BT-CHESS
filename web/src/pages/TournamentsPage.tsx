@@ -142,7 +142,7 @@ export function TournamentsPage() {
 
         <aside className="card">
           <h2 className="card-title">Create a free tournament</h2>
-          <p className="small soft">Tournaments use the same authoritative rules, clocks and ratings as every other game.</p>
+          <p className="small soft">Same rules, clocks and ratings as regular games.</p>
           <div className="stack">
             <label className="field"><span className="field-label">Name</span><input className="input" value={form.name} maxLength={80} placeholder="Global Blitz Open" onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></label>
             <label className="field"><span className="field-label">Time control</span>

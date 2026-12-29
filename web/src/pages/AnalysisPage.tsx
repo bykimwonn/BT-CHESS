@@ -237,7 +237,7 @@ export function AnalysisPage() {
 
   const importPgn = () => { loadPgnText(pgnInput); };
 
-  // Reviewing a persisted game: /analysis?gameId=… loads the server's PGN, and
+  // Reviewing a stored game: /analysis?gameId=… loads the server's PGN, and
   // /analysis?pgn=… accepts shared notation. The server remains the source of the
   // moves, so a review always starts from what was actually played.
   const gameId = params.get('gameId');
@@ -339,8 +339,8 @@ export function AnalysisPage() {
   return (
     <div className="container analysis-page">
       <BoardToolbar title="Analysis board"
-        description="Import a FEN or PGN, explore variations and run the genuine Stockfish 19 WASM engine. Every evaluation shown comes from a real UCI result."
-        meta={<span className="pill pill-teal">GPL-3.0 Stockfish UCI</span>} />
+        description="Analyze moves and review mistakes with Stockfish."
+        />
 
       <div className="analysis-shell">
         <div className="board-column analysis-board">
@@ -520,7 +520,7 @@ export function AnalysisPage() {
                     <select className="select" value={prefs.pieceTheme} onChange={(e) => prefs.set('pieceTheme', e.target.value as typeof prefs.pieceTheme)}>
                       {PIECE_THEMES.map((theme) => <option key={theme.id} value={theme.id}>{theme.label}</option>)}
                     </select></label>
-                  <p className="tiny muted" style={{ marginBottom: 0 }}>Stored in this browser. The server stays authoritative for game state.</p>
+                  <p className="tiny muted" style={{ marginBottom: 0 }}>Saved in this browser only.</p>
                 </div>
               </section>
             </div>}

@@ -443,7 +443,7 @@ async function run() {
     check('board studio: chosen palette is still selected after reload', /Midnight gold/.test(studioPressed), studioPressed);
 
     await pageA.setViewportSize({ width: 390, height: 844 });
-    for (const route of ['/', '/play', '/competitions', '/tournaments', '/puzzles', '/learn', '/train', '/boards', '/analysis', '/leaderboard', '/wallet', '/settings', '/history', '/help', '/legal']) {
+    for (const route of ['/', '/play', '/competitions', '/tournaments', '/puzzles', '/learn', '/train', '/boards', '/analysis', '/leaderboard', '/wallet', '/settings', '/history', '/profile', '/about', '/help', '/legal']) {
       await pageA.goto(`${base}${route}`, { waitUntil: 'domcontentloaded' });
       const size = await overflow(pageA);
       check(`no horizontal overflow at 390px on ${route}`, size.scrollWidth <= size.innerWidth + 1, size);
@@ -502,6 +502,75 @@ async function run() {
     check('rematch dialog repeats the opponent and time control',
       /Same opponent, same time control/.test(await rematchDialog.innerText()));
     await rematchDialog.getByRole('button', { name: 'Cancel' }).click();
+
+    // ---- Own challenge: cancel it from the lobby and the reserved stake goes back.
+    await whitePage.goto(`${base}/play`, { waitUntil: 'domcontentloaded' });
+    await whitePage.getByTestId('create-game').getByRole('button', { name: /Public lobby/i }).click();
+    await whitePage.getByTestId('create-game').getByRole('button', { name: 'Post challenge' }).click();
+    await whitePage.getByTestId('create-game-posted').waitFor({ timeout: 15_000 });
+    await whitePage.goto(`${base}/play`, { waitUntil: 'domcontentloaded' });
+    const lobbyRows = whitePage.getByTestId('open-challenges').locator('[data-testid="challenge-row"]');
+    const cancelButton = lobbyRows.getByRole('button', { name: /Cancel/ }).first();
+    await cancelButton.waitFor({ timeout: 15_000 });
+    check('an own open challenge offers a Cancel action, not a dead badge', true);
+    check('the old "Your challenge" badge is gone from the lobby',
+      !(await whitePage.getByTestId('open-challenges').innerText()).includes('Your challenge'),
+      (await whitePage.getByTestId('open-challenges').innerText()).slice(0, 400));
+    await cancelButton.click();
+    await whitePage.getByText('Challenge cancelled').waitFor({ timeout: 10_000 });
+    await whitePage.waitForFunction(() => !document.body.innerText.includes('Your challenge'), { timeout: 10_000 }).catch(() => undefined);
+    const lobbyAfterCancel = await whitePage.getByTestId('open-challenges').innerText();
+    check('cancelling removes the challenge from the live lobby', !/Your challenge/.test(lobbyAfterCancel), { lobbyAfterCancel: lobbyAfterCancel.slice(0, 400) });
+
+    // ---- Wallpaper: presets paint a fixed layer behind the shell; the board stays
+    // fully opaque, and the choice survives a reload on another page.
+    await whitePage.goto(`${base}/settings#board`, { waitUntil: 'domcontentloaded' });
+    await whitePage.getByRole('tab', { name: 'Board & Play' }).click();
+    await whitePage.getByRole('button', { name: /Midnight Grid/i }).click();
+    await whitePage.waitForFunction(() => document.documentElement.dataset.wallpaper === 'on', { timeout: 10_000 });
+    const wallpaperLayer = await whitePage.evaluate(() => {
+      const root = getComputedStyle(document.documentElement);
+      const layer = document.querySelector('.app-wallpaper');
+      const shell = document.querySelector('.app-shell');
+      return {
+        image: root.getPropertyValue('--app-wallpaper').trim().slice(0, 24),
+        dim: root.getPropertyValue('--wallpaper-dim').trim(),
+        layerPosition: layer ? getComputedStyle(layer).position : '',
+        layerZ: layer ? getComputedStyle(layer).zIndex : '',
+        shellZ: shell ? getComputedStyle(shell).zIndex : '',
+      };
+    });
+    check('wallpaper preset paints a fixed layer behind the app shell',
+      wallpaperLayer.image.length > 0 && wallpaperLayer.layerPosition === 'fixed'
+      && Number(wallpaperLayer.layerZ) === 0 && Number(wallpaperLayer.shellZ) >= 1, wallpaperLayer);
+
+    await whitePage.goto(`${base}/boards`, { waitUntil: 'domcontentloaded' });
+    await whitePage.waitForFunction(() => document.documentElement.dataset.wallpaper === 'on', { timeout: 10_000 });
+    // /boards is a lazily-loaded chunk: wait for the pieces before measuring.
+    await whitePage.locator('.board-container img').first().waitFor({ timeout: 15_000 });
+    const boardOnWallpaper = await whitePage.evaluate(() => {
+      const board = document.querySelector('.board-container');
+      const squares = [...document.querySelectorAll('.board-container [data-square]')];
+      const seeThrough = squares.filter((el) => {
+        const bg = getComputedStyle(el).backgroundColor;
+        return !bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)';
+      }).length;
+      return {
+        pieces: board ? board.querySelectorAll('img').length : 0,
+        squares: squares.length,
+        seeThrough,
+        opacity: board ? getComputedStyle(board).opacity : '',
+      };
+    });
+    check('the board and its pieces stay fully opaque over a wallpaper',
+      boardOnWallpaper.pieces >= 32 && boardOnWallpaper.opacity === '1'
+      && boardOnWallpaper.squares >= 64 && boardOnWallpaper.seeThrough === 0, boardOnWallpaper);
+
+    await whitePage.goto(`${base}/settings#board`, { waitUntil: 'domcontentloaded' });
+    await whitePage.getByRole('tab', { name: 'Board & Play' }).click();
+    await whitePage.getByRole('button', { name: /Reset to default/i }).click();
+    await whitePage.waitForFunction(() => document.documentElement.dataset.wallpaper === 'off', { timeout: 10_000 });
+    check('reset returns the app to the plain background', true);
 
     check('no uncaught browser page errors during the journey', pageErrors.length === 0, pageErrors);
     console.log(JSON.stringify({ ok: true, checks, gameId, port, pageErrors, expectedRestartNoise, restartWindowOpen: restartInProgress }, null, 2));

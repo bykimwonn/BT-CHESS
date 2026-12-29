@@ -756,7 +756,7 @@ html[data-theme='light'] .brand-mark { box-shadow: 0 6px 16px rgba(15, 23, 52, .
   .header-actions .btn span.btn-label { display: none; }
   .hero { padding: 1.5rem 0 2rem; }
   .hero-copy h1 { font-size: 2.65rem; }
-  .feature-grid, .grid-2, .grid-3, .grid-4, .sidebar, .footer-grid, .auth-layout, .mode-choice-grid { grid-template-columns: minmax(0, 1fr); }
+  .feature-grid, .grid-2, .grid-3, .grid-4, .sidebar, .auth-layout, .mode-choice-grid { grid-template-columns: minmax(0, 1fr); }
   .sidebar > .card:first-child { grid-column: auto; }
   .card { padding: 1rem; }
   .section { padding: 2rem 0; }
@@ -1343,3 +1343,83 @@ html[data-theme='light'] .match-contract-staked .match-contract-amount { color: 
 .payout-box-label { font-size: .68rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--gold-text); }
 .payout-box-amount { font-size: 1.45rem; letter-spacing: -.02em; }
 .payout-box-summary { margin-top: .1rem; }
+
+/* ============================================================ app wallpaper */
+/*
+ * One fixed pair of layers behind the shell. The image layer owns the blur (a
+ * filter on <body> would blur the content), the dim layer reuses the theme
+ * background so a bright picture never washes out text. Cards and the board
+ * paint their own opaque surfaces, so they stay fully legible.
+ */
+.app-wallpaper {
+  position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  overflow: hidden; opacity: 0; transition: opacity .35s ease;
+}
+html[data-wallpaper='on'] .app-wallpaper { opacity: 1; }
+.app-wallpaper-image {
+  position: absolute; inset: -8%;
+  background-image: var(--app-wallpaper, none);
+  background-size: cover; background-position: center; background-repeat: no-repeat;
+  background-attachment: fixed;
+  filter: blur(var(--wallpaper-blur, 0px));
+}
+.app-wallpaper-dim { position: absolute; inset: 0; background: var(--bg); opacity: var(--wallpaper-dim, 0); }
+html[data-wallpaper='on'] .app-shell { position: relative; z-index: 1; }
+
+/* ------------------------------------------------------------ action buttons */
+.btn-pill { border-radius: 999px; }
+.btn-danger-outline { border-color: color-mix(in srgb, var(--danger) 55%, transparent); color: var(--danger-text); background: transparent; }
+.btn-danger-outline:hover:not(:disabled) { background: var(--danger-soft); border-color: var(--danger); }
+.btn svg { flex: none; }
+
+/* ----------------------------------------------------- wallpaper settings UI */
+.wallpaper-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: .5rem; }
+.wallpaper-swatch {
+  display: grid; gap: .35rem; padding: .45rem; border-radius: 12px; text-align: left;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+}
+.wallpaper-swatch[aria-pressed='true'] { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent); }
+.wallpaper-swatch-preview { height: 46px; border-radius: 8px; background-size: cover; background-position: center; border: 1px solid var(--border); }
+.wallpaper-swatch-label { font-size: .8rem; font-weight: 700; }
+.wallpaper-swatch-note { font-size: .7rem; color: var(--text-muted); line-height: 1.3; }
+.wallpaper-slider { display: grid; gap: .2rem; }
+.wallpaper-slider input[type='range'] { width: 100%; accent-color: var(--accent); }
+
+/* ------------------------------------------------ history rows as phone cards */
+.history-table .cell-actions .row { gap: .35rem; }
+
+@media (max-width: 640px) {
+  /* The footer becomes a compact 2x2 grid: Play | Account, Company | Legal. */
+  .footer-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem 1.25rem; }
+  .footer-brand { grid-column: 1 / -1; }
+  .footer-brand .brand { margin-bottom: 0; }
+  .footer-tagline { margin-top: .4rem !important; font-size: .82rem; }
+  .footer-links { gap: .3rem; }
+  .footer-links strong { font-size: .78rem; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); }
+  .footer-links a { font-size: .82rem; }
+  .site-footer { padding: 1.5rem 0 1.25rem; }
+  .site-footer .container.small.muted { margin-top: 1rem !important; padding-top: .75rem !important; font-size: .72rem; }
+
+  /* No horizontal table: each row is a card, so nothing like "OPENIN" can clip. */
+  .history-table { display: block; border: 0; }
+  .history-table thead { display: none; }
+  .history-table tbody { display: block; }
+  .history-table tr {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: .3rem .5rem; align-items: center;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2);
+    padding: .65rem .7rem; margin-bottom: .6rem;
+  }
+  .history-table td { display: block; padding: 0; border: 0; min-width: 0; }
+  .history-table .cell-color { grid-column: 1; grid-row: 1; }
+  .history-table .cell-opponent { grid-column: 2; grid-row: 1; }
+  .history-table .cell-result { grid-column: 3; grid-row: 1; text-align: right; }
+  .history-table .cell-control { grid-column: 1 / 3; grid-row: 2; }
+  .history-table .cell-date { grid-column: 3; grid-row: 2; text-align: right; }
+  .history-table .cell-opening { grid-column: 1 / -1; grid-row: 3; }
+  .history-table .cell-opening::before { content: 'Opening · '; color: var(--text-muted); font-size: .72rem; }
+  .history-table .cell-actions { grid-column: 1 / -1; grid-row: 4; margin-top: .35rem; }
+  .history-table .cell-actions .row { display: flex; flex-wrap: wrap; }
+  .history-table .cell-actions .btn { flex: 1 1 auto; justify-content: center; }
+  .history-table .cell-opening, .history-table .cell-date, .history-table .cell-control { font-size: .78rem; }
+}

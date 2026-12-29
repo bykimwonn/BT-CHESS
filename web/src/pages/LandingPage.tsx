@@ -15,12 +15,12 @@ import { useAuth } from '../app/AuthProvider';
 const DEMO_FEN = 'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
 
 const FEATURES = [
-  { icon: 'shield', title: 'Server-authoritative play', text: 'Chess rules, clocks, ratings, results and money live in PostgreSQL. The browser never decides a game.' },
-  { icon: 'spark', title: 'Genuine Stockfish 19', text: 'A real GPL-licensed UCI WASM engine powers analysis and practice. No invented evaluations or hardcoded best moves.' },
-  { icon: 'trophy', title: 'Compliance-gated competitions', text: 'Double-entry USD-cent ledger, atomic reservations and exactly-once settlement. Real money stays off until approved.' },
-  { icon: 'puzzle', title: 'Training that is real', text: 'Original puzzles, a Stockfish sparring partner at eight strengths, and move-quality summaries from actual games.' },
-  { icon: 'user', title: 'Accessible by design', text: 'Keyboard move input, focus states, reduced-motion support, responsive layouts and readable dark/light themes.' },
-  { icon: 'lock', title: 'Operator accountability', text: 'RBAC, MFA, immutable audit logs, dispute review and human-only sanctions before consequential decisions.' },
+  { icon: 'shield', title: 'Fair real-time chess', text: 'Clocks, moves and results are settled by UniChess, not by your opponent\u2019s browser. Every game is rated consistently.' },
+  { icon: 'spark', title: 'Free puzzles & engine review', text: 'Unlimited puzzles and an instant review of your finished games, with Stockfish pointing out the moments that mattered.' },
+  { icon: 'trophy', title: 'Optional cash matches', text: 'Agree a stake, see the exact 5% fee and payout before you accept, and let the winner collect when the game ends.' },
+  { icon: 'puzzle', title: 'Practice that adapts', text: 'A sparring partner at eight strengths plus lessons that build on the positions you keep getting wrong.' },
+  { icon: 'user', title: 'Easy to use, anywhere', text: 'Keyboard moves, big touch targets, light and dark themes, and a layout that works on a 390px phone.' },
+  { icon: 'lock', title: 'Play against real people', text: 'Real accounts, real ratings. Disputes are reviewed by a person, and every payout is recorded.' },
 ];
 
 export function LandingPage() {
@@ -58,7 +58,7 @@ export function LandingPage() {
         <div className="hero-copy">
           <span className="eyebrow">Original competitive chess</span>
           <h1>Every move <span>accounted for.</span></h1>
-          <p className="hero-lead">UniChess is competitive online chess built on an authoritative server: real-time play, genuine engine analysis and an auditable competition ledger.</p>
+          <p className="hero-lead">Real-time chess with real opponents, free puzzles and instant game review \u2014 plus optional cash matches whose stakes are held safely until the game ends.</p>
           <div className="hero-actions">
             {/* Staked matches are the differentiator; free chess is the guarantee.
                 Both are one tap from here. */}
@@ -71,20 +71,20 @@ export function LandingPage() {
             <Link className="btn btn-ghost" to="/analysis">Analysis board</Link>
           </div>
           <p className="tiny muted" style={{ margin: '.5rem 0 0' }}>
-            Staked matches: transparent 5% pot fee, server escrow, hashed terms. Real money unlocks only after
-            server-side licensing, age and payment checks — free chess never needs a wallet.
+            Cash matches carry a clear 5% pot fee, shown before you accept, and both stakes stay held until the
+            game finishes. Free chess never needs a wallet.
           </p>
           <div className="hero-proof">
-            <span><Icon name="check" size={15} /> No simulated opponents</span>
-            <span><Icon name="check" size={15} /> No fabricated balances</span>
-            <span><Icon name="check" size={15} /> No fake engine output</span>
+            <span><Icon name="check" size={15} /> Real players only</span>
+            <span><Icon name="check" size={15} /> Free to play</span>
+            <span><Icon name="check" size={15} /> Honest analysis</span>
           </div>
           <div className="alert" style={{ marginTop: '1.5rem' }}>
-            <strong>Current platform mode:</strong>{' '}
+            <strong>Right now:</strong>{' '}
             {summarizeMode(status.data).realMoney
-              ? 'Authorised real-money mode.'
-              : summarizeMode(status.data).key === 'test' ? 'Internal test credits only.' : 'Free chess. Real-money competitions are disabled.'}{' '}
-            <Link to="/legal#compliance">Read why</Link>.
+              ? 'Cash matches are open.'
+              : summarizeMode(status.data).key === 'test' ? 'Practice mode — credits have no cash value.' : 'Free chess is open; cash matches are coming later.'}{' '}
+            <Link to="/legal#compliance">Details</Link>.
           </div>
         </div>
         <div className="hero-board">
@@ -104,8 +104,8 @@ export function LandingPage() {
 
       <section className="container section">
         <div className="section-head">
-          <div><span className="eyebrow">Built for trust</span><h2>Architecture you can audit</h2></div>
-          <p>Every critical state transition is persisted, versioned and verified on the server. This is a working system, not a mock payment or chess demo.</p>
+          <div><span className="eyebrow">Why players stay</span><h2>Built for fair play</h2></div>
+          <p>Real opponents, honest ratings and a game that keeps running even if your connection blinks. No bots, no invented results.</p>
         </div>
         <div className="feature-grid">
           {FEATURES.map((feature) => (
@@ -121,13 +121,13 @@ export function LandingPage() {
       <section className="container section">
         <div className="split">
           <div>
-            <span className="eyebrow">From lobby to ledger</span>
-            <h2>One authoritative path</h2>
+            <span className="eyebrow">From first move to payout</span>
+            <h2>How a game runs</h2>
             <div className="timeline" style={{ marginTop: '1.25rem' }}>
-              <div className="timeline-item"><strong>Create or accept a challenge</strong><p className="small soft">Open, direct and private invitations are validated against live accounts and rating ranges. Paid entries require identical hashed terms.</p></div>
-              <div className="timeline-item"><strong>Play in real time</strong><p className="small soft">Socket.IO synchronises state. Reconnection restores the persisted game; stale versions and duplicate move nonces are rejected.</p></div>
-              <div className="timeline-item"><strong>Finish and settle exactly once</strong><p className="small soft">The server determines checkmate, draws, resignation, timeout and abandonment. A balanced journal pays the winner or refunds both stakes.</p></div>
-              <div className="timeline-item"><strong>Review, reconcile and export</strong><p className="small soft">Players get PGN, FEN, move-quality summaries, transaction history and CSV statements. Administrators get immutable audit logs.</p></div>
+              <div className="timeline-item"><strong>Create or accept a challenge</strong><p className="small soft">Post an open challenge, invite a friend with a link, or take one that is already waiting. Both players see identical terms before anything starts.</p></div>
+              <div className="timeline-item"><strong>Play in real time</strong><p className="small soft">If your connection drops, come back and the game is exactly where you left it \u2014 clocks and moves continue on UniChess, not in your browser.</p></div>
+              <div className="timeline-item"><strong>Finish on the board</strong><p className="small soft">Checkmate, a draw, resignation or a timeout ends the game. Cash matches pay the winner, or return both stakes if the game is void.</p></div>
+              <div className="timeline-item"><strong>Review and export</strong><p className="small soft">Download the PGN, open the game in analysis, and see every wallet movement in your receipt history.</p></div>
             </div>
           </div>
           <CompetitionRules />

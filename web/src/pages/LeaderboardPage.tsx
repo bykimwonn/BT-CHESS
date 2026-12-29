@@ -15,7 +15,7 @@ export function LeaderboardPage() {
   });
   return (
     <div className="container">
-      <PageHeader eyebrow="Ratings" title="Leaderboard" description="Ratings and records are calculated from persisted, finished, server-adjudicated games. Accounts with no completed games do not appear." />
+      <PageHeader eyebrow="Ratings" title="Leaderboard" description="Top players ranked by Elo rating from completed games. Players without a finished game are not listed." />
       <section className="card">
         {leaderboard.isLoading && <SkeletonCards count={5} height={52} />}
         {leaderboard.error && <ErrorState message={errorMessage(leaderboard.error)} retry={() => void leaderboard.refetch()} />}
@@ -36,9 +36,9 @@ export function LeaderboardPage() {
         </div>}
       </section>
       <div className="grid-3" style={{ marginTop: '1.5rem' }}>
-        <div className="card"><h3><Icon name="shield" size={17} /> Authoritative ratings</h3><p className="small soft">The server applies an Elo update after each decisive or drawn result and stores the full rating history.</p></div>
-        <div className="card"><h3><Icon name="clock" size={17} /> All time controls</h3><p className="small soft">This view combines rated bullet, blitz, rapid, classical and custom games. Free chess and internal test games are included; voids are not.</p></div>
-        <div className="card"><h3><Icon name="analysis" size={17} /> No fake activity</h3><p className="small soft">No bots, placeholder accounts or invented statistics are inserted to make the table look busy.</p></div>
+        <div className="card"><h3><Icon name="shield" size={17} /> Ratings that count</h3><p className="small soft">Your rating moves after every rated game, and the full history is kept so you can see how you got there.</p></div>
+        <div className="card"><h3><Icon name="clock" size={17} /> All time controls</h3><p className="small soft">Bullet, blitz, rapid and classical games all count. Aborted and voided games never do.</p></div>
+        <div className="card"><h3><Icon name="analysis" size={17} /> Real results only</h3><p className="small soft">Only finished games count. No bots or filler accounts are added to make the table look busy.</p></div>
       </div>
     </div>
   );

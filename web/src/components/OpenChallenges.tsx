@@ -60,6 +60,8 @@ export function OpenChallenges({
   const [accepting, setAccepting] = useState<ChallengeView | null>(null);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [cancelling, setCancelling] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
 
   const pageSize = limit ?? (compact ? 6 : 40);
   const params = new URLSearchParams();
@@ -115,7 +117,7 @@ export function OpenChallenges({
       return;
     }
     if (challenge.stakeCents > 0 && !termsHash) {
-      toast.error('Accept the exact terms', 'Both players must accept identical hashed competition terms.');
+      toast.error('Accept the terms', 'Both players must accept the same match terms.');
       return;
     }
     setBusy(true);
@@ -125,12 +127,38 @@ export function OpenChallenges({
         body: { acceptedTermsHash: termsHash },
       });
       setAccepting(null);
-      toast.success('Challenge accepted', 'Opening the authoritative game board.');
+      toast.success('Challenge accepted', 'Opening the game board.');
       void queryClient.invalidateQueries({ queryKey: ['challenges'] });
       await openGame(result.gameId);
     } catch (error) {
       toast.error('Could not accept the challenge', errorMessage(error));
     } finally { setBusy(false); }
+  };
+
+  /** Withdraw an unaccepted challenge of my own; the lobby updates immediately. */
+  const cancel = async (challenge: ChallengeView) => {
+    setCancelling(challenge.id);
+    try {
+      await api(`/challenges/${challenge.id}`, { method: 'DELETE' });
+      toast.success('Challenge cancelled', 'It is gone from the lobby and any reserved stake is back in your wallet.');
+      void queryClient.invalidateQueries({ queryKey: ['challenges'] });
+      void queryClient.invalidateQueries({ queryKey: ['open-challenges'] });
+      void queryClient.invalidateQueries({ queryKey: ['wallet'] });
+    } catch (error) {
+      toast.error('Could not cancel the challenge', errorMessage(error));
+    } finally { setCancelling(null); }
+  };
+
+  const copyInvite = async (challenge: ChallengeView) => {
+    const link = challenge.inviteUrl ?? `${window.location.origin}/challenge/${challenge.id}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(challenge.id);
+      window.setTimeout(() => setCopied((current) => current === challenge.id ? null : current), 2_000);
+      toast.success('Invite link copied', 'Send it to the player you want to face.');
+    } catch {
+      toast.error('Could not copy the link', 'Copy it from the address bar of the challenge page.');
+    }
   };
 
   const rowBalanceBlocked = (challenge: ChallengeView) => {
@@ -216,7 +244,15 @@ export function OpenChallenges({
               </div>
               <div className="challenge-row-actions">
                 {mine ? (
-                  <span className="pill">Your challenge</span>
+                  <div className="row" style={{ gap: '.35rem', flexWrap: 'wrap' }}>
+                    <button className="btn btn-sm btn-danger-outline" type="button" disabled={cancelling === challenge.id}
+                      onClick={() => void cancel(challenge)} title="Withdraw this challenge from the lobby">
+                      {cancelling === challenge.id ? <span className="loading" /> : <Icon name="close" size={14} />} Cancel
+                    </button>
+                    <button className="btn btn-sm" type="button" onClick={() => void copyInvite(challenge)}>
+                      <Icon name={copied === challenge.id ? 'check' : 'link'} size={14} /> {copied === challenge.id ? 'Copied' : 'Copy link'}
+                    </button>
+                  </div>
                 ) : !user ? (
                   <Link className="btn btn-sm btn-primary" to={`/auth?next=${encodeURIComponent('/play')}`}>Sign in to accept</Link>
                 ) : blocked ? (

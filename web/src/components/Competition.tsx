@@ -56,34 +56,34 @@ export function QuoteDisclosure({ quote, showAccept = false, accepted, onAccept 
 export function CompetitionRules() {
   return (
     <section className="card" id="competition-rules">
-      <div className="card-header"><h2 className="card-title">Competition rules</h2><span className="pill">Authoritative</span></div>
+      <div className="card-header"><h2 className="card-title">Competition rules</h2><span className="pill">Simplified</span></div>
       <div className="grid-2">
         <div>
           <h3>Before the game</h3>
           <ul className="small soft">
-            <li>Both players must accept an identical, hashed terms disclosure and fee quote.</li>
-            <li>Both stakes are reserved atomically. Insufficient available funds cannot enter a competition.</li>
-            <li>Custom game terms are rejected if the server quote changed after acceptance.</li>
+            <li>Both players see the same stake, fee and payout before accepting.</li>
+            <li>Both stakes are held when the game starts. You cannot enter without the funds available.</li>
+            <li>If the numbers change between your quote and your acceptance, the old quote is refused rather than silently applied.</li>
           </ul>
           <h3>During the game</h3>
           <ul className="small soft">
-            <li>The server owns the board, clocks, move order, ratings and result.</li>
-            <li>Every move includes a unique client nonce and the expected state version; stale or duplicate messages are rejected.</li>
-            <li>Reconnection restores the persisted game. After 90 seconds of one-sided disconnection, the connected player may win under the published abandonment rule; if neither returns, the game is voided.</li>
+            <li>UniChess keeps the board, clocks, move order, ratings and result.</li>
+            <li>Every move is checked in turn, so a repeated or out-of-date move cannot sneak through.</li>
+            <li>If you disconnect, come back and the game is waiting. After 90 seconds away while your opponent stays, they may claim the win; if neither returns, the game is voided.</li>
           </ul>
         </div>
         <div>
           <h3>Results and money</h3>
           <ul className="small soft">
-            <li>A decisive result pays the winner the pot minus the configured commission. The default illustrative fee is 5%.</li>
-            <li>Draws and voids refund both stakes with no commission.</li>
-            <li>Commission is recorded in a separate ledger account. Posted entries are immutable; corrections use audited compensating entries.</li>
+            <li>A win pays the winner the pot minus the 5% fee, exactly as shown before the game.</li>
+            <li>Draws and aborted games return both stakes with no fee.</li>
+            <li>Every movement is recorded against your wallet, and a mistake is corrected visibly rather than quietly.</li>
             <li>An open dispute or match review blocks settlement until a human administrator resolves it.</li>
           </ul>
           <h3>Player protections</h3>
           <ul className="small soft">
             <li>18+ age verification, email verification and responsible-play limits are required for real-money play.</li>
-            <li>No automatic ban or confiscation is imposed solely because moves resemble engine suggestions.</li>
+            <li>Resembling an engine suggestion never triggers an automatic ban or confiscation.</li>
             <li>Self-exclusion, daily deposit/stake limits and cooling-off controls are available.</li>
           </ul>
         </div>

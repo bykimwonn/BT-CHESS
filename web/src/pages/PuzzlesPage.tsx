@@ -61,7 +61,7 @@ export function PuzzlesPage() {
     queryFn: () => api<{ user: { puzzleRating: number; gamesPlayed: number } }>(`/users/${encodeURIComponent(user!.username)}/profile`),
     enabled: !!user,
   });
-  // Solved count and the current correct-answer streak, straight from persisted
+  // Solved count and the current correct-answer streak, straight from stored
   // puzzle_attempts. Nothing here is a client-side invention.
   const stats = useQuery({
     queryKey: ['puzzle-stats', user?.username],
@@ -224,7 +224,7 @@ export function PuzzlesPage() {
   return (
     <div className="container">
       <BoardToolbar title="Puzzles"
-        description="Server-verified positions from the Lichess open puzzle set (CC0) plus original compositions. Puzzle ratings come from your persisted attempts."
+        description="Solve tactical positions and track your puzzle rating."
         meta={user
           ? <span className="pill pill-teal">Puzzle rating {profile.data?.user.puzzleRating ?? '—'}</span>
           : <span className="pill pill-teal">Puzzle rating · <Link to="/auth">Sign in</Link></span>} />

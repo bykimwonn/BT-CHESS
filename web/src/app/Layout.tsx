@@ -154,6 +154,12 @@ export function Layout() {
 
   return (
     <div className="app-shell">
+      {/* Decorative: the wallpaper is painted behind everything, dimmed so cards
+          and the board stay legible in both themes. */}
+      <div className="app-wallpaper" aria-hidden="true">
+        <div className="app-wallpaper-image" />
+        <div className="app-wallpaper-dim" />
+      </div>
       <a className="skip-link" href="#main-content">Skip to main content</a>
       <StatusBanner />
       <header className="site-header">
@@ -253,9 +259,9 @@ export function Layout() {
       {user?.role !== 'admin' && <MobileTabBar signedIn={Boolean(user)} username={user?.username} />}
       {user?.role !== 'admin' && <footer className="site-footer">
         <div className="container footer-grid">
-          <div>
+          <div className="footer-brand">
             <BrandLogo to="/" size="sm" />
-            <p className="small muted" style={{ marginTop: '.75rem' }}>Original competitive chess with an authoritative server. No fake opponents, balances or engine evaluations.</p>
+            <p className="small muted footer-tagline" style={{ marginTop: '.75rem' }}>Play, learn, and compete in real-time chess.</p>
           </div>
           <div className="footer-links"><strong>Play</strong><Link to="/play">Lobby</Link><Link to="/competitions">Competitions</Link><Link to="/puzzles">Puzzles</Link><Link to="/train">Practice the engine</Link><Link to="/boards">Board studio</Link><Link to="/leaderboard">Leaderboard</Link></div>
           <div className="footer-links"><strong>Account</strong><Link to="/wallet">Wallet</Link><Link to="/history">History</Link><Link to="/settings">Settings</Link><Link to="/help">Help</Link></div>
@@ -263,7 +269,7 @@ export function Layout() {
           <div className="footer-links"><strong>Legal</strong><Link to="/legal#terms">Terms</Link><Link to="/legal#privacy">Privacy</Link><Link to="/legal#responsible">Responsible play</Link><Link to="/legal#compliance">Compliance</Link><Link to="/legal#licences">Licences</Link></div>
         </div>
         <div className="container small muted" style={{ marginTop: '1.5rem', borderTop: '1px solid var(--border)', paddingTop: '1rem' }}>
-          UniChess is a software implementation, not legal advice. Real-money competitions remain disabled until independently verified authorisation. Stockfish is GPL-3.0 licensed.
+          <span className="footer-fineprint">UniChess is a software implementation, not legal advice. Cash matches open only where authorised. Stockfish is GPL-3.0 licensed — see <Link to="/legal#licences">licences</Link>.</span>
         </div>
       </footer>}
       {user?.mustChangePassword && <div className="modal-backdrop" role="presentation"><section className="modal card" role="dialog" aria-modal="true" aria-labelledby="temporary-password-title"><h2 id="temporary-password-title">Change your temporary password</h2><p className="small soft">Set a strong new password before using administrator, wallet, or game actions.</p><form className="stack" onSubmit={(event)=>{event.preventDefault();setPasswordError('');setPasswordBusy(true);void api('/auth/change-password',{method:'POST',body:{currentPassword:temporaryPassword,newPassword}}).then(async()=>{await refresh();navigate('/admin',{replace:true});}).catch((error:unknown)=>setPasswordError(error instanceof Error?error.message:'Password change failed')).finally(()=>setPasswordBusy(false));}}><label className="field"><span className="field-label">Temporary password</span><input className="input" type="password" required autoComplete="current-password" value={temporaryPassword} onChange={e=>setTemporaryPassword(e.target.value)} /></label><label className="field"><span className="field-label">New strong password</span><input className="input" type="password" required minLength={12} autoComplete="new-password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} /></label>{passwordError&&<p className="alert alert-danger">{passwordError}</p>}<button className="btn btn-primary" disabled={passwordBusy||!newPassword||newPassword===temporaryPassword}>{passwordBusy?'Updating…':'Change password and continue'}</button></form></section></div>}

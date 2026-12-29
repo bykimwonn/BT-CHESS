@@ -20,7 +20,7 @@ import { QuoteDisclosure, type CompetitionQuote } from './Competition';
  * Money rules it must keep:
  * - exactly one payout preview, and it is shown only when a stake is selected;
  * - the numbers come from the server quote, never from a hardcoded example;
- * - a staked post requires the exact hashed terms (`acceptedTermsHash`), which
+ * - a staked post requires the accepted terms (`acceptedTermsHash`), which
  *   the server re-checks, and it reserves nothing until an opponent accepts.
  */
 
@@ -129,7 +129,7 @@ export function CreateGameCard({
   useEffect(() => {
     const latest = waiting.data;
     if (!latest?.gameId || (latest.status !== 'matched' && latest.status !== 'accepted')) return;
-    toast.success('Opponent found', 'Opening the authoritative game board.');
+    toast.success('Opponent found', 'Opening the game board.');
     void api(`/games/${latest.gameId}/presence`, { method: 'POST', body: {} }).catch(() => undefined);
     navigate(`/game/${latest.gameId}`);
   }, [waiting.data, navigate, toast]);
@@ -185,7 +185,7 @@ export function CreateGameCard({
         return;
       }
       if (!termsAccepted || !quote.data?.termsHash) {
-        toast.error('Accept the exact terms', 'The hashed competition terms must be accepted before a staked challenge exists.');
+        toast.error('Accept the terms', 'Accept the match terms before posting a staked challenge.');
         return;
       }
     }
@@ -452,7 +452,7 @@ export function CreateGameCard({
             <label className="check-row" style={{ marginTop: '.5rem' }}>
               <input type="checkbox" checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} />
               <span className="tiny">
-                I accept the exact hashed terms: {quote.data.label} · draws refund both stakes with no fee.
+                I accept these terms: {quote.data.label} · draws refund both stakes with no fee.
               </span>
             </label>
           )}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { FairPlayReviewCard, type FairPlayReviewRow } from '../components/AdminFairPlayCard';
+import { FairPlayReviewCard, type FairPlayAccountRow, type FairPlayReviewRow } from '../components/AdminFairPlayCard';
 import { formatMoney, type PayoutFeeRuleView, type PlatformStatus } from '@shared/contracts';
 import { api, errorMessage, type ApiOptions } from '../lib/api';
 import { useToast } from '../app/ToastProvider';
@@ -109,6 +109,7 @@ export function AdminPage() {
   const users = useQuery({ queryKey: ['admin', 'users', search], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>(`/admin/users?search=${encodeURIComponent(search)}`), enabled: adminReady && tab === 'users' });
   const games = useQuery({ queryKey: ['admin', 'games', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/games'), enabled: adminReady && (tab === 'games' || tab === 'fairplay') });
   const disputes = useQuery({ queryKey: ['admin', 'disputes', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/disputes'), enabled: adminReady && tab === 'disputes' });
+  const fairPlayAccounts = useQuery({ queryKey: ['admin', 'fair-play-accounts', adminReady], queryFn: () => adminApi<{ players: FairPlayAccountRow[] }>('/admin/fair-play/players'), enabled: adminReady && tab === 'fairplay' });
   const reviews = useQuery({ queryKey: ['admin', 'reviews', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/reviews'), enabled: adminReady && tab === 'fairplay' });
   const ledger = useQuery({ queryKey: ['admin', 'ledger', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/ledger?limit=200'), enabled: adminReady && tab === 'ledger' });
   const reconciliation = useQuery({ queryKey: ['admin', 'reconciliation', adminReady], queryFn: () => adminApi<Record<string, any>>('/admin/reconciliation'), enabled: adminReady && tab === 'ledger' });
@@ -312,6 +313,26 @@ export function AdminPage() {
             <tbody>{games.data?.items.map((row) => <tr key={String(row.id)}><td className="mono tiny">{String(row.id).slice(0, 8)}</td><td>{String(row.white)} vs {String(row.black)}</td><td>{String(row.status)}</td><td>{String(row.result ?? '—')}</td><td>{String(row.settlement_status ?? 'none')}</td><td>{row.fee_cents ? formatMoney(Number(row.fee_cents)) : '—'}</td><td><button className="btn btn-sm" onClick={() => void inspect(String(row.id))}>Inspect</button></td></tr>)}</tbody></table></div>
         </section>
         {inspection && <section className="card"><div className="card-header"><h2 className="card-title">Game inspection</h2><button className="btn btn-sm" onClick={() => setInspection(null)}>Close</button></div><pre className="mono small" style={{ overflowX: 'auto', maxHeight: 420 }}>{JSON.stringify(inspection, null, 2)}</pre></section>}
+        {tab === 'fairplay' && <section className="card" data-testid="fair-play-accounts">
+          <div className="card-header"><div><h2 className="card-title">Account screening</h2><p className="card-subtitle">Every finished staked game is scored automatically. Most accounts never reach this list; the ones that do already have a payout hold or a pause attached, and a person can clear it.</p></div>
+            <span className="pill">{fairPlayAccounts.data?.players.length ?? 0} flagged</span></div>
+          {fairPlayAccounts.error && <ErrorState message={errorMessage(fairPlayAccounts.error)} retry={() => void fairPlayAccounts.refetch()} />}
+          {fairPlayAccounts.data?.players.length === 0 && <EmptyState title="Nothing automated to look at">No account has crossed a threshold. Every game is still screened as it finishes.</EmptyState>}
+          <div className="stack">{fairPlayAccounts.data?.players.map((row) => <div className="alert" key={row.userId} data-testid="fair-play-account">
+            <div className="spread"><strong>{row.username}</strong>
+              <span className={`pill ${row.tier === 'restrict' ? 'pill-danger' : row.tier === 'review' ? 'pill-warning' : ''}`}>{row.status === 'restricted' ? 'staked play paused' : row.tier}</span></div>
+            <p className="small" style={{ margin: '.3rem 0' }}>{row.reason ?? 'No reason recorded'}</p>
+            <p className="tiny muted" style={{ margin: 0 }}>
+              {row.screenings} staked game{row.screenings === 1 ? '' : 's'} · {row.plies} moves · score {row.score}
+              {Object.entries(row.signals ?? {}).filter(([, score]) => Number(score) >= 55).map(([key, score]) => ` · ${key} ${score}`).join('')}
+            </p>
+            <div className="row-wrap" style={{ marginTop: '.5rem' }}>
+              <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => void action(`/admin/fair-play/players/${row.userId}/decision`, { decision: 'clear' })}>Clear account</button>
+              <button className="btn btn-sm" disabled={busy} onClick={() => void action(`/admin/fair-play/players/${row.userId}/decision`, { decision: 'watch' })}>Keep watching</button>
+              <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => void action(`/admin/fair-play/players/${row.userId}/decision`, { decision: 'restrict' })}>Pause staked play</button>
+            </div>
+          </div>)}</div>
+        </section>}
         {tab === 'fairplay' && <section className="card"><div className="card-header"><h2 className="card-title">Match reviews</h2><button className="btn btn-sm btn-primary" disabled={busy || !gameId} onClick={() => void action(`/admin/fair-play/${gameId}/review`)}>Run engine-similarity review</button></div>
           <p className="small muted">Signals are advisory. Nothing is banned, forfeited or confiscated here — a person decides, and the decision is recorded.</p>
           {reviews.data?.items.length === 0 && <EmptyState title="No match reviews">Staked games open a review automatically when a signal is elevated. You can also run one on any finished game.</EmptyState>}

@@ -19,6 +19,7 @@ import { CashVoucherService } from '../cash/service.js';
 import { EngineService } from '../engine/service.js';
 import { AnalysisService } from '../engine/analysis.js';
 import { FairPlayService } from '../fairplay/service.js';
+import { FairPlayAutomation } from '../fairplay/automation.js';
 import { AdminService } from '../admin/service.js';
 import { TournamentService } from '../tournament/service.js';
 import type { RealtimeService } from '../games/realtime.js';
@@ -44,6 +45,7 @@ export interface AppContext {
   engine: EngineService;
   analysis: AnalysisService;
   fairPlay: FairPlayService;
+  fairPlayAutomation: FairPlayAutomation;
   admin: AdminService;
   realtime: RealtimeService | null;
   /** Whether the database schema matches this build. Reported on /api/health. */
@@ -65,15 +67,16 @@ export function createContext(db: Database, log: AppLogger = createLogger()): Ap
   const tournaments = new TournamentService(db, games, eligibility, log);
   const engine = new EngineService(log);
   const analysis = new AnalysisService(db, games, engine, log);
-  const fairPlay = new FairPlayService(db, games, analysis, log);
+  const fairPlayAutomation = new FairPlayAutomation(db, games, analysis, log);
+  const fairPlay = new FairPlayService(db, games, analysis, log, fairPlayAutomation);
   const adapters = createAdapters();
   const payments = new PaymentService(db, ledger, auth, eligibility, compliance, adapters, log);
   // Payouts ask fair play whether the player has an open review on a staked win.
   const manualMoney = new ManualMobileMoneyService(db, ledger, compliance, eligibility, auth, fairPlay);
   const cash = new CashVoucherService(db, ledger, compliance, log);
-  const admin = new AdminService(db, compliance, config, auth, games, ledger, settlement, payments, engine, analysis, mailer, log);
+  const admin = new AdminService(db, compliance, config, auth, games, ledger, settlement, payments, engine, analysis, mailer, log, fairPlayAutomation);
   return {
     db, log, compliance, config, mailer, eligibility, kyc, support, auth, ledger, settlement, games,
-    competition, tournaments, payments, manualMoney, cash, engine, analysis, fairPlay, admin, realtime: null,
+    competition, tournaments, payments, manualMoney, cash, engine, analysis, fairPlay, fairPlayAutomation, admin, realtime: null,
   };
 }

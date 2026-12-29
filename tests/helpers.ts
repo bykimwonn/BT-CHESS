@@ -221,13 +221,18 @@ export async function fundUser(ctx: any, userId: string, amountCents: number) {
   return ctx.payments.grantTestCredits(userId, amountCents, userId);
 }
 
-export async function createStakedGame(ctx: any, whiteId: string, blackId: string, stakeCents: number, feeBps = 500) {
+export async function createStakedGame(
+  ctx: any, whiteId: string, blackId: string, stakeCents: number, feeBps = 500,
+  timeControl: { category: 'bullet' | 'blitz' | 'rapid' | 'classical'; baseMs: number; incrementMs: number } = {
+    category: 'blitz', baseMs: 180_000, incrementMs: 2_000,
+  },
+) {
   const terms = quoteTerms(stakeCents, feeBps);
   await fundUser(ctx, whiteId, stakeCents * 2);
   await fundUser(ctx, blackId, stakeCents * 2);
   const created = await ctx.games.createGame({
     whiteId, blackId, mode: 'test',
-    timeControl: { category: 'blitz', baseMs: 180_000, incrementMs: 2_000 },
+    timeControl,
     terms, termsHash: '0'.repeat(64),
   });
   const white = await ctx.ledger.ensureUserAccounts(ctx.db, whiteId);

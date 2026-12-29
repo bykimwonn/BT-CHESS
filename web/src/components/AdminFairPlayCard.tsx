@@ -42,6 +42,22 @@ export interface FairPlayReviewRow {
   players: FairPlayPlayer[];
 }
 
+/** One account as the automated screen sees it — a hold or a pause, and why. */
+export interface FairPlayAccountRow {
+  userId: string;
+  username: string;
+  status: 'clear' | 'watch' | 'restricted';
+  tier: 'none' | 'monitor' | 'review' | 'restrict';
+  score: number;
+  screenings: number;
+  plies: number;
+  logLikelihood: number;
+  reason: string | null;
+  signals: Record<string, number>;
+  restrictedUntil: string | null;
+  updatedAt: string;
+}
+
 const REASON_COPY: Record<string, string> = {
   engine_use: 'Engine use',
   engine: 'Engine use',

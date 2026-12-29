@@ -40,7 +40,9 @@ test('puzzle filters, next-exclusion and non-mate verification', async (t) => {
   const second = await anonymous.get(`/api/puzzles/next?rating=1500&exclude=${encodeURIComponent(firstId)}`);
   assert.equal(second.status, 200, JSON.stringify(second.body));
   assert.notEqual(second.body.item.id, firstId, 'the excluded puzzle is not offered again');
-  assert.equal(typeof second.body.band, 'number', 'the widening band is reported');
+  // The band widens 100 → 250 → 600 → anything; `null` means "the whole set".
+  assert.ok(second.body.band === null || typeof second.body.band === 'number', 'the widening band is reported');
+  assert.equal(typeof second.body.remaining, 'number', 'the queue says how much is left');
 
   const player = harness.client();
   await player.register('PuzzleCurator', 'puzzlecurator@example.com');
@@ -48,11 +50,13 @@ test('puzzle filters, next-exclusion and non-mate verification', async (t) => {
   const nonMate = await player.post('/api/puzzles/fork-test/attempt', { moves: ['a2a3'] });
   assert.equal(nonMate.status, 200, JSON.stringify(nonMate.body));
   assert.equal(nonMate.body.correct, true, 'exact solution on a non-mate puzzle counts as correct');
-  assert.equal(nonMate.body.ratingDelta, 8);
+  assert.equal(nonMate.body.rated, true);
+  assert.ok(nonMate.body.ratingDelta > 0, 'a solve pays rating');
 
   // Mate puzzles keep the strict rule: a legal but non-mating line is wrong.
   const wrongMate = await player.post('/api/puzzles/back-rank-a/attempt', { moves: ['a1a2'] });
   assert.equal(wrongMate.status, 200, JSON.stringify(wrongMate.body));
   assert.equal(wrongMate.body.correct, false);
-  assert.equal(wrongMate.body.ratingDelta, -5);
+  assert.ok(wrongMate.body.ratingDelta < 0, 'a miss costs rating');
+  assert.ok(Array.isArray(wrongMate.body.solution), 'the answer is shown after the miss');
 });

@@ -217,8 +217,12 @@ async function main(): Promise<void> {
       try {
         for (const row of batch) {
           const result = await client.query(
-            `INSERT INTO puzzles (id, fen, solution, theme, rating, source)
-             VALUES ($1,$2,$3,$4,$5,$6)
+            // A Lichess rating is already settled by thousands of attempts, so it
+            // arrives with a confident deviation (80) and the exact value recorded.
+            // From here the trainer keeps updating both, which is what makes a
+            // puzzle's number a measurement of difficulty rather than a label.
+            `INSERT INTO puzzles (id, fen, solution, theme, rating, source, rd, rating_real, volatility)
+             VALUES ($1,$2,$3,$4,$5,$6,80,$5,0.06)
              ON CONFLICT (id) DO NOTHING
              RETURNING id`,
             [row.id, row.fen, row.solution, row.theme, row.rating, row.source],

@@ -8,12 +8,58 @@ import { useToast } from '../app/ToastProvider';
 import { ChessBoard } from '../features/chess/ChessBoard';
 import { BoardToolbar, ErrorState } from '../components/PageHeader';
 
-interface Puzzle { id: string; fen: string; theme: string; rating: number; source: string }
-
 /**
- * Theme strip. The keys are the server's stored theme names; the labels are what
- * a player recognises. An empty key means "no filter".
+ * The trainer, modelled on how Lichess runs its puzzles.
+ *
+ * Three rules decide everything on this page, and each one is enforced by the
+ * server rather than assumed here:
+ *
+ *  1. You continue where you stopped. The puzzle in front of you is stored
+ *     against your account, so it comes back on any device until you attempt it.
+ *  2. You never see a puzzle you have done. Attempted positions are excluded from
+ *     the set, and only your *first* attempt at a puzzle is rated.
+ *  3. Difficulty decides the points. A puzzle has its own rating, earned from
+ *     everyone who tried it; solving one above your level pays more than solving
+ *     an easy one, and missing an easy one costs more. One wrong move ends the
+ *     attempt, as it does on Lichess.
  */
+interface Difficulty { key: string; label: string; hint: string }
+
+interface Puzzle {
+  id: string;
+  fen: string;
+  theme: string;
+  rating: number;
+  source: string;
+  plays?: number;
+  solverMoves?: number;
+  difficulty?: Difficulty;
+  solveChance?: number;
+}
+
+interface NextPuzzle {
+  item: Puzzle | null;
+  targetRating: number;
+  band: number | null;
+  resumed: boolean;
+  remaining: number;
+  exhausted: boolean;
+}
+
+interface AttemptResult {
+  correct: boolean;
+  rated: boolean;
+  firstAttempt: boolean;
+  ratingDelta: number;
+  ratingBefore: number | null;
+  ratingAfter: number | null;
+  provisional?: boolean;
+  puzzleRating: number;
+  difficulty: Difficulty;
+  solverMoves: number;
+  solution: string[];
+}
+
 const THEME_FILTERS = [
   { key: '', label: 'All' },
   { key: 'mateIn1', label: 'Mate in 1' },
@@ -29,67 +75,92 @@ const THEME_LABEL: Record<string, string> = {
   discoveredAttack: 'Discovered attack', sacrifice: 'Sacrifice', endgame: 'Endgame', opening: 'Opening',
 };
 
+/** "1 move" / "3 moves" — what the solver themselves has to find. */
+function moveLabel(count: number | undefined): string {
+  if (!count) return '';
+  return `${count} move${count === 1 ? '' : 's'}`;
+}
+
 export function PuzzlesPage() {
   const { user } = useAuth();
   const toast = useToast();
   const [theme, setTheme] = useState<string>('');
-  /**
-   * ONE object drives everything on this page: the board FEN, the heading, the
-   * rating pill, the move counter and the "Next" exclusion. The previous version
-   * kept a `selected` index *and* a separate `serverPick`, so choosing "900" in
-   * the list while a server pick of 1150 was active rendered a 900 heading above
-   * a 1150 board.
-   */
+  /** ONE object drives the board, the heading and the difficulty pill. */
   const [active, setActive] = useState<Puzzle | null>(null);
   const [fen, setFen] = useState('');
   /** The solver's own moves — what the attempt endpoint verifies. */
   const [moves, setMoves] = useState<string[]>([]);
   /** Every move on the board, including the opponent's answers played by the server. */
   const [line, setLine] = useState<string[]>([]);
-  const [feedback, setFeedback] = useState<{ correct: boolean; delta: number; solution?: string[]; note?: string } | null>(null);
-  /** A move the server rejected. The board is rewound; the player tries again. */
+  /** The finished attempt: the rating change, and the answer when it was missed. */
+  const [attempt, setAttempt] = useState<AttemptResult | null>(null);
+  /** A rejected move the server reported, shown until the board moves on. */
   const [wrong, setWrong] = useState<string | null>(null);
-  const [lineComplete, setLineComplete] = useState(false);
+  /** Once a puzzle is over, the line is closed to input. */
+  const [closed, setClosed] = useState(false);
+  const [practice, setPractice] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [queue, setQueue] = useState<NextPuzzle | null>(null);
+  /** The auto-advance timer and a guard so a request cannot land after unmount. */
+  const advanceTimer = useRef<number | null>(null);
+  const alive = useRef(true);
+  useEffect(() => () => {
+    alive.current = false;
+    if (advanceTimer.current) window.clearTimeout(advanceTimer.current);
+  }, []);
 
-  const puzzles = useQuery({
-    queryKey: ['puzzles', theme],
-    queryFn: () => api<{ items: Puzzle[] }>(`/puzzles?limit=20${theme ? `&theme=${encodeURIComponent(theme)}` : ''}`),
-  });
   const profile = useQuery({
     queryKey: ['puzzle-profile', user?.username],
     queryFn: () => api<{ user: { puzzleRating: number; gamesPlayed: number } }>(`/users/${encodeURIComponent(user!.username)}/profile`),
     enabled: !!user,
   });
-  // Solved count and the current correct-answer streak, straight from stored
-  // puzzle_attempts. Nothing here is a client-side invention.
   const stats = useQuery({
     queryKey: ['puzzle-stats', user?.username],
-    queryFn: () => api<{ solved: number; attempted: number; streak: number }>('/puzzles/me/stats'),
+    queryFn: () => api<{ solved: number; attempted: number; streak: number; bestStreak?: number; remaining?: number; total?: number }>('/puzzles/me/stats'),
     enabled: !!user,
   });
 
-  // Seed the first puzzle, and re-seed when the filter changes to something the
-  // current puzzle is not part of.
-  useEffect(() => {
-    const items = puzzles.data?.items ?? [];
-    if (!items.length) return;
-    setActive((current) => {
-      if (current && items.some((item) => item.id === current.id)) return current;
-      return items[0]!;
-    });
-  }, [puzzles.data]);
-
-  // The board always mirrors the active puzzle — never a stale position.
-  useEffect(() => {
-    if (!active) return;
-    setFen(active.fen);
+  const clearBoard = (puzzle: Puzzle) => {
+    setFen(puzzle.fen);
     setMoves([]);
     setLine([]);
     setWrong(null);
-    setLineComplete(false);
-    setFeedback(null);
-  }, [active?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    setClosed(false);
+    setAttempt(null);
+    setPractice(false);
+  };
+
+  /**
+   * Ask the server what comes next. Without `exclude` this resumes the puzzle the
+   * player already has; with it, the current one is skipped and the server stores
+   * the new position as the one to come back to.
+   */
+  const load = useCallback(async (nextTheme: string, exclude?: string) => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const params = new URLSearchParams();
+      if (nextTheme) params.set('theme', nextTheme);
+      if (exclude) params.set('exclude', exclude);
+      const result = await api<NextPuzzle>(`/puzzles/next${params.size ? `?${params}` : ''}`);
+      if (!alive.current) return;
+      setQueue(result);
+      if (result.item) {
+        setActive(result.item);
+        clearBoard(result.item);
+      } else {
+        setActive(null);
+      }
+    } catch (error) {
+      if (alive.current) setLoadError(errorMessage(error));
+    } finally {
+      if (alive.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void load(theme); }, [theme, load]);
 
   const legalMoves = useMemo(() => {
     try { return new Chess(fen || active?.fen || '').moves({ verbose: true }).map((m) => m.from + m.to + (m.promotion ?? '')); }
@@ -97,15 +168,26 @@ export function PuzzlesPage() {
   }, [fen, active?.fen]);
 
   /**
-   * One move, one verdict.
-   *
-   * The player only ever moves their own pieces: the server checks the move
-   * against the stored line and answers for the opponent. A rejected move puts
-   * the board back exactly where it was, so a wrong try costs nothing but a
-   * message.
+   * Record the attempt and show what it was worth. A wrong move or "show me"
+   * counts as a miss, exactly as Lichess scores it; only the first attempt at a
+   * puzzle is rated, which the server enforces.
    */
+  const finish = useCallback(async (kind: 'solved' | 'wrong' | 'gaveup', played: string[]) => {
+    if (!active) return;
+    setClosed(true);
+    const result = await api<AttemptResult>(`/puzzles/${active.id}/attempt`, {
+      method: 'POST',
+      body: { moves: played, gaveUp: kind === 'gaveup' },
+    });
+    setAttempt(result);
+    void profile.refetch();
+    void stats.refetch();
+    return result;
+  }, [active, profile, stats]);
+
+  /** One move, one verdict. */
   const onMove = async (from: string, to: string, promotion?: string) => {
-    if (!active || feedback?.correct || lineComplete || busy) return;
+    if (!active || closed || busy) return;
     const chess = new Chess(fen);
     const move = chess.move({ from: from as Square, to: to as Square, promotion });
     if (!move) return;
@@ -116,115 +198,93 @@ export function PuzzlesPage() {
     setMoves(attempted);
     setLine((list) => [...list, uci]);
     setWrong(null);
-    setFeedback(null);
     setBusy(true);
+
+    let verdict: { correct: boolean; complete: boolean; reply: string | null; fen: string; reason?: string };
     try {
-      const result = await api<{ correct: boolean; complete: boolean; reply: string | null; fen: string; reason?: string }>(
+      verdict = await api<typeof verdict>(
         `/puzzles/${active.id}/reply`, { method: 'POST', body: { moves: attempted } },
       );
-      if (!result.correct) {
-        setFen(before);
-        setMoves(moves);
-        setLine((list) => list.slice(0, -1));
-        setWrong(result.reason ?? 'That is not the puzzle move.');
+    } catch (error) {
+      // Offline or the server is asleep: put the board back so the player can try
+      // again, rather than leaving an unverified move on it.
+      toast.error('Could not verify the move', errorMessage(error));
+      setFen(before);
+      setMoves(moves);
+      setLine((list) => list.slice(0, -1));
+      setBusy(false);
+      return;
+    }
+
+    try {
+      if (!verdict.correct) {
+        // A wrong move ends the puzzle, as it does on Lichess. The move stays on
+        // the board and the answer is shown underneath.
+        setWrong(verdict.reason ?? 'That is not the puzzle move.');
+        if (!user || practice) { setClosed(true); return; }
+        await finish('wrong', attempted);
         return;
       }
-      if (result.reply) {
-        const answer = result.reply;
+      if (verdict.reply) {
+        const answer = verdict.reply;
         setLine((list) => [...list, answer]);
-        setFen(result.fen);
-      } else {
-        setLineComplete(true);
+        setFen(verdict.fen);
+        return;
+      }
+      if (!user || practice) {
+        // Signed out, or a practice retry: nothing is recorded, the line just ends.
+        setClosed(true);
+        setAttempt((current) => current ?? {
+          correct: true, rated: false, firstAttempt: false, ratingDelta: 0, ratingBefore: null,
+          ratingAfter: null, puzzleRating: active.rating,
+          difficulty: active.difficulty ?? { key: 'easy', label: 'Easy', hint: '' },
+          solverMoves: active.solverMoves ?? 1, solution: [],
+        });
+        return;
+      }
+      await finish('solved', attempted);
+      if (alive.current) {
+        advanceTimer.current = window.setTimeout(() => { void load(theme, active.id); }, 1400);
       }
     } catch (error) {
-      // Offline or the server is asleep: keep the move and let "Check solution"
-      // decide. A silent rewind would look like the board rejected a legal move.
-      toast.error('Could not verify the move', errorMessage(error));
+      // The line itself is complete; only the rating could not be stored. Do not
+      // rewind a solved board over a network hiccup.
+      setClosed(true);
+      toast.error('Solved, but the rating was not recorded', errorMessage(error));
     } finally {
       setBusy(false);
     }
   };
 
-  const reset = () => {
-    if (!active) return;
-    setFen(active.fen);
-    setMoves([]);
-    setLine([]);
-    setWrong(null);
-    setLineComplete(false);
-    setFeedback(null);
+  /** Give up on this one: an honest miss, and the answer is shown. */
+  const showSolution = async () => {
+    if (!active || closed || busy) return;
+    setBusy(true);
+    try {
+      if (!user) { setClosed(true); return; }
+      await finish('gaveup', []);
+    } catch (error) {
+      toast.error('Could not record the attempt', errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
   };
 
-  /**
-   * Advance to a *different* puzzle. The server is asked to exclude the current
-   * id, because "nearest to my rating" legitimately returns the same position
-   * while it is both unsolved and closest — which is why the old button looked
-   * broken. Offline or signed-out-with-no-server-pick, it walks the list and
-   * never lands on the puzzle that is already on the board.
-   */
-  const advance = useCallback(async () => {
-    const currentId = active?.id;
-    try {
-      const params = new URLSearchParams();
-      if (currentId) params.set('exclude', currentId);
-      if (theme) params.set('theme', theme);
-      const result = await api<{ item: Puzzle | null }>(`/puzzles/next${params.size ? `?${params}` : ''}`);
-      if (result.item && result.item.id !== currentId) { setActive(result.item); return; }
-    } catch { /* fall through to the local list */ }
-
-    const items = puzzles.data?.items ?? [];
-    if (!items.length) return;
-    const index = items.findIndex((item) => item.id === currentId);
-    const following = items[(index + 1) % items.length];
-    if (following && following.id !== currentId) { setActive(following); return; }
-    toast.info('No other puzzle in this filter', 'Choose "All" or another theme to keep going.');
-  }, [active?.id, puzzles.data, theme, toast]);
-
-  /**
-   * A solved puzzle records itself and moves on.
-   *
-   * There is no "check solution" step any more: every move was already verified
-   * against the stored line as it was played, so a completed line cannot be
-   * wrong. The attempt is posted for the rating change, the result is shown for a
-   * moment in the card, and the next puzzle takes the board automatically.
-   */
-  const solvedMoves = useRef<string[]>([]);
-  useEffect(() => { solvedMoves.current = moves; }, [moves]);
-
-  useEffect(() => {
-    if (!lineComplete || !active) return;
-    let cancelled = false;
-    let timer = 0;
-    const finish = async () => {
-      if (user) {
-        try {
-          const result = await api<{ correct: boolean; ratingDelta: number; solution?: string[] }>(
-            `/puzzles/${active.id}/attempt`, { method: 'POST', body: { moves: solvedMoves.current } });
-          if (cancelled) return;
-          setFeedback({ correct: result.correct, delta: result.ratingDelta, solution: result.solution });
-          void profile.refetch();
-          void puzzles.refetch();
-          void stats.refetch();
-        } catch (error) {
-          if (!cancelled) setFeedback({ correct: true, delta: 0, note: errorMessage(error) });
-        }
-      } else {
-        setFeedback({ correct: true, delta: 0 });
-      }
-      if (cancelled) return;
-      timer = window.setTimeout(() => { if (!cancelled) void advance(); }, 1200);
-    };
-    void finish();
-    return () => { cancelled = true; window.clearTimeout(timer); };
-    // `advance` is stable per puzzle id; re-running on moves would restart the timer.
-  }, [lineComplete, active?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Try the same position again — never rated, because it has already been seen. */
+  const retryUnrated = () => {
+    if (!active) return;
+    clearBoard(active);
+    setPractice(true);
+  };
 
   const heading = active ? `${THEME_LABEL[active.theme] ?? active.theme} · rated ${active.rating}` : null;
+  const difficulty = attempt?.difficulty ?? active?.difficulty;
+  const solverMoves = attempt?.solverMoves ?? active?.solverMoves;
 
   return (
     <div className="container">
       <BoardToolbar title="Puzzles"
-        description="Solve tactical positions and track your puzzle rating."
+        description="Puzzle training that continues where you stopped. Positions you have already tried never come back."
         meta={user
           ? <span className="pill pill-teal">Puzzle rating {profile.data?.user.puzzleRating ?? '—'}</span>
           : <span className="pill pill-teal">Puzzle rating · <Link to="/auth">Sign in</Link></span>} />
@@ -235,41 +295,90 @@ export function PuzzlesPage() {
               <button key={filter.key || 'all'} type="button"
                 className={`chip${theme === filter.key ? ' chip-on' : ''}`}
                 aria-pressed={theme === filter.key}
-                onClick={() => { setTheme(filter.key); setActive(null); }}>
+                onClick={() => { setTheme(filter.key); setQueue(null); }}>
                 {filter.label}
               </button>
             ))}
           </div>
-          {puzzles.isLoading && <div className="card"><span className="loading" /> Loading puzzles…</div>}
-          {puzzles.error && <ErrorState message={errorMessage(puzzles.error)} retry={() => void puzzles.refetch()} />}
-          {!puzzles.isLoading && !puzzles.error && !active && (
+          {loading && <div className="card"><span className="loading" /> Loading puzzles…</div>}
+          {loadError && <ErrorState message={loadError} retry={() => void load(theme)} />}
+          {!loading && !loadError && queue?.exhausted && (
+            <div className="card" data-testid="puzzle-exhausted">
+              <h2 className="card-title">You have tried every puzzle here</h2>
+              <p className="soft" style={{ marginBottom: '.75rem' }}>
+                Nothing is repeated, so this set is finished. Pick another theme, or come back when more
+                positions are published.
+              </p>
+              <div className="row-wrap">
+                <button className="btn btn-primary btn-sm" type="button" onClick={() => setTheme('')}>Show all themes</button>
+                <Link className="btn btn-sm" to="/history">Review your games</Link>
+              </div>
+            </div>
+          )}
+          {!loading && !loadError && !queue?.exhausted && !active && (
             <div className="card"><p className="soft" style={{ margin: 0 }}>No puzzles match this filter yet.</p></div>
           )}
           {active && <>
-            <div className="card">
+            {/* `data-puzzle-id` names the position on the board, so a repeated or
+                resumed puzzle is visible to tests and to support tooling. */}
+            <div className="card" data-testid="puzzle-card" data-puzzle-id={active.id}>
               <div className="card-header">
                 <div>
                   <h2 className="card-title">{heading}</h2>
-                  <p className="card-subtitle">Find the winning move{/^mateIn\d$/.test(active.theme) ? ' and force the mate' : ''}. Only your moves are yours to play — the board answers for the opponent.</p>
+                  <p className="card-subtitle">
+                    {/^mateIn\d+$/.test(active.theme) ? 'Find the winning move and force the mate. ' : 'Find the winning move. '}
+                    Only your moves are yours to play — the board answers for the opponent.
+                  </p>
                 </div>
                 <span className="pill">{moves.length} of your move{moves.length === 1 ? '' : 's'} played</span>
               </div>
+              <div className="row-wrap" style={{ marginBottom: '.6rem' }}>
+                {difficulty && <span className={`pill pill-${difficulty.key === 'beginner' || difficulty.key === 'easy' ? 'success' : difficulty.key === 'expert' ? 'danger' : 'accent'}`}>{difficulty.label}</span>}
+                {solverMoves ? <span className="pill">{moveLabel(solverMoves)} to find</span> : null}
+                {typeof active.solveChance === 'number' && <span className="pill pill-muted">{active.solveChance}% of players at your level solve it</span>}
+                {queue?.resumed && <span className="pill pill-teal">Continuing where you stopped</span>}
+              </div>
               <ChessBoard className="compact-board puzzle-board" fen={fen || active.fen} legalMoves={legalMoves}
                 onMove={(from, to, promotion) => void onMove(from, to, promotion)}
-                disabled={lineComplete}
+                disabled={closed}
                 lastMove={line.length ? { from: line[line.length - 1]!.slice(0, 2), to: line[line.length - 1]!.slice(2, 4) } : null} />
-              {wrong && <p className="puzzle-note" role="status">{wrong} Try another move.</p>}
-              {lineComplete && <p className="puzzle-note ok" role="status">
-                {feedback ? `${feedback.correct ? 'Solved' : 'Line complete'}${feedback.delta ? ` · ${feedback.delta > 0 ? '+' : ''}${feedback.delta}` : ''} — next puzzle loading…` : 'Solved — next puzzle loading…'}
-              </p>}
+              {wrong && !attempt && <p className="puzzle-note" role="status">{wrong} Try another move.</p>}
+              {attempt && <div className="puzzle-result" role="status">
+                <strong className={attempt.correct ? 'positive' : 'negative'}>
+                  {attempt.correct ? (practice ? 'Solved in practice — not rated' : 'Solved') : 'Not this time'}
+                </strong>
+                {attempt.rated && attempt.ratingDelta !== 0 && (
+                  <span className="small muted">
+                    {' '}· {attempt.ratingDelta > 0 ? '+' : ''}{attempt.ratingDelta} puzzle rating
+                    {attempt.ratingAfter !== null ? ` (now ${attempt.ratingAfter})` : ''}
+                  </span>
+                )}
+                {!attempt.rated && <span className="small muted"> · already attempted, so this one did not change your rating</span>}
+                {!attempt.correct && attempt.solution.length > 0 && (
+                  <div className="small" style={{ marginTop: '.35rem' }}>
+                    The line was <strong className="mono">{attempt.solution.join(' ')}</strong> — every puzzle is scored on
+                    your first attempt, so the answer is shown once.
+                  </div>
+                )}
+              </div>}
             </div>
             <div className="card">
               <div className="row-wrap">
-                <button className="btn" onClick={reset} disabled={busy}>Reset</button>
-                <button className="btn btn-primary" onClick={() => void advance()}>Next puzzle</button>
-                <span className="small muted">A solved puzzle moves on by itself.</span>
+                {!attempt
+                  ? <>
+                      <button className="btn" onClick={() => clearBoard(active)} disabled={busy}>Reset</button>
+                      <button className="btn btn-sm btn-ghost" onClick={() => void showSolution()} disabled={busy || !user}>Show me the solution</button>
+                      <button className="btn btn-primary" onClick={() => void load(theme, active.id)} disabled={busy}>Skip</button>
+                    </>
+                  : <>
+                      <button className="btn btn-primary" onClick={() => void load(theme, active.id)}>Next puzzle</button>
+                      <button className="btn" onClick={retryUnrated} disabled={busy}>Try again (not rated)</button>
+                    </>}
+                <span className="small muted">
+                  {attempt ? 'A solved puzzle moves on by itself.' : 'One wrong move ends the attempt, as on Lichess.'}
+                </span>
               </div>
-              {!user && lineComplete && <p className="small muted" style={{ marginBottom: 0, marginTop: '.75rem' }}>Sign in to record attempts and update your puzzle rating.</p>}
+              {!user && attempt && <p className="small muted" style={{ marginBottom: 0, marginTop: '.75rem' }}>Sign in to record attempts and update your puzzle rating.</p>}
             </div>
           </>}
         </div>
@@ -281,14 +390,25 @@ export function PuzzlesPage() {
                   <div className="stat"><div className="stat-label">Solved</div><div className="stat-value" style={{ fontSize: '1.3rem' }}>{stats.data ? stats.data.solved : '—'}</div></div>
                   <div className="stat"><div className="stat-label">Streak</div><div className="stat-value" style={{ fontSize: '1.3rem' }}>{stats.data ? stats.data.streak : '—'}</div></div>
                   <div className="stat"><div className="stat-label">Attempts</div><div className="stat-value" style={{ fontSize: '1.3rem' }}>{stats.data ? stats.data.attempted : '—'}</div></div>
+                  <div className="stat"><div className="stat-label">Not tried yet</div><div className="stat-value" style={{ fontSize: '1.3rem' }}>{stats.data?.remaining ?? queue?.remaining ?? '—'}</div></div>
                 </div>
               : <p className="small muted" style={{ margin: 0 }}>Sign in to keep a solved count and a streak — attempts are stored against your account, never in the browser.</p>}
+            {user && stats.data?.bestStreak ? <p className="tiny muted" style={{ margin: '.6rem 0 0' }}>Best run: {stats.data.bestStreak} in a row.</p> : null}
           </section>
           <section className="card">
             <h2 className="card-title">How ratings work</h2>
-            <p className="small soft">Every move is checked against the stored solution as you play it, and the board answers for the opponent. Mate puzzles also require the mate. A completed line adds 8 rating points and the next puzzle follows automatically.</p>
+            <p className="small soft">
+              Every puzzle has its own rating, earned from the people who try it: miss a position and its rating
+              rises, solve it and the rating settles down. Your rating moves against it — a hard puzzle pays more
+              than an easy one, and missing an easy one costs more than missing a hard one.
+            </p>
+            <p className="small soft">
+              Only your first attempt at a puzzle counts, and a puzzle you have tried never comes back. Training a
+              single theme pays less than the mixed set, because the theme is a hint.
+            </p>
             <p className="tiny muted" style={{ marginBottom: 0 }}>
-              Positions from the Lichess open puzzle database are CC0 (public domain) and may be redistributed. Original compositions ship with this application.
+              Positions from the Lichess open puzzle database are CC0 (public domain) and may be redistributed.
+              Original compositions ship with this application.
             </p>
           </section>
         </div>

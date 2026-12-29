@@ -572,6 +572,49 @@ async function run() {
     await whitePage.waitForFunction(() => document.documentElement.dataset.wallpaper === 'off', { timeout: 10_000 });
     check('reset returns the app to the plain background', true);
 
+    // ---- Puzzle training follows the Lichess rules in a real browser: the puzzle
+    // you left comes back, a puzzle you attempted never does, and the miss you make
+    // is rated against the difficulty you actually faced.
+    await whitePage.goto(`${base}/puzzles`, { waitUntil: 'domcontentloaded' });
+    const puzzleCard = whitePage.locator('[data-testid="puzzle-card"]');
+    await puzzleCard.waitFor({ timeout: 20_000 });
+    const puzzleId = () => puzzleCard.getAttribute('data-puzzle-id');
+    const firstPuzzle = await puzzleId();
+    check('the trainer opens on a rated puzzle', Boolean(firstPuzzle)
+      && /rated \d+/.test(await puzzleCard.locator('h2.card-title').innerText()), firstPuzzle);
+
+    // A miss is recorded as a loss and shows both the change and the answer.
+    await whitePage.getByRole('button', { name: /Show me the solution/i }).click();
+    await whitePage.getByText('Not this time').waitFor({ timeout: 15_000 });
+    const missText = await whitePage.locator('.puzzle-result').innerText();
+    check('a miss is rated and the answer is shown once',
+      /puzzle rating/.test(missText) && /The line was/.test(missText), missText);
+
+    const awaitDifferentPuzzle = (seen) => whitePage.waitForFunction(
+      (previous) => {
+        const card = document.querySelector('[data-testid="puzzle-card"]');
+        return Boolean(card) && card.getAttribute('data-puzzle-id') !== previous;
+      }, seen, { timeout: 20_000 },
+    );
+
+    await whitePage.getByRole('button', { name: 'Next puzzle' }).click();
+    await awaitDifferentPuzzle(firstPuzzle);
+    const secondPuzzle = await puzzleId();
+    check('the attempted puzzle is not served again', secondPuzzle !== firstPuzzle, { firstPuzzle, secondPuzzle });
+
+    // A skipped puzzle stays yours: it is the one you come back to.
+    await whitePage.getByRole('button', { name: 'Skip' }).click();
+    await awaitDifferentPuzzle(secondPuzzle);
+    const thirdPuzzle = await puzzleId();
+    check('a skip moves the queue on', thirdPuzzle !== secondPuzzle, { secondPuzzle, thirdPuzzle });
+
+    await whitePage.reload({ waitUntil: 'domcontentloaded' });
+    await puzzleCard.waitFor({ timeout: 20_000 });
+    const reloadedPuzzle = await puzzleId();
+    check('the puzzle you left is the one you come back to', reloadedPuzzle === thirdPuzzle, { thirdPuzzle, reloadedPuzzle });
+    check('the page says it is continuing where you stopped',
+      await whitePage.getByText('Continuing where you stopped').isVisible());
+
     check('no uncaught browser page errors during the journey', pageErrors.length === 0, pageErrors);
     console.log(JSON.stringify({ ok: true, checks, gameId, port, pageErrors, expectedRestartNoise, restartWindowOpen: restartInProgress }, null, 2));
     if (restartInProgress) throw new Error('restart window was left open');

@@ -16,28 +16,39 @@ test('platform status publishes one server-side KYC flag for every screen', asyn
   assert.equal(typeof status.body.kycEnabled, 'boolean');
 });
 
-test('puzzle practice stats are counted from persisted attempts', async (t) => {
+test('puzzle practice stats count first attempts, not replays', async (t) => {
   const harness = await createHarness();
   t.after(() => harness.close());
   const player = harness.client();
   const registered = await player.register('StatsPlayer', 'stats-player@example.com');
   const empty = await player.get('/api/puzzles/me/stats');
   assert.equal(empty.status, 200);
-  assert.deepEqual(empty.body, { solved: 0, attempted: 0, streak: 0 });
+  assert.deepEqual(empty.body, {
+    solved: 0, attempted: 0, streak: 0, bestStreak: 0,
+    remaining: empty.body.remaining, total: empty.body.total,
+  });
+  assert.ok(empty.body.total > 0 && empty.body.remaining === empty.body.total);
 
-  const puzzle = await harness.ctx.db.query<{ id: string }>('SELECT id FROM puzzles LIMIT 1');
-  const puzzleId = puzzle.rows[0]!.id;
+  const puzzles = await harness.ctx.db.query<{ id: string }>('SELECT id FROM puzzles ORDER BY id LIMIT 3');
+  const [first, second, third] = puzzles.rows.map((row) => row.id);
   await harness.ctx.db.query(
-    `INSERT INTO puzzle_attempts (user_id, puzzle_id, correct, rating_delta, created_at) VALUES
-       ($1,$2,TRUE,8, now() - interval '3 minutes'),
-       ($1,$2,TRUE,8, now() - interval '2 minutes'),
-       ($1,$2,FALSE,-5, now() - interval '1 minute')`,
-    [registered.user.id, puzzleId],
+    `INSERT INTO puzzle_first_attempts (user_id, puzzle_id, correct, created_at) VALUES
+       ($1,$2,TRUE, now() - interval '3 minutes'),
+       ($1,$3,TRUE, now() - interval '2 minutes'),
+       ($1,$4,FALSE, now() - interval '1 minute')`,
+    [registered.user.id, first, second, third],
+  );
+  // A replay of a puzzle already seen is stored, but it is not a second puzzle.
+  await harness.ctx.db.query(
+    'INSERT INTO puzzle_attempts (user_id, puzzle_id, correct, rating_delta) VALUES ($1,$2,TRUE,0)',
+    [registered.user.id, first],
   );
   const stats = await player.get('/api/puzzles/me/stats');
   assert.equal(stats.status, 200);
   assert.equal(stats.body.solved, 2);
   assert.equal(stats.body.attempted, 3);
+  assert.equal(stats.body.remaining, stats.body.total - 3, 'three puzzles are no longer waiting');
+  assert.equal(stats.body.bestStreak, 2);
   // The newest attempt was wrong, so the current streak is zero.
   assert.equal(stats.body.streak, 0);
 });

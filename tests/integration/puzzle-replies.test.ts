@@ -61,7 +61,11 @@ test('the board answers for the opponent and only the solver moves are verified'
   const solverOnly = await player.post(`/api/puzzles/${LINE.id}/attempt`, { moves: ['d4f4', 'f2g2'] });
   assert.equal(solverOnly.status, 200, JSON.stringify(solverOnly.body));
   assert.equal(solverOnly.body.correct, true, 'solver moves alone are enough');
-  assert.equal(solverOnly.body.ratingDelta, 8);
+  // The rating change now depends on the puzzle's difficulty, so it is signed
+  // rather than a fixed +8: a solve pays, and only the first attempt pays at all.
+  assert.equal(solverOnly.body.rated, true);
+  assert.ok(solverOnly.body.ratingDelta > 0, `a solve pays points (${solverOnly.body.ratingDelta})`);
+  assert.equal(solverOnly.body.difficulty.label, 'Intermediate');
 
   const player2 = harness.client();
   await player2.register('ReplySolverTwo', 'replysolver2@example.com');
@@ -76,5 +80,6 @@ test('the board answers for the opponent and only the solver moves are verified'
   // Stopping early is not a solution.
   const partial = await player3.post(`/api/puzzles/${LINE.id}/attempt`, { moves: ['d4f4'] });
   assert.equal(partial.body.correct, false);
-  assert.equal(partial.body.ratingDelta, -5);
+  assert.equal(partial.body.rated, true, 'stopping early is a rated miss');
+  assert.ok(partial.body.ratingDelta < 0, `a miss costs points (${partial.body.ratingDelta})`);
 });

@@ -19,7 +19,9 @@ import { AppError, badRequest, conflict, forbidden, notFound, unauthorized } fro
 import { uuid } from '../services/ids.js';
 import { CSRF_COOKIE, findSession, parseCookies, requireAdmin, requireAgent, requireAuth, requireCsrf, type AuthedRequest } from '../auth/session.js';
 import { validFen } from '../games/rules.js';
-import { checkSolverMoves, verifySolution } from '../puzzles/service.js';
+import { checkSolverMoves, solverMoveCount, verifySolution } from '../puzzles/service.js';
+import { pickNextPuzzle } from '../puzzles/queue.js';
+import { PROVISIONAL_DEVIATION, difficultyOf, rateAttempt, solveChance, type Glicko } from '../puzzles/rating.js';
 import type { GameEvents } from '../games/service.js';
 import { ProviderError } from '../payments/types.js';
 import { createLogger } from '../services/logger.js';
@@ -133,6 +135,30 @@ const payoutFeeRuleSchema = z.object({
   imttBps: z.number().int().min(0).max(10_000),
   bufferCents: z.number().int().min(0).max(100_000),
 });
+
+/**
+ * A puzzle row, plus the two things a player needs to judge it: how hard it is
+ * and how likely *they* are to find it. Both come from the rating the puzzle has
+ * earned from real attempts, never from a label typed next to it.
+ */
+function describePuzzle(
+  item: { id: string; fen: string; theme: string; rating: number; source: string; plays?: number; solution_len?: number; deviation?: number },
+  solverRating: number,
+) {
+  const solverMoves = Math.max(1, Math.ceil(Number(item.solution_len ?? 2) / 2));
+  return {
+    id: item.id,
+    fen: item.fen,
+    theme: item.theme,
+    rating: Number(item.rating),
+    source: item.source,
+    plays: Number(item.plays ?? 0),
+    deviation: Number(item.deviation ?? 0),
+    solverMoves,
+    difficulty: difficultyOf(Number(item.rating), solverMoves),
+    solveChance: solveChance(solverRating, Number(item.rating)),
+  };
+}
 
 export function createApiRouter(ctx: AppContext): Router {
   const router = Router();
@@ -604,8 +630,12 @@ export function createApiRouter(ctx: AppContext): Router {
       maxRating: z.coerce.number().int().min(0).max(4000).optional(),
       limit: z.coerce.number().int().min(1).max(50).default(20),
     }).parse(req.query);
-    const result = await db.query(
-      `SELECT id, fen, theme, rating, source FROM puzzles
+    const result = await db.query<{
+      id: string; fen: string; theme: string; rating: number; source: string; plays: number; solution_len: number; deviation: number;
+    }>(
+      `SELECT id, fen, theme, rating, source, plays, rd AS deviation,
+              COALESCE(cardinality(solution), 0) AS solution_len
+         FROM puzzles
        WHERE ($1::text IS NULL OR theme = $1)
          AND ($2::int IS NULL OR rating >= $2)
          AND ($3::int IS NULL OR rating <= $3)
@@ -613,15 +643,24 @@ export function createApiRouter(ctx: AppContext): Router {
        LIMIT $4`,
       [query.theme ?? null, query.minRating ?? null, query.maxRating ?? null, query.limit],
     );
-    res.json({ items: result.rows });
+    const session = await findSession(db, req.headers).catch(() => null);
+    const solverRating = session
+      ? Number((await db.query<{ puzzle_rating: number }>(
+          'SELECT puzzle_rating FROM profiles WHERE user_id = $1', [session.id])).rows[0]?.puzzle_rating ?? 1200)
+      : 1200;
+    res.json({ items: result.rows.map((row) => describePuzzle(row, solverRating)) });
   }));
-  // The next puzzle for this player: nearest to their puzzle rating, skipping
-  // anything they already attempted. Signed out, it is a rating-ordered walk.
-  //
-  // `exclude` exists because "Next puzzle" used to return the same nearest
-  // position over and over for a signed-out visitor (rating 1200, nothing
-  // attempted). The band widens 150 -> 400 -> anything so a player who has solved
-  // every nearby puzzle still gets one instead of a dead end.
+  /**
+   * What the player sees next.
+   *
+   * Three Lichess rules, because each one fixes a real complaint:
+   *  - resume: the puzzle already in front of this player comes back, on any
+   *    device, until they attempt it — so a break is not a silent skip;
+   *  - no repeats: a puzzle you have attempted is never served again;
+   *  - difficulty: the pick is the nearest unattempted puzzle to the player's
+   *    puzzle rating, so the set follows their strength as the rating moves.
+   * Signed-out visitors get a rating-ordered walk around their chosen level.
+   */
   router.get('/puzzles/next', wrap(async (req, res) => {
     const params = z.object({
       rating: z.coerce.number().int().min(0).max(4000).optional(),
@@ -629,84 +668,174 @@ export function createApiRouter(ctx: AppContext): Router {
       theme: z.string().trim().min(1).max(40).optional(),
     }).parse(req.query);
     const session = await findSession(db, req.headers).catch(() => null);
+    const userId = session?.id ?? null;
     let rating = params.rating ?? 1200;
-    if (session && params.rating === undefined) {
+    if (userId && params.rating === undefined) {
       const profile = await db.query<{ puzzle_rating: number }>(
-        'SELECT puzzle_rating FROM profiles WHERE user_id = $1', [session.id]);
+        'SELECT puzzle_rating FROM profiles WHERE user_id = $1', [userId]);
       rating = Number(profile.rows[0]?.puzzle_rating ?? rating);
     }
-    const userId = session?.id ?? null;
-    const theme = params.theme ?? null;
-    const exclude = params.exclude ?? null;
 
-    const pick = async (band: number | null, skipAttempted: boolean) => {
-      const result = await db.query(
-        `SELECT p.id, p.fen, p.theme, p.rating, p.source
-         FROM puzzles p
-         WHERE ($1::int IS NULL OR abs(p.rating - $2) <= $1)
-           AND ($3::text IS NULL OR p.theme = $3)
-           AND ($4::text IS NULL OR p.id <> $4)
-           AND (NOT $5::boolean OR $6::uuid IS NULL
-                OR NOT EXISTS (SELECT 1 FROM puzzle_attempts a WHERE a.puzzle_id = p.id AND a.user_id = $6::uuid))
-         ORDER BY abs(p.rating - $2) ASC, random()
-         LIMIT 1`,
-        [band, rating, theme, exclude, skipAttempted, userId],
-      );
-      return result.rows[0] ?? null;
-    };
+    const next = await pickNextPuzzle(db, {
+      userId,
+      rating,
+      theme: params.theme ?? null,
+      exclude: params.exclude ?? null,
+    });
 
-    let item = null;
-    let band: number | null = 150;
-    for (const candidate of [150, 400, 100000]) {
-      band = candidate;
-      item = await pick(candidate, true);
-      if (item) break;
-    }
-    let repeated = false;
-    if (!item) {
-      // Every puzzle inside the theme has been attempted: offer a repeat rather
-      // than an empty board.
-      band = null;
-      item = await pick(null, false);
-      repeated = Boolean(item);
-    }
-    res.json({ item, targetRating: rating, band, repeated });
+    res.json({
+      item: next.item ? describePuzzle(next.item, rating) : null,
+      targetRating: next.targetRating,
+      band: next.band,
+      resumed: next.resumed,
+      remaining: next.remaining,
+      exhausted: next.exhausted,
+    });
   }));
-  // Persisted practice stats for the puzzles sidebar: solved count plus the
-  // current run of correct answers. Both read straight from puzzle_attempts.
+  // Practice stats for the puzzles sidebar, read straight from puzzle_attempts
+  // and the un-attempted part of the set: nothing here is a client-side invention.
   router.get('/puzzles/me/stats', protectedRoute, wrap(async (req, res) => {
     const userId = user(req).id;
     const totals = await db.query<{ solved: string; attempted: string }>(
       `SELECT count(*) FILTER (WHERE correct)::text AS solved, count(*)::text AS attempted
-       FROM puzzle_attempts WHERE user_id = $1`, [userId]);
+       FROM puzzle_first_attempts WHERE user_id = $1`, [userId]);
     const recent = await db.query<{ correct: boolean }>(
-      'SELECT correct FROM puzzle_attempts WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50', [userId]);
+      'SELECT correct FROM puzzle_first_attempts WHERE user_id = $1 ORDER BY created_at DESC, puzzle_id DESC LIMIT 200', [userId]);
     let streak = 0;
     for (const row of recent.rows) { if (!row.correct) break; streak += 1; }
+    // Longest run ever, as a gaps-and-islands over the ordered history.
+    const best = await db.query<{ best: string | null }>(
+      `WITH ordered AS (
+         SELECT correct,
+                row_number() OVER (ORDER BY created_at, puzzle_id) AS rn
+           FROM puzzle_first_attempts WHERE user_id = $1
+       ), islands AS (
+         SELECT correct, rn - row_number() OVER (PARTITION BY correct ORDER BY rn) AS grp
+           FROM ordered
+       )
+       SELECT max(cnt)::text AS best FROM (
+         SELECT count(*) AS cnt FROM islands WHERE correct GROUP BY grp
+       ) runs`, [userId]);
+    const total = await db.query<{ n: string }>('SELECT count(*)::text AS n FROM puzzles');
+    const remaining = await db.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM puzzles p
+        WHERE NOT EXISTS (SELECT 1 FROM puzzle_first_attempts f WHERE f.puzzle_id = p.id AND f.user_id = $1)`,
+      [userId]);
     res.json({
       solved: Number(totals.rows[0]?.solved ?? 0),
       attempted: Number(totals.rows[0]?.attempted ?? 0),
       streak,
+      bestStreak: Number(best.rows[0]?.best ?? 0),
+      remaining: Number(remaining.rows[0]?.n ?? 0),
+      total: Number(total.rows[0]?.n ?? 0),
     });
   }));
 
+  /**
+   * Record one attempt and rate it the way Lichess does.
+   *
+   * A solve is a win, a wrong move or "show me" is a loss, and only the *first*
+   * attempt at a puzzle counts — a claim row in puzzle_first_attempts decides that
+   * atomically, so replaying a puzzle can never farm rating. The rating change is
+   * Glicko-2 against the puzzle's own rating, so a hard puzzle pays more and
+   * failing an easy one costs more; a themed stream pays a fraction of it. The
+   * puzzle's rating moves the other way, which is what makes puzzle difficulty a
+   * measurement rather than a guess.
+   */
   router.post('/puzzles/:id/attempt', protectedRoute, wrap(async (req, res) => {
-    const input = z.object({ moves: z.array(z.string().regex(/^[a-h][1-8][a-h][1-8][qrbn]?$/)).max(8) }).parse(req.body);
-    const result = await db.query<{ fen: string; solution: string[]; rating: number; theme: string }>(
-      'SELECT fen, solution, rating, theme FROM puzzles WHERE id = $1', [req.params.id]);
+    const input = z.object({
+      moves: z.array(z.string().regex(/^[a-h][1-8][a-h][1-8][qrbn]?$/)).max(8),
+      gaveUp: z.boolean().optional(),
+    }).parse(req.body);
+    const userId = user(req).id;
+    const result = await db.query<{
+      fen: string; solution: string[]; rating: number; rating_real: number; theme: string; rd: number; volatility: number;
+    }>(
+      `SELECT fen, solution, rating, COALESCE(rating_real, rating) AS rating_real, theme, rd, volatility
+         FROM puzzles WHERE id = $1`,
+      [req.params.id],
+    );
     const puzzle = result.rows[0];
     if (!puzzle) throw notFound('Puzzle not found');
-    const correct = verifySolution(puzzle, input.moves);
-    const delta = correct ? 8 : -5;
-    await db.transaction(async (tx) => {
+
+    const correct = input.gaveUp ? false : verifySolution(puzzle, input.moves);
+    const moves = solverMoveCount(puzzle.solution);
+
+    const outcome = await db.transaction(async (tx) => {
+      const claim = await tx.query<{ ok: number }>(
+        `INSERT INTO puzzle_first_attempts (user_id, puzzle_id, correct)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (user_id, puzzle_id) DO NOTHING
+         RETURNING 1 AS ok`,
+        [userId, req.params.id, correct],
+      );
+      const firstAttempt = claim.rows.length > 0;
+      if (!firstAttempt) {
+        await tx.query(
+          'INSERT INTO puzzle_attempts (user_id, puzzle_id, correct, rating_delta) VALUES ($1,$2,$3,0)',
+          [userId, req.params.id, correct],
+        );
+        return { firstAttempt: false, delta: 0, before: null as number | null, after: null as number | null, deviation: null as number | null };
+      }
+
+      const profile = await tx.query<{ puzzle_rating: number; puzzle_rd: number; puzzle_volatility: number }>(
+        'SELECT puzzle_rating, puzzle_rd, puzzle_volatility FROM profiles WHERE user_id = $1', [userId]);
+      const solverRow = profile.rows[0];
+      const solver: Glicko = {
+        rating: Number(solverRow?.puzzle_rating ?? 1500),
+        deviation: Number(solverRow?.puzzle_rd ?? 350),
+        volatility: Number(solverRow?.puzzle_volatility ?? 0.06),
+      };
+      const current: Glicko = {
+        rating: Number(puzzle.rating_real ?? puzzle.rating),
+        deviation: Number(puzzle.rd ?? 250),
+        volatility: Number(puzzle.volatility ?? 0.06),
+      };
+      const rated = rateAttempt({ solver, puzzle: current, correct, theme: puzzle.theme });
+
+      await tx.query(
+        `UPDATE profiles SET puzzle_rating = $2::int, puzzle_rd = $3::int,
+             puzzle_volatility = $4::double precision, updated_at = now()
+          WHERE user_id = $1`,
+        [userId, rated.solver.rating, rated.solver.deviation, rated.solver.volatility],
+      );
+      await tx.query(
+        `UPDATE puzzles SET rating_real = $2::double precision,
+           rating = GREATEST(400, LEAST(3300, round($2::numeric)::int)),
+           rd = $3::int, volatility = $4::double precision,
+           plays = plays + 1, solves = solves + $5::int
+         WHERE id = $1`,
+        [req.params.id, rated.puzzle.rating, Math.round(rated.puzzle.deviation), rated.puzzle.volatility, correct ? 1 : 0],
+      );
       await tx.query(
         'INSERT INTO puzzle_attempts (user_id, puzzle_id, correct, rating_delta) VALUES ($1,$2,$3,$4)',
-        [user(req).id, req.params.id, correct, delta]);
+        [userId, req.params.id, correct, rated.delta],
+      );
+      // The attempted puzzle is no longer "current", so resume cannot hand it back.
       await tx.query(
-        'UPDATE profiles SET puzzle_rating = GREATEST(100, LEAST(4000, puzzle_rating + $2)), updated_at = now() WHERE user_id = $1',
-        [user(req).id, delta]);
+        'UPDATE puzzle_progress SET current_puzzle_id = NULL WHERE user_id = $1 AND current_puzzle_id = $2',
+        [userId, req.params.id],
+      );
+      return {
+        firstAttempt: true, delta: rated.delta, before: solver.rating, after: rated.solver.rating,
+        deviation: rated.solver.deviation,
+      };
     });
-    res.json({ correct, ratingDelta: delta, solution: correct ? puzzle.solution : undefined });
+
+    const difficulty = difficultyOf(Number(puzzle.rating), moves);
+    res.json({
+      correct,
+      rated: outcome.firstAttempt,
+      firstAttempt: outcome.firstAttempt,
+      ratingDelta: outcome.delta,
+      ratingBefore: outcome.before,
+      ratingAfter: outcome.after,
+      provisional: outcome.deviation === null ? undefined : outcome.deviation > PROVISIONAL_DEVIATION,
+      puzzleRating: Number(puzzle.rating),
+      difficulty,
+      solverMoves: moves,
+      solution: puzzle.solution,
+    });
   }));
 
   /**

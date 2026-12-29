@@ -108,16 +108,17 @@ for (const scene of scenes) {
 // ------------------------------------------------------------------- captions
 // Each cue is [scene, startFraction, endFraction, text].
 const cueSpec = [
-  ['01-hero', 0.04, 0.96, 'Chess worth taking seriously'],
-  ['02-lobby', 0.06, 0.96, 'Real opponents. Rated. In seconds.'],
-  ['03-entry', 0.02, 0.44, 'A dollar, or fifty — you set the ceiling'],
-  ['03-entry', 0.46, 0.98, 'Fair play is reviewed before staked payouts'],
-  ['04-board', 0.03, 0.5, 'Every move verified by the server'],
-  ['04-board', 0.52, 0.97, 'No engines. No shortcuts.'],
-  ['05-result', 0.04, 0.97, 'The pot settles into your wallet'],
+  ['01-hero', 0.04, 0.96, "Luck can't save you"],
+  ['02-lobby', 0.06, 0.48, "Nobody's ever paid you for it"],
+  ['02-lobby', 0.5, 0.97, "Somebody owes you twenty and forgets"],
+  ['03-entry', 0.02, 0.44, 'Same entry. Held in escrow.'],
+  ['03-entry', 0.46, 0.98, 'The fee is on the table before you sit down'],
+  ['04-board', 0.03, 0.5, "Cheats don't get paid"],
+  ['04-board', 0.52, 0.97, 'Every finished game is screened'],
+  ['05-result', 0.04, 0.97, "Nothing leaves escrow until it's clean"],
   ['06-wallet', 0.03, 0.48, 'Cash out to EcoCash or InnBucks'],
-  ['06-wallet', 0.5, 0.97, 'Every cent is on the ledger'],
-  ['07-analysis', 0.0, 1.35, 'Reviewed. Rated. Drilled.'],
+  ['06-wallet', 0.5, 0.97, 'Every cent on a ledger you can open'],
+  ['07-analysis', 0.0, 1.35, 'Still chess. Free play, always.'],
 ];
 
 const cues = cueSpec.map(([name, from, to, text]) => {

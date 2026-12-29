@@ -52,19 +52,19 @@ Scenes and narration (`media/audio/vo-01.mp3` … `vo-08.mp3`):
 
 | scene | footage | line |
 | --- | --- | --- |
-| 01 | player dashboard | Chess worth taking seriously. |
-| 02 | live lobby | Play real people — rated, in seconds. |
-| 03 | stake picker, pot breakdown, fair-play terms, open challenges | Choose your own entry… fair play gets a human look. |
-| 04 | a real game: queen to b3 by tapping the board, then the move list | Every move runs on our server. No engines. No shortcuts. |
-| 05 | result card: pot, 5% fee, winner payout | Win, and the pot settles straight into your wallet. |
-| 06 | wallet: balance, EcoCash / InnBucks cash-out, ledger rows | Cash out to EcoCash or InnBucks. Every cent is on your ledger. |
-| 07-09 | analysis board, leaderboard, puzzles | So what you're stacking is your chess. |
-| 10 | end card | UniChess. Every move accounted for. Built in Zimbabwe by BT Software Solutions, founded by Bongani Tshuma. |
+| 01 | player dashboard | You've spent years getting good at the one game where luck can't save you. |
+| 02 | live lobby | Nobody's ever paid you for it. The club game? Somebody owes you twenty and forgets. |
+| 03 | entry picker, pot breakdown, fair-play terms, open challenges | UniChess pays. Same entry from both sides, held in escrow. Winner takes the purse. The fee is on the table before you sit down. |
+| 04 | a real game: queen to b3 by tapping the board, then the move list | Cheats don't get paid either — every finished game is screened automatically. |
+| 05 | result card: purse, fee, winner payout | Nothing leaves escrow until the result is clean. |
+| 06 | wallet: balance, EcoCash / InnBucks cash-out, ledger rows | Cash out to EcoCash or InnBucks. Every cent on a ledger you can open. |
+| 07-09 | analysis board, leaderboard, puzzles | And it's still chess. Free play, always. |
+| 10 | end card | Built in Zimbabwe by BT Software Solutions, founded by Bongani Tshuma. UniChess — play for something. |
 
 ## Editing notes
 
 - The film is deliberately not framed as betting: the money beat is a ledger —
-  stake, escrow, fee, payout, reserved balance — with no odds, jackpots or
+  entry, escrow, fee, payout, reserved balance — with no odds, jackpots or
   timers. Test-mode banners stay in shot on purpose.
 - The credit is on the end card (`BT Software Solutions`, founded by `Bongani Tshuma`) and
   in the closing narration.

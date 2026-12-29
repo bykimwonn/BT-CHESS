@@ -202,6 +202,12 @@ export class GameService {
     }));
     const chess = makeChess(game.current_fen);
     const last = history[history.length - 1];
+    // A finished, rated game tells its own player what it cost or earned. The
+    // ledger row is written in the same transaction that finishes the game, so it
+    // is already there by the time anyone reads the snapshot.
+    const ratingDelta = game.status !== 'active' && game.rated !== false && viewerId
+      ? await this.ratingDeltaFor(tx, game.id, viewerId)
+      : null;
     const whiteClock = game.current_fen.split(' ')[1] === 'w' && game.status === 'active'
       ? clockRemaining(game) : Number(game.white_clock_ms);
     const blackClock = game.current_fen.split(' ')[1] === 'b' && game.status === 'active'
@@ -226,6 +232,7 @@ export class GameService {
       serverTime: new Date().toISOString(),
       result: game.result as GameResult | null,
       termination: game.termination as Termination | null,
+      ratingDelta,
       lastMove: last ? { from: last.uci.slice(0, 2), to: last.uci.slice(2, 4) } : null,
       drawOfferBy: game.draw_offer_by,
       inCheck: chess.isCheck(),
@@ -233,6 +240,15 @@ export class GameService {
       connection: viewerId && isConnected(viewerId) ? 'connected' : 'offline',
       legalMoves: game.status === 'active' ? allLegalUci(chess) : [],
     };
+  }
+
+  /** The rating change this game wrote for one player, if it was rated. */
+  private async ratingDeltaFor(tx: Queryable, gameId: string, userId: string): Promise<number | null> {
+    const row = await tx.query<{ delta: number }>(
+      'SELECT delta FROM rating_history WHERE user_id = $1 AND game_id = $2 ORDER BY id DESC LIMIT 1',
+      [userId, gameId],
+    );
+    return row.rows.length ? Number(row.rows[0].delta) : null;
   }
 
   async submitMove(userId: string, input: { gameId: string; version: number; from: string; to: string; promotion?: string; nonce: string }): Promise<{ snapshot: GameSnapshot; events: GameEvents; duplicate: boolean }> {

@@ -30,6 +30,8 @@ const PREMOVE_TINT = 'rgba(120, 132, 255, .34)';
 const PREMOVE_RIM = 'inset 0 0 0 3px rgba(120, 132, 255, .8)';
 /** A refused move gets one short flash on the square, never a modal or a toast. */
 const REJECT_RIM = 'inset 0 0 0 4px rgba(210, 66, 66, .92)';
+/** The king in check: a thin ring plus a short outer glow, never a red flood. */
+const CHECK_RING = 'inset 0 0 0 3px rgba(255, 92, 92, .9), 0 0 16px rgba(255, 60, 60, .35)';
 
 function pieceName(piece: string | undefined, square: string): string {
   if (!piece) return square;
@@ -229,14 +231,31 @@ export function ChessBoard({
     if (chess.isCheck()) {
       const king = chess.board().flat().find((p) => p?.type === 'k' && p.color === chess.turn());
       if (king) {
+        // A ring rather than a red wash: the square still reads as a square, and
+        // the glow stays subtle enough to live on the board during a whole game.
         styles[king.square] = {
           ...(styles[king.square] ?? {}),
-          background: 'radial-gradient(circle, rgba(255, 70, 70, .95) 0 17%, rgba(255, 40, 40, .55) 28%, transparent 74%)',
+          background: 'radial-gradient(circle, rgba(255, 66, 66, .55) 0 24%, rgba(255, 40, 40, .28) 44%, transparent 76%)',
+          boxShadow: CHECK_RING,
+        };
+      }
+    }
+    // Checkmate: for one beat the mating move and the trapped king glow, so the
+    // final position explains itself before the result card is read.
+    if (chess.isCheckmate()) {
+      const king = chess.board().flat().find((p) => p?.type === 'k' && p.color === chess.turn());
+      if (king && !prefs.reducedMotion) {
+        styles[king.square] = { ...(styles[king.square] ?? {}), animation: 'mate-king-glow 1.5s ease-out 1 both' };
+      }
+      if (lastMove && !prefs.reducedMotion) {
+        styles[lastMove.to] = {
+          ...(styles[lastMove.to] ?? {}),
+          animation: 'mate-square-glow 1.5s ease-out 1 both',
         };
       }
     }
     return styles;
-  }, [lastMove, selected, allowed, chess, prefs.showLegalMoves, premove, rejected]);
+  }, [lastMove, selected, allowed, chess, prefs.showLegalMoves, premove, rejected, prefs.reducedMotion]);
 
   const isLegalPair = (from: string, to: string): boolean =>
     allowed.some((move) => move.startsWith(`${from}${to}`)) ||
@@ -349,7 +368,9 @@ export function ChessBoard({
       opacity: 0.86,
     },
     showAnimations: prefs.animations && !prefs.reducedMotion,
-    animationDurationInMs: prefs.reducedMotion ? 0 : 180,
+    // 140 ms reads as "instant but physical"; 180 ms started to feel like lag on
+    // a fast blitz game.
+    animationDurationInMs: prefs.reducedMotion ? 0 : 140,
     allowDragging: !disabled && !keyboardMode && (!!onMove || premovesEnabled),
     allowDragOffBoard: false,
     allowDrawingArrows: allowArrows && !disabled,

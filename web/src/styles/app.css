@@ -579,7 +579,65 @@ html[data-theme='light'] .brand-mark { box-shadow: 0 6px 16px rgba(15, 23, 52, .
 .play-screen .board-actions .btn { padding: .18rem .45rem; font-size: .74rem; }
 .move-meta { margin-bottom: .35rem !important; }
 .play-side { display: flex; flex-direction: column; gap: .75rem; min-width: 0; }
-.result-card { border-color: var(--accent); }
+/* ----------------------------------------------------- post-game result --
+   The card is the last thing a player sees, so it leads with what happened:
+   an accent bar in the colour of the outcome, one plain-language headline and,
+   for a rated game, the new rating with its change. Rematch, review and a new
+   game sit in one row of equally obvious doors; nothing else competes. */
+.result-card {
+  position: relative; overflow: hidden; border-color: var(--border-strong);
+  animation: result-in 220ms ease-out both;
+}
+.result-card::before {
+  content: ''; position: absolute; inset: 0 0 auto 0; height: 3px;
+  background: linear-gradient(90deg, var(--text-muted), transparent);
+}
+.result-card.result-win { border-color: color-mix(in srgb, var(--success) 55%, var(--border)); }
+.result-card.result-win::before { background: linear-gradient(90deg, var(--success), color-mix(in srgb, var(--success) 30%, transparent)); }
+.result-card.result-draw { border-color: color-mix(in srgb, var(--text-muted) 50%, var(--border)); }
+.result-card.result-loss { border-color: color-mix(in srgb, var(--danger) 48%, var(--border)); }
+.result-card.result-loss::before { background: linear-gradient(90deg, var(--danger), color-mix(in srgb, var(--danger) 30%, transparent)); }
+.result-card.result-neutral::before { background: linear-gradient(90deg, var(--teal), transparent); }
+.result-hero { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.result-accent { width: 4px; align-self: stretch; min-height: 2.4rem; border-radius: 99px; background: var(--text-muted); flex: 0 0 auto; }
+.result-win .result-accent { background: var(--success); }
+.result-loss .result-accent { background: var(--danger); }
+.result-neutral .result-accent { background: var(--teal); }
+.result-hero-copy { flex: 1 1 12rem; min-width: 0; }
+.result-headline { margin: 0; font-size: 1.3rem; line-height: 1.2; }
+.result-win .result-headline { color: var(--success); }
+.result-loss .result-headline { color: var(--danger-text); }
+.result-meta { margin: .15rem 0 0; text-transform: capitalize; }
+.result-rating { display: flex; align-items: baseline; gap: .4rem; margin-left: auto; }
+.result-rating-value { font-family: var(--font-mono); font-size: 1.15rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.result-delta {
+  font-family: var(--font-mono); font-weight: 800; font-size: .88rem;
+  padding: .1rem .45rem; border-radius: 999px;
+  animation: result-delta-pop 420ms cubic-bezier(.2, .9, .3, 1.4) both;
+}
+.result-delta.is-up { color: var(--success); background: color-mix(in srgb, var(--success) 16%, transparent); }
+.result-delta.is-down { color: var(--danger-text); background: color-mix(in srgb, var(--danger) 18%, transparent); }
+.result-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .9rem; }
+.result-actions .btn { flex: 1 1 auto; justify-content: center; }
+.result-note { margin: .55rem 0 0; }
+@keyframes result-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes result-delta-pop {
+  from { opacity: 0; transform: translateY(4px) scale(.92); }
+  to { opacity: 1; transform: none; }
+}
+
+/* The checkmate beat: the mating square and the trapped king glow once, then
+   settle back to quiet squares. Purely decorative, so reduced motion drops it. */
+@keyframes mate-square-glow {
+  0% { box-shadow: inset 0 0 0 4px rgba(255, 214, 102, 0), 0 0 0 rgba(251, 191, 36, 0); }
+  18% { box-shadow: inset 0 0 0 5px rgba(255, 214, 102, .95), 0 0 26px rgba(251, 191, 36, .55); }
+  100% { box-shadow: inset 0 0 0 2px rgba(255, 214, 102, 0), 0 0 0 rgba(251, 191, 36, 0); }
+}
+@keyframes mate-king-glow {
+  0% { box-shadow: inset 0 0 0 0 rgba(255, 92, 92, 0); }
+  20% { box-shadow: inset 0 0 0 4px rgba(255, 92, 92, .95), 0 0 24px rgba(244, 63, 94, .5); }
+  100% { box-shadow: inset 0 0 0 2px rgba(255, 92, 92, 0), 0 0 0 rgba(244, 63, 94, 0); }
+}
 
 .player-bar {
   display: flex; align-items: center; gap: .6rem; padding: .45rem .6rem;
@@ -707,8 +765,18 @@ html[data-theme='light'] .brand-mark { box-shadow: 0 6px 16px rgba(15, 23, 52, .
 .timeline-item { position: relative; margin-bottom: 1rem; }
 .timeline-item::before { content: ''; position: absolute; left: -1.35rem; top: .4rem; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
 
-.modal-backdrop { position: fixed; inset: 0; z-index: 200; background: rgba(3, 7, 14, .72); display: grid; place-items: center; padding: 1rem; }
-.modal { width: min(100%, 620px); max-height: 90vh; overflow-y: auto; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow); padding: 1.5rem; }
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 200; background: rgba(3, 7, 14, .72);
+  display: grid; place-items: center; padding: 1rem;
+  animation: modal-backdrop-in 140ms ease-out both;
+}
+.modal {
+  width: min(100%, 620px); max-height: 90vh; overflow-y: auto; border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow); padding: 1.5rem;
+  animation: modal-in 150ms cubic-bezier(.2, .8, .3, 1) both;
+}
+@keyframes modal-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes modal-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .modal-header { display: flex; justify-content: space-between; align-items: start; gap: 1rem; margin-bottom: 1rem; }
 .auth-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; align-items: center; min-height: 70vh; }
 .auth-card { width: min(100%, 470px); margin-inline: auto; }

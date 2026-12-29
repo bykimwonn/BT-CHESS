@@ -209,6 +209,8 @@ export interface GameSnapshot {
   serverTime: string;
   result: GameResult | null;
   termination: Termination | null;
+  /** Set on a finished, rated game for the requesting player only. */
+  ratingDelta?: number | null;
   lastMove: { from: string; to: string } | null;
   drawOfferBy: string | null;
   inCheck: boolean;

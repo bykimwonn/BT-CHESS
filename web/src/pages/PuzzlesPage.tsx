@@ -7,6 +7,7 @@ import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
 import { ChessBoard } from '../features/chess/ChessBoard';
 import { BoardToolbar, ErrorState } from '../components/PageHeader';
+import { haptic, playSound } from '../lib/sounds';
 
 /**
  * The trainer, modelled on how Lichess runs its puzzles.
@@ -231,6 +232,9 @@ export function PuzzlesPage() {
         setFen(verdict.fen);
         return;
       }
+      // The line is complete: one bright chime, the reward for finding it.
+      playSound('puzzleSuccess');
+      haptic(12);
       if (!user || practice) {
         // Signed out, or a practice retry: nothing is recorded, the line just ends.
         setClosed(true);

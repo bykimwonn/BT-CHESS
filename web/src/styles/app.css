@@ -750,6 +750,7 @@ html[data-theme='light'] .brand-mark { box-shadow: 0 6px 16px rgba(15, 23, 52, .
   .header-signin { min-height: 32px; padding: .3rem .6rem; }
   /* Keep a readable label: a bare icon button gave no clue what it installed. */
   .install-app-button { padding: 0 .5rem; font-size: .75rem; gap: .25rem; }
+  .install-app-button svg { flex: none; }
   .site-main { padding: 1.25rem 0 3rem; }
   .header-inner { flex-wrap: wrap; padding: .6rem 0; }
   .header-actions .btn span.btn-label { display: none; }

@@ -29,7 +29,7 @@ function renderPage(signedIn: boolean) {
         : json({ error: { code: 'unauthorized', message: 'Sign in first' } }, 401);
     }
     if (url.includes('/api/puzzles/me/stats')) return json({ solved: 7, attempted: 12, streak: 3 });
-    if (url.includes('/api/puzzles/next')) return json({ item: puzzle });
+    if (url.includes('/api/puzzles/next')) return json({ item: puzzle, resumed: false, remaining: 400, exhausted: false });
     if (url.includes('/api/users/Solver/profile')) return json({ user: { puzzleRating: 1320, gamesPlayed: 4 } });
     if (url.includes('/api/puzzles')) return json({ items: [puzzle] });
     return json({ items: [] });
@@ -70,7 +70,7 @@ describe('puzzle page polish', () => {
     renderPage(true);
     const stats = await screen.findByTestId('puzzle-stats');
     await waitFor(() => expect(stats.textContent).toContain('Solved'));
-    expect(stats.textContent).toContain('7');
+    await waitFor(() => expect(stats.textContent).toContain('7'));
     expect(stats.textContent).toContain('3');
     expect(stats.textContent).toContain('12');
     // A signed-in player sees their rating, not a sign-in prompt.

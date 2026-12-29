@@ -14,7 +14,10 @@ interface HistoryRow {
   time_control: TimeControl; white_name: string; black_name: string; played_white: boolean; started_at: string;
 }
 
-interface PuzzleRow { id: string; fen: string; rating: number; theme: string }
+interface PuzzleRow {
+  id: string; fen: string; rating: number; theme: string;
+  solverMoves?: number; difficulty?: { key: string; label: string };
+}
 
 /**
  * The signed-in dashboard: a compact greeting, one place to create a game, the
@@ -49,10 +52,12 @@ export function PlayerDashboard() {
     queryFn: () => api<PlatformStatus>('/status'),
     staleTime: 60_000,
   });
+  // The same call the trainer makes, so the card shows the puzzle this player will
+  // actually get next — the one they left unfinished, on any device.
   const puzzle = useQuery({
     queryKey: ['dashboard-puzzle'],
-    queryFn: () => api<{ items: PuzzleRow[] }>('/puzzles'),
-    staleTime: 120_000,
+    queryFn: () => api<{ item: PuzzleRow | null; resumed: boolean; exhausted: boolean }>('/puzzles/next'),
+    staleTime: 60_000,
   });
 
   const activeGame = history.data?.items.find((row) => row.status === 'active');
@@ -119,22 +124,27 @@ export function PlayerDashboard() {
         <section className="card" data-testid="daily-puzzle">
           <div className="card-header">
             <div>
-              <h2 className="card-title">Daily puzzle</h2>
-              <p className="card-subtitle">One position, one idea.</p>
+              <h2 className="card-title">{puzzle.data?.resumed ? 'Finish your puzzle' : 'Your next puzzle'}</h2>
+              <p className="card-subtitle">{puzzle.data?.resumed ? 'Where you stopped last time.' : 'Picked for your puzzle rating.'}</p>
             </div>
             <Link className="btn btn-sm btn-pill" to="/puzzles"><Icon name="puzzle" size={14} /> All puzzles</Link>
           </div>
-          {puzzle.data?.items[0] ? (
+          {puzzle.data?.item ? (
             <>
               <div className="dashboard-board">
-                <ChessBoard fen={puzzle.data.items[0].fen} showCaption={false} />
+                <ChessBoard fen={puzzle.data.item.fen} showCaption={false} />
               </div>
               <div className="row-between" style={{ marginTop: '.5rem' }}>
-                <span className="tiny muted">{puzzle.data.items[0].theme} · rating {puzzle.data.items[0].rating}</span>
+                <span className="tiny muted">
+                  {puzzle.data.item.difficulty?.label ?? puzzle.data.item.theme} · rated {puzzle.data.item.rating}
+                  {puzzle.data.item.solverMoves ? ` · ${puzzle.data.item.solverMoves} move${puzzle.data.item.solverMoves === 1 ? '' : 's'}` : ''}
+                </span>
                 <Link className="btn btn-sm btn-primary" to="/puzzles">Solve now</Link>
               </div>
             </>
-          ) : <p className="small muted" style={{ margin: 0 }}>Loading a position…</p>}
+          ) : <p className="small muted" style={{ margin: 0 }}>
+            {puzzle.data?.exhausted ? 'You have tried every puzzle — new ones are on the way.' : 'Loading a position…'}
+          </p>}
         </section>
       </div>
 

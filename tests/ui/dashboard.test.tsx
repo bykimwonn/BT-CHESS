@@ -89,6 +89,15 @@ describe('signed-in dashboard', () => {
           { id: 'g5', status: 'finished', result: 'white', outcome: 'win', time_control: BLITZ, white_name: 'tariro', black_name: 'zoe', played_white: true, started_at: new Date().toISOString() },
         ] });
       }
+      if (url.includes('/api/puzzles/next')) {
+        return json({
+          item: {
+            id: 'p1', fen: 'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4',
+            rating: 1420, theme: 'fork', solverMoves: 2, difficulty: { key: 'intermediate', label: 'Intermediate' },
+          },
+          resumed: false, exhausted: false, remaining: 42,
+        });
+      }
       if (url.includes('/api/puzzles')) {
         return json({ items: [{ id: 'p1', fen: 'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4', rating: 1420, theme: 'fork' }] });
       }
@@ -187,6 +196,9 @@ describe('signed-in dashboard', () => {
     await waitFor(() => expect(screen.getByTestId('daily-puzzle')).toBeTruthy());
     const panel = screen.getByTestId('daily-puzzle');
     await waitFor(() => expect(within(panel).getByRole('link', { name: /Solve now/i })).toBeTruthy());
-    expect(within(panel).getByText(/fork · rating 1420/)).toBeTruthy();
+    // The dashboard card shows the puzzle the trainer will serve — difficulty,
+    // rating and the number of moves to find, not a raw theme key.
+    expect(within(panel).getByText(/Intermediate · rated 1420 · 2 moves/)).toBeTruthy();
+    expect(within(panel).getByText('Your next puzzle')).toBeTruthy();
   });
 });

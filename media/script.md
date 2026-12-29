@@ -12,7 +12,7 @@ delivered over 40.3 seconds with short pauses between beats.
 | 05 | 0:21–0:24 | The pot settles into your wallet | "Win, and the pot settles straight into your wallet." |
 | 06 | 0:24–0:30 | Cash out to EcoCash or InnBucks / Every cent is on the ledger | "Cash out to EcoCash or InnBucks. Every cent is on your ledger." |
 | 07–09 | 0:30–0:32 | Reviewed. Rated. Drilled. | "So what you're stacking is your chess." |
-| 10 | 0:32–0:40 | *(end card, no caption)* | "UniChess. Every move accounted for. Built in Zimbabwe by Bongani Tshuma." |
+| 10 | 0:32–0:40 | *(end card, no caption)* | "UniChess. Every move accounted for. Built in Zimbabwe by BT Software Solutions, founded by Bongani Tshuma." |
 
 ## Full read (as one block)
 
@@ -31,14 +31,14 @@ Cash out to EcoCash or InnBucks. Every cent is on your ledger.
 
 So what you're stacking is your chess.
 
-UniChess. Every move accounted for. Built in Zimbabwe by Bongani Tshuma.
+UniChess. Every move accounted for. Built in Zimbabwe by BT Software Solutions, founded by Bongani Tshuma.
 
 ## End card copy
 
 > **UniChess**
 > Every move accounted for
-> Built in Zimbabwe by **Bongani Tshuma**
-> BT Software Solutions
+> Built in Zimbabwe by **BT Software Solutions**
+> founded by Bongani Tshuma
 > *Demo build · figures illustrative*
 
 ## Notes

@@ -389,7 +389,7 @@ async function main() {
       <h1>UniChess</h1>
       <div class="tag">Every move accounted for</div>
       <div class="rule"></div>
-      <div class="credit">Built in Zimbabwe by<br><b>Bongani Tshuma</b><br><span style="color:#9aa3cc">BT Software Solutions</span></div>
+      <div class="credit">Built in Zimbabwe by<br><b>BT Software Solutions</b><br><span style="color:#9aa3cc">founded by Bongani Tshuma</span></div>
       <div class="fine">Demo build · figures illustrative</div>
     </div></body></html>`);
     await page.waitForTimeout(1200);

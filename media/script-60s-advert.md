@@ -13,7 +13,7 @@ the master cut.
 | 03 | 0:14–0:27 | Same entry. Escrow. Ledger. | "UniChess writes it down. You both put in the same entry. It sits in escrow, not in anyone's pocket. The winner takes the purse. The fee is on screen before you sit down. Every cent is on a ledger you can open." |
 | 04 | 0:27–0:38 | Cheating doesn't get paid | "And cheating doesn't get paid. Every finished game is screened automatically — how engine-like your moves are for your rating, your timing, the lot. Money leaves escrow only when the result is clean." |
 | 05 | 0:38–0:47 | Same chess. Your real rating. | "Same chess: same rules, your real rating, puzzles, free games all day. The only difference is this board pays." |
-| 06 | 0:47–0:56 | Built in Zimbabwe · EcoCash · InnBucks | "Built in Zimbabwe by Bongani Tshuma and BT Software Solutions. Sign up on the web, play in seconds, cash out to EcoCash or InnBucks." |
+| 06 | 0:47–0:56 | Built in Zimbabwe · EcoCash · InnBucks | "UniChess is built in Zimbabwe by BT Software Solutions, founded by Bongani Tshuma. Sign up on the web, play in seconds, cash out to EcoCash or InnBucks." |
 | 07 | 0:56–1:00 | **UniChess. Play for something.** | "UniChess. Play for something." |
 
 ## Full read
@@ -34,8 +34,8 @@ escrow only when the result is clean.
 Same chess: same rules, your real rating, puzzles, free games all day. The only
 difference is this board pays.
 
-Built in Zimbabwe by Bongani Tshuma and BT Software Solutions. Sign up on the web,
-play in seconds, cash out to EcoCash or InnBucks.
+UniChess is built in Zimbabwe by BT Software Solutions, founded by Bongani Tshuma.
+Sign up on the web, play in seconds, cash out to EcoCash or InnBucks.
 
 UniChess. Play for something.
 

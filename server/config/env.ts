@@ -128,6 +128,15 @@ export const env = {
   cashAgentsEnabled: bool(process.env.CASH_AGENTS_ENABLED),
   mobileMoneyManualEnabled: bool(process.env.MOBILE_MONEY_MANUAL_ENABLED, true),
   mobileMoneyOperatorNumber: (process.env.MOBILE_MONEY_OPERATOR_NUMBER ?? '+263776544035').trim(),
+  // One operator identity per provider: EcoCash and InnBucks are different
+  // wallets, so a player must be told which number to send to for each.
+  mobileMoneyOperatorName: (process.env.MOBILE_MONEY_OPERATOR_NAME ?? 'Bongani Tshuma').trim(),
+  mobileMoneyInnBucksOperatorNumber: (process.env.MOBILE_MONEY_INNBUCKS_OPERATOR_NUMBER ?? '+263783291237').trim(),
+  mobileMoneyInnBucksOperatorName: (process.env.MOBILE_MONEY_INNBUCKS_OPERATOR_NAME ?? 'Bongani Tshuma').trim(),
+  // Free-tier payouts (EcoCash at or below $5) may not be used to split a larger
+  // payout to dodge the fee. After this many free-band payouts per provider in a
+  // rolling 24 hours, the standard band is applied. 0 disables the cap.
+  mobileMoneyFreeTierDailyCap: int(process.env.MOBILE_MONEY_FREE_TIER_DAILY_CAP, 3),
   mobileMoneyApprovalWindowHours: int(process.env.MOBILE_MONEY_APPROVAL_WINDOW_HOURS, 24),
   mobileMoneyPayoutWindowHours: int(process.env.MOBILE_MONEY_PAYOUT_WINDOW_HOURS, 48),
   engineMaxConcurrent: int(process.env.ENGINE_MAX_CONCURRENT, 2),

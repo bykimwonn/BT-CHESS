@@ -135,6 +135,59 @@ export interface WalletView {
   source: 'ledger';
 }
 
+/** The two manual mobile-money providers the operator pays out from. */
+export type PayoutProvider = 'ecocash' | 'innbucks';
+
+/** One operator identity per provider: deposits go here, payouts come from here. */
+export interface OperatorProviderDetails {
+  operatorName: string;
+  operatorNumber: string;
+}
+
+/** What the deposit screen shows; both providers are always present. */
+export type OperatorProviders = Record<PayoutProvider, OperatorProviderDetails>;
+
+/**
+ * One editable band of a provider's published payout tariff. Amounts are whole
+ * USD cents; rates are basis points (100 bps = 1%). `bufferCents` absorbs a
+ * provider minimum/rounding fee without floating-point arithmetic.
+ */
+export interface PayoutFeeRuleView {
+  id: string;
+  provider: PayoutProvider;
+  minCents: number;
+  maxCents: number;
+  providerFeeBps: number;
+  imttBps: number;
+  bufferCents: number;
+  active: boolean;
+  updatedAt: string;
+}
+
+/**
+ * A server-computed payout quote. `netSendCents` is what the operator must send
+ * from their own wallet, `feeCents` is what the provider and ZIMRA keep, and
+ * the two always add up to `requestedCents` exactly.
+ */
+export interface PayoutQuoteView {
+  provider: PayoutProvider;
+  ruleId: string | null;
+  requestedCents: number;
+  netSendCents: number;
+  feeCents: number;
+  providerFeeBps: number;
+  imttBps: number;
+  bufferCents: number;
+  effectiveBps: number;
+  isFreeTier: boolean;
+  /** True when the player has used today's free-tier allowance. */
+  freeTierExhausted: boolean;
+  /** Free-tier sends left in the rolling 24 hours, or null when no cap applies. */
+  freeTierRemaining: number | null;
+  minCents: number;
+  maxCents: number;
+}
+
 export interface GameSnapshot {
   id: string;
   version: number;

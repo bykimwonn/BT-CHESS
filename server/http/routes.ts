@@ -113,6 +113,26 @@ const manualWithdrawalSchema = mobileMoneyProfileSchema.extend({
   confirmed: z.literal(true),
 });
 const manualReviewSchema = z.object({ confirm: z.literal(true), reason: z.string().trim().min(8).max(500) });
+const operatorProfileSchema = z.object({
+  operatorName: z.string().trim().min(2).max(120),
+  operatorNumber: z.string().regex(/^\+2637\d{8}$/),
+});
+// `providers` is optional so older admin clients that only send the single
+// EcoCash pair keep working; the server then reuses the stored InnBucks pair.
+const operatorSettingsSchema = z.object({
+  operatorName: z.string().trim().min(2).max(120),
+  operatorNumber: z.string().regex(/^\+2637\d{8}$/),
+  supportPhone: z.string().trim().min(7).max(30),
+  supportEmail: z.string().email().max(254),
+  depositNotice: z.string().trim().min(5).max(160),
+  withdrawalNotice: z.string().trim().min(5).max(160),
+  providers: z.object({ ecocash: operatorProfileSchema, innbucks: operatorProfileSchema }).optional(),
+});
+const payoutFeeRuleSchema = z.object({
+  providerFeeBps: z.number().int().min(0).max(10_000),
+  imttBps: z.number().int().min(0).max(10_000),
+  bufferCents: z.number().int().min(0).max(100_000),
+});
 
 export function createApiRouter(ctx: AppContext): Router {
   const router = Router();
@@ -231,6 +251,15 @@ export function createApiRouter(ctx: AppContext): Router {
     res.json({ providers: ctx.payments.health(), docs: ctx.payments.docs() });
   }));
   router.get('/payments/manual-mobile-money/config', wrap(async (_req, res) => res.json(await ctx.manualMoney.publicConfig())));
+  // Payout pricing is public (it is a published tariff), but the free-tier
+  // allowance is per player, so a signed-in caller gets their own remaining count.
+  router.get('/payments/manual-mobile-money/payout-quote', wrap(async (req, res) => {
+    const provider = z.enum(['ecocash', 'innbucks']).parse(String(req.query.provider ?? 'ecocash'));
+    const amountCents = intParam(req.query.amountCents, 0, 10_000_000);
+    const session = await findSession(db, req.headers).catch(() => null);
+    res.setHeader('cache-control', 'no-store');
+    res.json(await ctx.manualMoney.payoutQuote(provider, amountCents, { userId: session?.id }));
+  }));
 
   router.get('/leaderboard', wrap(async (req, res) => {
     const rows = await ctx.games.leaderboard(intParam(req.query.limit, 50, 100));
@@ -1252,9 +1281,23 @@ export function createApiRouter(ctx: AppContext): Router {
   router.get('/admin/settlements', adminRoute, wrap(async (req, res) => res.json({ items: await ctx.admin.settlements(intParam(req.query.limit, 100, 500)) })));
   router.get('/admin/mobile-money/settings', adminRoute, wrap(async (_req,res)=>res.json(await ctx.manualMoney.publicConfig())));
   router.put('/admin/mobile-money/settings', adminRoute, wrap(async (req,res)=>{
-    const details=z.object({operatorName:z.string().trim().min(2).max(120),operatorNumber:z.string().regex(/^\+2637\d{8}$/),supportPhone:z.string().trim().min(7).max(30),supportEmail:z.string().email().max(254),depositNotice:z.string().trim().min(5).max(160),withdrawalNotice:z.string().trim().min(5).max(160)}).parse(req.body);
-    await ctx.manualMoney.updateOperatorDetails(user(req).id,details);
+    const details=operatorSettingsSchema.parse(req.body);
+    const current=await ctx.manualMoney.providerDetails();
+    await ctx.manualMoney.updateOperatorDetails(user(req).id,{
+      ...details,
+      providers: details.providers ?? {
+        ecocash: { operatorName: details.operatorName, operatorNumber: details.operatorNumber },
+        innbucks: current.innbucks,
+      },
+    });
     res.json(await ctx.manualMoney.publicConfig());
+  }));
+  // Payout fee bands are editable so a published tariff change (for example the
+  // IMTT cut to 1.75% on 1 January 2027) needs no redeploy.
+  router.get('/admin/payout-fee-rules', adminRoute, wrap(async (_req,res)=>res.json(await ctx.manualMoney.feeRules())));
+  router.put('/admin/payout-fee-rules/:id', adminRoute, wrap(async (req,res)=>{
+    const input=payoutFeeRuleSchema.parse(req.body);
+    res.json(await ctx.manualMoney.updatePayoutFeeRule(user(req).id, z.string().uuid().parse(req.params.id), input));
   }));
   router.get('/admin/mobile-money/queue', adminRoute, wrap(async (req, res) => {
     const search = typeof req.query.search === 'string' ? req.query.search : '';

@@ -2,11 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { formatMoney, type PlatformStatus } from '@shared/contracts';
+import { formatMoney, type PayoutFeeRuleView, type PlatformStatus } from '@shared/contracts';
 import { api, errorMessage, type ApiOptions } from '../lib/api';
 import { useToast } from '../app/ToastProvider';
 import { useAuth } from '../app/AuthProvider';
 import { AdminDevicesCard } from '../components/AdminDevices';
+import { PayoutInstruction, type PendingPayout } from '../components/AdminPayoutCard';
 import { CommissionCard, ReconciliationCard, SystemHealthCard } from '../components/AdminSystemCards';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
@@ -17,6 +18,23 @@ const TOOL_TABS: Array<{ id: Tab; label: string }> = [{ id: 'games', label: 'Gam
 
 /** Agent codes are letters and digits only, always upper case. */
 function agentCodeDraft(value: string): string { return value.replace(/[^A-Za-z0-9]/g, '').toUpperCase(); }
+
+interface OperatorProfileDraft { operatorName: string; operatorNumber: string }
+interface OperatorSettingsState {
+  operatorName: string;
+  operatorNumber: string;
+  supportPhone: string;
+  supportEmail: string;
+  depositNotice: string;
+  withdrawalNotice: string;
+  providers: { ecocash: OperatorProfileDraft; innbucks: OperatorProfileDraft };
+}
+interface OperatorSettingsResponse {
+  operatorName?: string; operatorNumber?: string; supportPhone?: string; supportEmail?: string;
+  depositNotice?: string; withdrawalNotice?: string;
+  providers?: { ecocash?: Partial<OperatorProfileDraft>; innbucks?: Partial<OperatorProfileDraft> };
+  freeTierDailyCap?: number;
+}
 
 export function AdminPage() {
   const toast = useToast();
@@ -40,7 +58,11 @@ export function AdminPage() {
   const [remitForm, setRemitForm] = useState<{ agentId: string; amount: string; reference: string } | null>(null);
   const [tellerCode, setTellerCode] = useState('');
   const [adminPasswordDraft, setAdminPasswordDraft] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
-  const [operatorDetails,setOperatorDetails]=useState({operatorName:'',operatorNumber:'',supportPhone:'',supportEmail:'',depositNotice:'',withdrawalNotice:''});
+  const [operatorDetails,setOperatorDetails]=useState<OperatorSettingsState>({
+    operatorName:'',operatorNumber:'',supportPhone:'',supportEmail:'',depositNotice:'',withdrawalNotice:'',
+    providers:{ecocash:{operatorName:'',operatorNumber:''},innbucks:{operatorName:'',operatorNumber:''}},
+  });
+  const [feeDraft,setFeeDraft]=useState<Record<string,{providerFeeBps:string;imttBps:string;bufferCents:string}>>({});
 
   const adminReady = true;
   // One server flag decides whether any age/identity-provider surface exists.
@@ -92,8 +114,27 @@ export function AdminPage() {
   const deposits = useQuery({ queryKey: ['admin', 'deposits', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/deposits'), enabled: adminReady && tab === 'providers' });
   const withdrawals = useQuery({ queryKey: ['admin', 'withdrawals', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/withdrawals'), enabled: adminReady && tab === 'providers' });
   const mobileMoneyQueue = useQuery({queryKey:['admin','mobile-money',search,adminReady],queryFn:()=>adminApi<{deposits:Array<Record<string,any>>;withdrawals:Array<Record<string,any>>}>(`/admin/mobile-money/queue?search=${encodeURIComponent(search)}`),enabled:adminReady&&['deposits','withdrawals','settings'].includes(tab)});
-  const mobileMoneySettings=useQuery({queryKey:['admin','mobile-money-settings',adminReady],queryFn:()=>adminApi<typeof operatorDetails>('/admin/mobile-money/settings'),enabled:adminReady&&['deposits','withdrawals','settings'].includes(tab)});
-  useEffect(()=>{if(mobileMoneySettings.data)setOperatorDetails(mobileMoneySettings.data);},[mobileMoneySettings.data]);
+  const mobileMoneySettings=useQuery({queryKey:['admin','mobile-money-settings',adminReady],queryFn:()=>adminApi<OperatorSettingsResponse>('/admin/mobile-money/settings'),enabled:adminReady&&['deposits','withdrawals','settings'].includes(tab)});
+  useEffect(()=>{
+    const data=mobileMoneySettings.data;
+    if(!data)return;
+    setOperatorDetails({
+      operatorName:data.operatorName??'',operatorNumber:data.operatorNumber??'',
+      supportPhone:data.supportPhone??'',supportEmail:data.supportEmail??'',
+      depositNotice:data.depositNotice??'',withdrawalNotice:data.withdrawalNotice??'',
+      providers:{
+        ecocash:{operatorName:data.providers?.ecocash?.operatorName??data.operatorName??'',operatorNumber:data.providers?.ecocash?.operatorNumber??data.operatorNumber??''},
+        innbucks:{operatorName:data.providers?.innbucks?.operatorName??'',operatorNumber:data.providers?.innbucks?.operatorNumber??''},
+      },
+    });
+  },[mobileMoneySettings.data]);
+  const payoutFeeRules=useQuery({queryKey:['admin','payout-fee-rules',adminReady],queryFn:()=>adminApi<{items:PayoutFeeRuleView[];freeTierDailyCap:number}>('/admin/payout-fee-rules'),enabled:adminReady&&tab==='settings'});
+  useEffect(()=>{
+    if(!payoutFeeRules.data)return;
+    setFeeDraft(Object.fromEntries(payoutFeeRules.data.items.map((rule)=>[rule.id,{
+      providerFeeBps:String(rule.providerFeeBps),imttBps:String(rule.imttBps),bufferCents:String(rule.bufferCents),
+    }])));
+  },[payoutFeeRules.data]);
   const providerEvents = useQuery({ queryKey: ['admin', 'provider-events', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/provider-events'), enabled: adminReady && tab === 'providers' });
   const emailStatus = useQuery({ queryKey: ['admin', 'email', adminReady], queryFn: () => adminApi<Record<string, any>>('/admin/email'), enabled: adminReady && tab === 'providers' });
   const cashAgents = useQuery({ queryKey: ['admin', 'cash-agents', adminReady], queryFn: () => adminApi<{ items: Array<Record<string, any>> }>('/admin/cash-agents'), enabled: adminReady && tab === 'agents' });
@@ -304,7 +345,103 @@ export function AdminPage() {
       </div>}
 
       {adminReady && ['deposits', 'withdrawals', 'settings'].includes(tab) && <div className="stack">
-        {tab === 'settings' && <section className="card"><h2 className="card-title">Operator Payment Details</h2><p className="card-subtitle">Saved immediately and shown to players without redeploying.</p><form className="grid-2" onSubmit={e=>{e.preventDefault();setBusy(true);void adminApi('/admin/mobile-money/settings',{method:'PUT',body:operatorDetails}).then(()=>{toast.success('Operator details saved');void queryClient.invalidateQueries({queryKey:['admin','mobile-money-settings']});void queryClient.invalidateQueries({queryKey:['manual-mobile-money-config']});}).catch(err=>toast.error('Could not save details',errorMessage(err))).finally(()=>setBusy(false));}}>{([['operatorName','Operator name'],['operatorNumber','EcoCash / InnBucks number'],['supportPhone','Contact phone'],['supportEmail','Support email'],['depositNotice','Deposit window notice'],['withdrawalNotice','Withdrawal window notice']] as const).map(([key,label])=><label className="field" key={key}><span className="field-label">{label} *</span><input className="input" required value={operatorDetails[key]} onChange={e=>setOperatorDetails(v=>({...v,[key]:e.target.value}))}/></label>)}<button className="btn btn-primary" disabled={busy}>Save operator details</button></form></section>}
+        {tab === 'settings' && <section className="card">
+          <h2 className="card-title">Operator payment details</h2>
+          <p className="card-subtitle">EcoCash and InnBucks are separate wallets. Each number is published to players on the matching deposit screen, saved immediately and shown without redeploying.</p>
+          <form onSubmit={(event)=>{
+            event.preventDefault();
+            setBusy(true);
+            const body = {
+              ...operatorDetails,
+              operatorName: operatorDetails.providers.ecocash.operatorName,
+              operatorNumber: operatorDetails.providers.ecocash.operatorNumber,
+            };
+            void adminApi('/admin/mobile-money/settings',{method:'PUT',body})
+              .then(()=>{toast.success('Operator details saved');void queryClient.invalidateQueries({queryKey:['admin','mobile-money-settings']});void queryClient.invalidateQueries({queryKey:['manual-mobile-money-config']});})
+              .catch(err=>toast.error('Could not save details',errorMessage(err)))
+              .finally(()=>setBusy(false));
+          }}>
+            <div className="grid-2">
+              {(['ecocash','innbucks'] as const).map((provider)=>(
+                <fieldset className="operator-account" key={provider}>
+                  <legend className="field-label">{provider === 'ecocash' ? 'EcoCash account' : 'InnBucks account'}</legend>
+                  <label className="field"><span className="field-label">Account name *</span>
+                    <input className="input" required value={operatorDetails.providers[provider].operatorName}
+                      aria-label={`${provider === 'ecocash' ? 'EcoCash' : 'InnBucks'} operator name`}
+                      onChange={e=>setOperatorDetails(v=>({...v,providers:{...v.providers,[provider]:{...v.providers[provider],operatorName:e.target.value}}}))}/>
+                  </label>
+                  <label className="field"><span className="field-label">Mobile number (+2637XXXXXXXX) *</span>
+                    <input className="input mono" required pattern="\+2637[0-9]{8}" value={operatorDetails.providers[provider].operatorNumber}
+                      aria-label={`${provider === 'ecocash' ? 'EcoCash' : 'InnBucks'} operator number`}
+                      onChange={e=>setOperatorDetails(v=>({...v,providers:{...v.providers,[provider]:{...v.providers[provider],operatorNumber:e.target.value}}}))}/>
+                  </label>
+                </fieldset>
+              ))}
+            </div>
+            <div className="grid-2" style={{ marginTop: '.75rem' }}>
+              {([
+                ['supportPhone','Contact phone'],
+                ['supportEmail','Support email'],
+                ['depositNotice','Deposit window notice'],
+                ['withdrawalNotice','Withdrawal window notice'],
+              ] as const).map(([key,label])=>(
+                <label className="field" key={key}><span className="field-label">{label} *</span>
+                  <input className="input" required value={operatorDetails[key]} onChange={e=>setOperatorDetails(v=>({...v,[key]:e.target.value}))}/>
+                </label>
+              ))}
+            </div>
+            <button className="btn btn-primary" disabled={busy} style={{ marginTop: '.75rem' }}>Save operator details</button>
+          </form>
+        </section>}
+        {tab === 'settings' && <section className="card" data-testid="payout-fee-editor">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Payout fee bands</h2>
+              <p className="card-subtitle">
+                What the provider charges to send, plus IMTT, per payout band. Basis points: 130 = 1.30%.
+                {payoutFeeRules.data ? ` Free-tier allowance: ${payoutFeeRules.data.freeTierDailyCap} send${payoutFeeRules.data.freeTierDailyCap === 1 ? '' : 's'} per player per day.` : ''}
+              </p>
+            </div>
+            <span className="pill">Editable · no redeploy</span>
+          </div>
+          <p className="tiny muted" style={{ marginTop: 0 }}>
+            A published change (for example the USD IMTT cut from 2.00% to 1.75% on 1 January 2027) is a one-field edit here.
+            Requests already in the queue keep the figures they were quoted.
+          </p>
+          {payoutFeeRules.error && <ErrorState message={errorMessage(payoutFeeRules.error)} retry={()=>void payoutFeeRules.refetch()} />}
+          <div className="table-wrap"><table className="table fee-rule-table"><thead><tr><th>Provider</th><th>Band</th><th>Provider fee (bps)</th><th>IMTT (bps)</th><th>Buffer (¢)</th><th>Effective</th><th /></tr></thead>
+            <tbody>{payoutFeeRules.data?.items.map((rule)=>{
+              const draft = feeDraft[rule.id] ?? { providerFeeBps:String(rule.providerFeeBps), imttBps:String(rule.imttBps), bufferCents:String(rule.bufferCents) };
+              const effective = (Number(draft.providerFeeBps)||0) + (Number(draft.imttBps)||0);
+              return <tr key={rule.id}>
+                <td>{rule.provider === 'ecocash' ? 'EcoCash' : 'InnBucks'}</td>
+                <td className="mono">{formatMoney(rule.minCents)} – {formatMoney(rule.maxCents)}</td>
+                {(['providerFeeBps','imttBps','bufferCents'] as const).map((field)=>(
+                  <td key={field}>
+                    <input className="input fee-rule-input" type="number" min={0} max={field === 'bufferCents' ? 100000 : 10000} step={1}
+                      aria-label={`${rule.provider} ${field} for ${formatMoney(rule.minCents)} band`}
+                      value={draft[field]}
+                      onChange={e=>setFeeDraft(v=>({...v,[rule.id]:{...draft,[field]:e.target.value}}))}/>
+                  </td>
+                ))}
+                <td className="mono">{(effective/100).toFixed(2)}%</td>
+                <td>
+                  <button className="btn btn-sm" disabled={busy} onClick={()=>{
+                    setBusy(true);
+                    void adminApi(`/admin/payout-fee-rules/${rule.id}`,{method:'PUT',body:{
+                      providerFeeBps:Number(draft.providerFeeBps),
+                      imttBps:Number(draft.imttBps),
+                      bufferCents:Number(draft.bufferCents),
+                    }}).then(()=>{
+                      toast.success('Fee band saved','New quotes use the updated rate; queued payouts keep their snapshot.');
+                      void queryClient.invalidateQueries({queryKey:['admin','payout-fee-rules']});
+                      void queryClient.invalidateQueries({queryKey:['manual-mobile-money-config']});
+                    }).catch(err=>toast.error('Could not save the fee band',errorMessage(err))).finally(()=>setBusy(false));
+                  }}>Save</button>
+                </td>
+              </tr>;
+            })}</tbody></table></div>
+        </section>}
         {tab === 'settings' && <AdminDevicesCard adminApi={adminApi} />}
         {tab === 'settings' && <section className="card"><h2 className="card-title">Administrator security</h2><p className="small muted">Sign in with your password and verified email. Sensitive changes also require a registered device — manage those above.</p><form className="grid-2" onSubmit={(event) => { event.preventDefault(); if (adminPasswordDraft.newPassword !== adminPasswordDraft.confirmPassword) { toast.error('Passwords do not match'); return; } void adminApi('/auth/change-password', { method: 'POST', body: { currentPassword: adminPasswordDraft.currentPassword, newPassword: adminPasswordDraft.newPassword } }).then(() => { toast.success('Password changed', 'Please sign in again with the new password.'); setAdminPasswordDraft({ currentPassword: '', newPassword: '', confirmPassword: '' }); }).catch((error) => toast.error('Password change failed', errorMessage(error))); }}><label className="field"><span className="field-label">Current password</span><input className="input" type="password" autoComplete="current-password" required value={adminPasswordDraft.currentPassword} onChange={(e) => setAdminPasswordDraft({ ...adminPasswordDraft, currentPassword: e.target.value })} /></label><label className="field"><span className="field-label">New password</span><input className="input" type="password" autoComplete="new-password" minLength={12} required value={adminPasswordDraft.newPassword} onChange={(e) => setAdminPasswordDraft({ ...adminPasswordDraft, newPassword: e.target.value })} /></label><label className="field"><span className="field-label">Confirm new password</span><input className="input" type="password" autoComplete="new-password" required value={adminPasswordDraft.confirmPassword} onChange={(e) => setAdminPasswordDraft({ ...adminPasswordDraft, confirmPassword: e.target.value })} /></label><button className="btn btn-primary" disabled={!adminPasswordDraft.currentPassword || adminPasswordDraft.newPassword.length < 12}>Change password with passkey approval</button></form></section>}
         {tab !== 'settings' && <section className="card"><div className="card-header"><div><h2 className="card-title">{tab === 'deposits' ? 'Deposit approvals' : 'Withdrawal approvals'}</h2><p className="card-subtitle">Verify external receipts/payouts before approving. Every decision is locked, journaled and audited.</p></div><span className="pill">{tab === 'deposits' ? (mobileMoneyQueue.data?.deposits.length ?? 0) : (mobileMoneyQueue.data?.withdrawals.length ?? 0)} pending</span></div>
@@ -315,6 +452,48 @@ export function AdminPage() {
             {mobileMoneyQueue.data?.deposits.map(row=><tr key={String(row.id)}><td>@{String(row.username)}</td><td>{String(row.legal_name)}</td><td className="mono">{String(row.mobile_money_number)}</td><td>{String(row.provider)}</td><td>{formatMoney(Number(row.amount_cents))}</td><td><button className="btn btn-sm" onClick={()=>void navigator.clipboard.writeText(String(row.approval_code))}>{String(row.approval_code)} · Copy</button></td><td>{new Date(String(row.created_at)).toLocaleString()}</td><td className="row-wrap">{ownRequest(row) ? <span className="tiny muted" data-testid="own-request">Your own request — a second administrator must review it.</span> : <><button className="btn btn-sm btn-primary" disabled={busy||approvalLocked} title={approvalLocked?approvalHint:''} onClick={()=>void action(`/admin/deposits/${String(row.id)}/approve`)}>Approve</button><button className="btn btn-sm" disabled={busy||approvalLocked} title={approvalLocked?approvalHint:''} onClick={()=>void action(`/admin/deposits/${String(row.id)}/reject`)}>Reject</button></>}</td></tr>)}
             {!mobileMoneyQueue.data?.deposits.length&&<tr><td colSpan={8} className="muted">No pending deposits.</td></tr>}
           </tbody></table></div></>}
+          {tab === 'withdrawals' && <><h3>Withdrawal requests</h3>
+          <label className="field" style={{ maxWidth: 420 }}>
+            <span className="field-label">Payout confirmation code (from your EcoCash / InnBucks receipt)</span>
+            <input className="input" value={payoutCode} onChange={e=>setPayoutCode(e.target.value)} placeholder="e.g. PP261228.1420.C48219" maxLength={80} />
+            <span className="field-hint">Send the money from your own EcoCash/InnBucks app first, then record the code the provider gave you. The player sees it against their payout and can match it to their SMS.</span>
+          </label>
+          <div className="payout-cards">
+            {mobileMoneyQueue.data?.withdrawals.map((row)=>{
+              const payout: PendingPayout = {
+                id: String(row.id), username: row.username === undefined ? undefined : String(row.username),
+                legal_name: String(row.legal_name), mobile_money_number: String(row.mobile_money_number),
+                provider: String(row.provider), amount_cents: Number(row.amount_cents),
+                net_send_cents: row.net_send_cents === undefined || row.net_send_cents === null ? null : Number(row.net_send_cents),
+                fee_cents: row.fee_cents === undefined || row.fee_cents === null ? null : Number(row.fee_cents),
+                payout_reference: String(row.payout_reference), created_at: String(row.created_at),
+              };
+              return <article className="card payout-card" key={payout.id} data-testid="pending-payout">
+                <div className="card-header">
+                  <div>
+                    <h3 className="card-title">@{payout.username ?? 'player'} · {payout.provider === 'ecocash' ? 'EcoCash' : 'InnBucks'}</h3>
+                    <p className="card-subtitle">Requested {new Date(payout.created_at).toLocaleString()}</p>
+                  </div>
+                  <span className="pill">{formatMoney(payout.amount_cents)} from wallet</span>
+                </div>
+                <PayoutInstruction payout={payout} onCopy={(value,label)=>{
+                  void navigator.clipboard.writeText(value).then(()=>toast.success(label ?? 'Copied')).catch(()=>toast.error('Could not copy','Copy it manually.'));
+                }} />
+                <div className="row-wrap" style={{ marginTop: '.6rem' }}>
+                  {ownRequest(row)
+                    ? <span className="tiny muted" data-testid="own-request">Your own payout — a second administrator must review it.</span>
+                    : <>
+                        <button className="btn btn-sm btn-primary" disabled={busy||approvalLocked||payoutCode.trim().length<4}
+                          title={approvalLocked?approvalHint:payoutCode.trim().length<4?'Record the payout confirmation code above first.':''}
+                          onClick={()=>void action(`/admin/withdrawals/${payout.id}/mark-paid`,{payoutCode:payoutCode.trim()})}>Mark paid</button>
+                        <button className="btn btn-sm" disabled={busy||approvalLocked} title={approvalLocked?approvalHint:''}
+                          onClick={()=>void action(`/admin/withdrawals/${payout.id}/reject`)}>Reject</button>
+                      </>}
+                </div>
+              </article>;
+            })}
+            {!mobileMoneyQueue.data?.withdrawals.length&&<p className="muted small">No pending payouts.</p>}
+          </div></>}
           {tab === 'withdrawals' && <><h3>Withdrawal requests</h3>
           <label className="field" style={{ maxWidth: 420 }}>
             <span className="field-label">Payout confirmation code (from your EcoCash / InnBucks receipt)</span>

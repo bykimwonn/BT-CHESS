@@ -27,6 +27,36 @@ interface AuthValue {
 
 const AuthContext = createContext<AuthValue | null>(null);
 
+/**
+ * How long the boot session lookup waits before it gives up on one attempt, and
+ * how many attempts it makes. The API is a free Render instance that sleeps:
+ * the first request after a quiet spell can take half a minute to come back, and
+ * a single failed attempt used to look exactly like being signed out.
+ */
+const SESSION_ATTEMPT_TIMEOUT_MS = 12_000;
+const SESSION_ATTEMPTS = 4;
+const RETRY_DELAYS_MS = [1_200, 2_500, 5_000];
+
+const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+
+/** The session, retrying only the failures a sleeping server produces. */
+async function fetchSession(): Promise<SessionResponse> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < SESSION_ATTEMPTS; attempt += 1) {
+    if (attempt > 0) await wait(RETRY_DELAYS_MS[Math.min(attempt - 1, RETRY_DELAYS_MS.length - 1)]);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), SESSION_ATTEMPT_TIMEOUT_MS);
+    try {
+      return await api<SessionResponse>('/auth/session', { signal: controller.signal });
+    } catch (error) {
+      lastError = error;
+      // A 401/403 is a real answer about this session: retrying cannot change it.
+      if (error instanceof ApiError && error.status < 500) throw error;
+    } finally { window.clearTimeout(timer); }
+  }
+  throw lastError ?? new Error('The server did not answer');
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [user, setUser] = useState<PublicUser | null>(null);
@@ -36,7 +66,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const session = await api<SessionResponse>('/auth/session');
+      const session = await fetchSession();
       setUser(session.user);
       setMfaEnabled(session.mfaEnabled);
       setCsrfToken(session.csrfToken);

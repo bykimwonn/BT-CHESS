@@ -33,6 +33,16 @@ export const RENDER_HEALTH_PATH = '/api/health';
  */
 export const MAIL_EDGE_ROUTES = ['/api/auth/(.*)', '/api/admin/email(.*)'];
 
+/**
+ * The SPA fallback. It must never answer a request for build output: Vercel
+ * applies a rewrite when no static file matches, so a missing hashed chunk used
+ * to come back as index.html with a 200 text/html status. The browser then
+ * refuses to execute it as a module and the app never boots — a splash that
+ * hangs until someone clears their site data. Excluding the asset directories
+ * makes a missing chunk a plain 404 instead.
+ */
+export const SPA_FALLBACK_SOURCE = '/((?!api/|assets/|pieces/|engine/).*)';
+
 /** Validate a Render service URL and normalise it to an origin. */
 export function normaliseRenderUrl(raw) {
   if (typeof raw !== 'string' || raw.trim() === '') throw new Error('A Render service URL is required');
@@ -46,9 +56,9 @@ export function normaliseRenderUrl(raw) {
 /** The SPA fallback carried over from the current config (or the canonical one). */
 function spaFallback(config) {
   const spa = (config.rewrites ?? []).find((rule) => rule.destination === '/index.html') ?? {
-    source: '/((?!api/).*)', destination: '/index.html',
+    source: SPA_FALLBACK_SOURCE, destination: '/index.html',
   };
-  return { ...spa, source: '/((?!api/).*)' };
+  return { ...spa, source: SPA_FALLBACK_SOURCE };
 }
 
 /**
@@ -113,6 +123,8 @@ export function validateConfig(config) {
 
   if (rewrites.at(-1)?.destination !== '/index.html') problems.push('the SPA fallback must be last');
   if (!String(rewrites.at(-1)?.source ?? '').includes('(?!api')) problems.push('the SPA fallback must exclude /api');
+  // Build output must 404 when it is missing, never come back as the SPA's HTML.
+  if (!String(rewrites.at(-1)?.source ?? '').includes('assets/')) problems.push('the SPA fallback must exclude build output (/assets)');
 
   if (mode === 'function') {
     if (!config.functions?.[API_FUNCTION]) problems.push('the function shape must declare api/index.ts');

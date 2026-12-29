@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import type { Database, Row } from '../db/client.js';
-import { AppError, badRequest, conflict, forbidden, notFound, unauthorized, unavailable } from '../services/errors.js';
+import { AppError, badRequest, conflict, forbidden, isUniqueViolation, notFound, unauthorized, unavailable } from '../services/errors.js';
 import { audit, notify } from '../services/audit.js';
 import { uuid, randomToken, sha256, hmacHex, safeEqualHex } from '../services/ids.js';
 import { sessionSecret } from '../services/secrets.js';
@@ -50,6 +50,19 @@ export class AuthService {
     };
   }
 
+  /**
+   * Display names are a single case-insensitive namespace: two players can never
+   * be "Kwame" and "kwame" on the same board. The unique index in the schema is
+   * the race-proof backstop; this check is what turns a clash into a plain 409.
+   */
+  async assertDisplayNameFree(displayName: string, exceptUserId: string | null): Promise<void> {
+    const clash = await this.db.query(
+      'SELECT 1 FROM profiles WHERE lower(display_name) = lower($1) AND ($2::uuid IS NULL OR user_id <> $2) LIMIT 1',
+      [displayName, exceptUserId],
+    );
+    if (clash.rows.length) throw conflict('That display name is already taken. Please choose another.', { field: 'displayName' });
+  }
+
   async register(input: z.infer<typeof registerSchema>, req: Request, res: Response) {
     const data = registerSchema.parse(input);
     const existing = await this.db.query(
@@ -57,36 +70,47 @@ export class AuthService {
       [data.email, data.username],
     );
     if (existing.rows.length) throw conflict('That email or username is already registered');
+    const displayName = (data.displayName ?? data.username).trim();
+    await this.assertDisplayNameFree(displayName, null);
 
     const userId = uuid();
     const passwordHash = await hashPassword(data.password);
     const token = randomToken(32);
-    await this.db.transaction(async (tx) => {
-      await tx.query(
-        `INSERT INTO users
-          (id, email, username, password_hash, country, country_shared,
-           timezone, timezone_shared, account_currency)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [userId, data.email, data.username, passwordHash, data.country.toUpperCase(),
-          data.countryShared && data.country !== 'ZZ', data.timezone,
-          data.timezoneShared, data.accountCurrency],
-      );
-      await tx.query(
-        `INSERT INTO profiles (user_id, display_name) VALUES ($1,$2)`,
-        [userId, data.displayName ?? data.username],
-      );
-      await this.ledger.ensureUserAccounts(tx, userId, data.accountCurrency);
-      await tx.query(
-        `INSERT INTO one_time_tokens (id, user_id, kind, token_hash, expires_at)
-         VALUES ($1,$2,'email_verify',$3,$4)`,
-        [uuid(), userId, sha256(sessionSecret() + token), new Date(Date.now() + 48 * 3_600_000).toISOString()],
-      );
-      await audit(tx, 'auth.register', 'user', userId, { username: data.username }, { type: 'user', id: userId });
-      await notify(tx, userId, {
-        type: 'welcome', title: 'Welcome to UniChess',
-        body: 'Your account is ready. Verify your email to enable password recovery.', link: '/settings',
+    try {
+      await this.db.transaction(async (tx) => {
+        await tx.query(
+          `INSERT INTO users
+            (id, email, username, password_hash, country, country_shared,
+             timezone, timezone_shared, account_currency)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [userId, data.email, data.username, passwordHash, data.country.toUpperCase(),
+            data.countryShared && data.country !== 'ZZ', data.timezone,
+            data.timezoneShared, data.accountCurrency],
+        );
+        await tx.query(
+          `INSERT INTO profiles (user_id, display_name) VALUES ($1,$2)`,
+          [userId, displayName],
+        );
+        await this.ledger.ensureUserAccounts(tx, userId, data.accountCurrency);
+        await tx.query(
+          `INSERT INTO one_time_tokens (id, user_id, kind, token_hash, expires_at)
+           VALUES ($1,$2,'email_verify',$3,$4)`,
+          [uuid(), userId, sha256(sessionSecret() + token), new Date(Date.now() + 48 * 3_600_000).toISOString()],
+        );
+        await audit(tx, 'auth.register', 'user', userId, { username: data.username }, { type: 'user', id: userId });
+        await notify(tx, userId, {
+          type: 'welcome', title: 'Welcome to UniChess',
+          body: 'Your account is ready. Verify your email to enable password recovery.', link: '/settings',
+        });
       });
-    });
+    } catch (error) {
+      // Two registrations in the same instant can both pass the check above; the
+      // unique index is what actually decides, so its failure becomes the same 409.
+      if (isUniqueViolation(error, 'profiles_display_name_key')) {
+        throw conflict('That display name is already taken. Please choose another.', { field: 'displayName' });
+      }
+      throw error;
+    }
     const delivery = await this.mailer.sendContent(
       data.email,
       verificationEmail(`${env.publicOrigin}/verify-email?token=${encodeURIComponent(token)}`),

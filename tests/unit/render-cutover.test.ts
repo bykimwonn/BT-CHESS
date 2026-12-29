@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  MAIL_EDGE_ROUTES, apiCatchAll, apiMode, mailEdgeRules, normaliseRenderUrl, toLocalConfig, toRenderConfig, validateConfig,
+  MAIL_EDGE_ROUTES, SPA_FALLBACK_SOURCE, apiCatchAll, apiMode, mailEdgeRules, normaliseRenderUrl, toLocalConfig, toRenderConfig, validateConfig,
 } from '../../scripts/lib/render-cutover.mjs';
 
 /**
@@ -63,11 +63,28 @@ test('rollback restores the single-function shape and drops the Render rules', (
   assert.equal(apiMode(back), 'function');
   assert.deepEqual(back.rewrites, [
     { source: '/api/(.*)', destination: '/api' },
-    { source: '/((?!api/).*)', destination: '/index.html' },
+    { source: SPA_FALLBACK_SOURCE, destination: '/index.html' },
   ]);
   assert.deepEqual(mailEdgeRules(back), [], 'rollback must not leave duplicated mail routes behind');
   assert.equal(back.functions['api/index.ts'].maxDuration, 60);
   assert.deepEqual(validateConfig(back).problems, []);
+});
+
+test('a missing build asset is never answered with the SPA document', () => {
+  // A cached chunk from a replaced deployment used to come back as index.html
+  // with a 200 text/html status, which the browser refuses to execute: the app
+  // never booted and the splash hung. The fallback must skip build output.
+  for (const shape of [current, toRenderConfig(current, 'https://rookstone-api.onrender.com')]) {
+    const fallback = shape.rewrites.at(-1);
+    assert.equal(fallback?.destination, '/index.html');
+    assert.equal(fallback?.source, SPA_FALLBACK_SOURCE);
+    for (const directory of ['api/', 'assets/', 'pieces/', 'engine/']) {
+      assert.ok(fallback.source.includes(directory), `the SPA fallback must exclude /${directory}`);
+    }
+  }
+  const broken = structuredClone(current);
+  broken.rewrites[broken.rewrites.length - 1].source = '/((?!api/).*)';
+  assert.ok(validateConfig(broken).problems.some((problem) => problem.includes('/assets')));
 });
 
 test('the transform refuses anything that is not a bare https origin', () => {

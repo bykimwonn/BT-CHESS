@@ -48,7 +48,10 @@ test('the service worker caches the UniChess shell under a new cache name', () =
   const worker = readFileSync('web/public/sw.js', 'utf8');
   const cacheName = /const CACHE='([^']+)'/.exec(worker)?.[1];
   assert.ok(cacheName, 'sw.js must define a cache name');
-  assert.equal(cacheName, 'unichess-shell-v2', 'deploy recovery must use a fresh cache namespace');
+  // The shell must keep moving forward: every change to what is cached (or how)
+  // is a new namespace, so a client holding the old one drops it on activate.
+  const version = Number(/^unichess-shell-v(\d+)$/.exec(cacheName)?.[1] ?? 0);
+  assert.ok(version >= 3, `deploy recovery must use a fresh cache namespace (found ${cacheName})`);
   for (const asset of ['/icon-192.png', '/icon-512.png', '/icon-512-maskable.png', '/apple-touch-icon.png', '/brand-mark.png', '/manifest.webmanifest']) {
     assert.ok(worker.includes(`'${asset}'`), `sw.js shell must pre-cache ${asset}`);
   }

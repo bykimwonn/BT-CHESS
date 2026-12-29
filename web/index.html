@@ -114,20 +114,29 @@
       </div>
     </div>
     <!-- Independent boot failsafe: this classic inline script still runs when
-         the app's module entry or any hashed bundle cannot be downloaded. -->
+         the app's module entry or any hashed bundle cannot be downloaded. A
+         missing chunk is answered by the SPA's index.html (a 200 text/html
+         response), so the browser refuses to execute it, React never mounts and
+         the splash would otherwise sit there forever. The surest sign of that is
+         a finished document that never handed the splash over, so this heals it
+         by itself: clear the service worker and every cache, then reload once. -->
     <script>
       (() => {
         const splash = document.getElementById('boot-splash');
         const recovery = document.getElementById('boot-recovery');
         const reloadButton = document.getElementById('boot-recovery-reload');
         if (!splash || !recovery || !reloadButton) return;
-        window.setTimeout(() => {
-          if (!document.getElementById('boot-splash') || splash.classList.contains('is-hidden')) return;
-          recovery.classList.add('is-visible');
-        }, 10000);
-        reloadButton.addEventListener('click', async () => {
-          reloadButton.disabled = true;
-          reloadButton.textContent = 'Clearing site data…';
+
+        const ATTEMPTED_KEY = 'unichess:boot-recovery-attempted';
+        let autoTried = false;
+        try { autoTried = sessionStorage.getItem(ATTEMPTED_KEY) === '1'; } catch { autoTried = false; }
+
+        const booted = () => !document.getElementById('boot-splash') || splash.classList.contains('is-hidden');
+        const reveal = () => recovery.classList.add('is-visible');
+
+        // Everything that could still be holding a document or a chunk from a
+        // deployment which has already been replaced.
+        const clearSiteData = async () => {
           try {
             if ('serviceWorker' in navigator) {
               const registrations = await navigator.serviceWorker.getRegistrations();
@@ -137,9 +146,47 @@
               const keys = await window.caches.keys();
               await Promise.all(keys.map((key) => window.caches.delete(key)));
             }
-          } catch { /* Reload even if browser storage APIs are unavailable. */ }
+          } catch { /* Reload even when storage APIs are unavailable. */ }
+        };
+
+        const reload = async (fromButton) => {
+          if (fromButton) {
+            reloadButton.disabled = true;
+            reloadButton.textContent = 'Clearing site data…';
+          }
+          await clearSiteData();
           window.location.reload();
-        });
+        };
+
+        // A working app removes the splash on its first frame, so a complete
+        // document that still shows it means the module never executed. While
+        // the document is still loading, a slow connection is the likelier
+        // explanation: keep waiting rather than reloading mid-download.
+        const canPersist = (() => {
+          try {
+            sessionStorage.setItem(ATTEMPTED_KEY, '1');
+            sessionStorage.removeItem(ATTEMPTED_KEY);
+            return true;
+          } catch { return false; }
+        })();
+        if (!canPersist) autoTried = true; // Without the guard, never reload in a loop.
+
+        let waits = 0;
+        const check = () => {
+          if (booted()) return;
+          // A download in flight is not a failure yet; a document that finished
+          // loading with the splash still up is.
+          if (document.readyState !== 'complete' && waits < 4) { waits += 1; window.setTimeout(check, 3000); return; }
+          if (autoTried) { reveal(); return; }
+          autoTried = true;
+          try { sessionStorage.setItem(ATTEMPTED_KEY, '1'); } catch { /* the attempt still helps */ }
+          void reload(false);
+        };
+        window.setTimeout(check, 5000);
+        // The explicit way out, once the silent heal has already been tried.
+        window.setTimeout(() => { if (!booted() && autoTried) reveal(); }, 10000);
+
+        reloadButton.addEventListener('click', () => { void reload(true); });
       })();
     </script>
     <noscript>

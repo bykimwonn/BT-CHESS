@@ -9,6 +9,12 @@ interface MoveListProps {
   replayPly: number | null;
   setReplayPly: (ply: number | null) => void;
   displayFen: string;
+  /**
+   * A live staked game: copying the notation out of a running game is exactly the
+   * behaviour fair play looks for, so the data panel is closed and the sheet
+   * cannot be selected until the game finishes. It reopens the moment it does.
+   */
+  lockNotation?: boolean;
 }
 
 function downloadText(filename: string, text: string, type = 'text/plain') {
@@ -20,7 +26,7 @@ function downloadText(filename: string, text: string, type = 'text/plain') {
 }
 
 /** The score sheet: moves, replay controls and the PGN/FEN data on demand. */
-export function MoveList({ game, replayPly, setReplayPly, displayFen }: MoveListProps) {
+export function MoveList({ game, replayPly, setReplayPly, displayFen, lockNotation = false }: MoveListProps) {
   const toast = useToast();
   const [copied, setCopied] = useState<string | null>(null);
   const activePly = replayPly ?? game.moves.length;
@@ -55,7 +61,7 @@ export function MoveList({ game, replayPly, setReplayPly, displayFen }: MoveList
           {new Date(game.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
         </span>
       </p>
-      <div className="move-list">
+      <div className={`move-list ${lockNotation ? 'move-list-locked' : ''}`}>
         {game.moves.length === 0 && <p className="small muted">No moves yet.</p>}
         {Array.from({ length: Math.ceil(game.moves.length / 2) }, (_, index) => (
           <div className="move-row" key={index}>
@@ -67,13 +73,19 @@ export function MoveList({ game, replayPly, setReplayPly, displayFen }: MoveList
                   onClick={() => setReplayPly(move.ply)} aria-label={`Replay to move ${move.ply}, ${move.san}`}>
                   {move.san}
                 </button>
-              ) : <span className="move-cell" />;
+              ) : <span className="move-cell" key={`empty-${index}-${offset}`} />;
             })}
           </div>
         ))}
       </div>
       <details className="game-data">
         <summary className="tiny muted">Game data (PGN / FEN)</summary>
+        {lockNotation ? (
+          <p className="tiny muted" style={{ margin: '.5rem 0 0' }} data-testid="notation-locked">
+            Copying the notation is unavailable during a live staked game. PGN and FEN open as soon as it finishes.
+          </p>
+        ) : (
+        <>
         <div className="row-wrap" style={{ marginTop: '.5rem' }}>
           <button className="btn btn-sm" onClick={() => void copy(game.pgn, 'PGN')}>
             <Icon name="copy" size={15} /> {copied === 'PGN' ? 'Copied' : 'Copy PGN'}
@@ -91,6 +103,8 @@ export function MoveList({ game, replayPly, setReplayPly, displayFen }: MoveList
           <span className="field-label">FEN</span>
           <input className="input mono small" readOnly value={displayFen} aria-label="Forsyth-Edwards Notation" />
         </label>
+        </>
+        )}
       </details>
     </section>
   );

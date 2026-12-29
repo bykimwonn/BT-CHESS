@@ -21,8 +21,10 @@ export function createHttpApp(ctx: AppContext, log: AppLogger, options: { serveW
         defaultSrc: ["'self'"],
         baseUri: ["'self'"],
         objectSrc: ["'none'"],
-        // The hash authorizes only the static 10s boot recovery script in web/index.html.
-        scriptSrc: ["'self'", "'wasm-unsafe-eval'", "'sha256-ty/bByJUA/+9cuofXOVv5/7zkD9L6fy0LluMhEobY4M='"],
+        // The hash authorizes only the static boot recovery script in web/index.html.
+        // tests/unit/boot-recovery.test.ts recomputes it, because a stale hash
+        // silently blocks the one script that can rescue a stuck splash.
+        scriptSrc: ["'self'", "'wasm-unsafe-eval'", "'sha256-RyRm6xBEiIE6+B9WLlmkO6JMnq1X0KpJsqHQvslgNJ0='"],
         workerSrc: ["'self'", 'blob:'],
         styleSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: ["'self'", 'data:', 'blob:'],

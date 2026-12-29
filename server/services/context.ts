@@ -18,6 +18,7 @@ import { ManualMobileMoneyService } from '../payments/manual.js';
 import { CashVoucherService } from '../cash/service.js';
 import { EngineService } from '../engine/service.js';
 import { AnalysisService } from '../engine/analysis.js';
+import { FairPlayService } from '../fairplay/service.js';
 import { AdminService } from '../admin/service.js';
 import { TournamentService } from '../tournament/service.js';
 import type { RealtimeService } from '../games/realtime.js';
@@ -42,6 +43,7 @@ export interface AppContext {
   cash: CashVoucherService;
   engine: EngineService;
   analysis: AnalysisService;
+  fairPlay: FairPlayService;
   admin: AdminService;
   realtime: RealtimeService | null;
   /** Whether the database schema matches this build. Reported on /api/health. */
@@ -61,15 +63,17 @@ export function createContext(db: Database, log: AppLogger = createLogger()): Ap
   const auth = new AuthService(db, ledger, mailer, log, eligibility);
   const competition = new CompetitionService(db, ledger, games, auth, config, eligibility, compliance, log);
   const tournaments = new TournamentService(db, games, eligibility, log);
-  const adapters = createAdapters();
-  const payments = new PaymentService(db, ledger, auth, eligibility, compliance, adapters, log);
-  const manualMoney = new ManualMobileMoneyService(db, ledger, compliance, eligibility, auth);
-  const cash = new CashVoucherService(db, ledger, compliance, log);
   const engine = new EngineService(log);
   const analysis = new AnalysisService(db, games, engine, log);
+  const fairPlay = new FairPlayService(db, games, analysis, log);
+  const adapters = createAdapters();
+  const payments = new PaymentService(db, ledger, auth, eligibility, compliance, adapters, log);
+  // Payouts ask fair play whether the player has an open review on a staked win.
+  const manualMoney = new ManualMobileMoneyService(db, ledger, compliance, eligibility, auth, fairPlay);
+  const cash = new CashVoucherService(db, ledger, compliance, log);
   const admin = new AdminService(db, compliance, config, auth, games, ledger, settlement, payments, engine, analysis, mailer, log);
   return {
     db, log, compliance, config, mailer, eligibility, kyc, support, auth, ledger, settlement, games,
-    competition, tournaments, payments, manualMoney, cash, engine, analysis, admin, realtime: null,
+    competition, tournaments, payments, manualMoney, cash, engine, analysis, fairPlay, admin, realtime: null,
   };
 }

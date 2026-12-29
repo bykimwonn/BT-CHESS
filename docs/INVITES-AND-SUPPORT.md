@@ -71,7 +71,17 @@ notification that repeats the reference.
   `unsafe-inline` for scripts). `web/src/main.tsx` fades the splash out two
   animation frames after the first React render.
 * Static assets are cached immutably (`vercel.json` headers) and the service
-  worker shell was bumped to `unichess-shell-v1`.
+  worker shell is `unichess-shell-v3`.
+* **Booting is self-healing.** A missing hashed chunk must never be answered with
+  the SPA document: the `vercel.json` fallback excludes `/assets`, `/pieces` and
+  `/engine` so it 404s, and `web/public/sw.js` never stores a document at all
+  (offline navigation gets the static `offline.html`, which references no build
+  output). If the app still fails to boot — a stale document in a browser we do
+  not control — the inline script in `web/index.html` notices a complete document
+  that never handed the splash over, clears the service worker and every cache,
+  and reloads once per tab; after that the player gets the explicit button. The
+  CSP hash in `server/http/app.ts` must be recomputed from that script whenever it
+  changes, and `tests/unit/boot-recovery.test.ts` fails if it is stale.
 
 ## Screenshots
 

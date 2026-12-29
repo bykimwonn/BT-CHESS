@@ -79,10 +79,12 @@ createRoot(root).render(
   </QueryClientProvider>,
 );
 
+// Hand the boot splash over to the first React frame before anything else runs:
+// the prefetching below is best effort, and a throw there must never be able to
+// pin the splash (see lib/bootSplash.ts).
+handOffBootSplash();
+
 // After the shell paints, warm the lobby and puzzle data for the likely next tap.
 prefetchIdle(queryClient);
 // Only on an explicitly 4g, unmetered connection (see engineWarmup).
 warmEngineWhenIdle();
-
-// Hand the boot splash over to the first React frame (see lib/bootSplash.ts).
-handOffBootSplash();

@@ -4,6 +4,32 @@
  */
 
 export type OperatingMode = 'free' | 'test' | 'real';
+
+/**
+ * Focus telemetry for live games. These are signals, never evidence on their own:
+ * a single switch away is human life, and only a reviewed pattern can matter.
+ */
+export type FairPlayTelemetryEventType =
+  | 'visibility_hidden' | 'visibility_visible'
+  | 'window_blur' | 'window_focus'
+  | 'viewport_resize' | 'copy_attempt' | 'contextmenu';
+
+export interface FairPlayTelemetryEvent {
+  type: FairPlayTelemetryEventType;
+  at?: string;
+  /** How long the player was away, measured on return. */
+  durationMs?: number;
+  detail?: {
+    /** A resize big enough to suggest split screen or a floating window. */
+    significant?: boolean;
+    /** True when the resize came from a focused text input (mobile keyboard). */
+    hasFocusedInput?: boolean;
+    width?: number;
+    height?: number;
+  };
+}
+
+export type FairPlayReportReason = 'engine-use' | 'abuse' | 'other';
 export type CurrencyCode = string;
 export const LEDGER_BASE_CURRENCY = 'USD';
 export type Role = 'player' | 'admin' | 'agent';

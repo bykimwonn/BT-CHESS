@@ -17,6 +17,8 @@ import { useGame } from '../features/chess/useGame';
 import { ConfirmDialog, Modal } from '../components/Modal';
 import { PotBreakdown } from '../components/PotBreakdown';
 import { haptic, playSound, setSoundsEnabled, soundsEnabled } from '../lib/sounds';
+import { useFocusTelemetry } from '../features/fairplay/useFocusTelemetry';
+import { ReportGame } from '../components/ReportGame';
 import type { CompetitionQuote } from '../components/Competition';
 import { Icon } from '../components/Icon';
 import { ErrorState } from '../components/PageHeader';
@@ -134,6 +136,11 @@ export function GamePage() {
   const [optimistic, setOptimistic] = useState<{ fen: string; lastMove: { from: string; to: string } } | null>(null);
   const [soundOn, setSoundOn] = useState(() => soundsEnabled());
   const previousPly = useRef(0);
+  // Focus telemetry runs only for a player in a live game: a spectator's tab has
+  // nothing to do with the result, and a finished game has nothing left to watch.
+  const liveGame = !!game.snapshot && game.snapshot.status === 'active' && !game.isSpectator;
+  const stakedGame = (game.snapshot?.competition?.stakeCents ?? 0) > 0;
+  const focusTelemetry = useFocusTelemetry({ gameId: id, active: liveGame, staked: stakedGame, ownTurn: !!game.isMyTurn });
 
   // Ping presence immediately on arrival: useGame then keeps the 5s heartbeat
   // running, but the opponent's board must not read "offline" for the first
@@ -302,7 +309,9 @@ export function GamePage() {
   const drawOfferedToMe = s.drawOfferBy !== null && s.drawOfferBy !== user?.id;
 
   return (
-    <div className="container play-screen">
+    <div className="container play-screen"
+      onCopy={stakedGame && s.status === 'active' ? focusTelemetry.noteCopy : undefined}
+      onContextMenu={stakedGame && s.status === 'active' ? focusTelemetry.noteContextMenu : undefined}>
       <h1 className="sr-only">
         {s.white.username} vs {s.black.username}{s.status === 'active' ? '' : ` — ${resultLabel ?? s.status}`}
       </h1>
@@ -420,6 +429,9 @@ export function GamePage() {
                 </Link>
                 <Link className="btn btn-ghost" to="/play"><Icon name="board" size={15} /> New game</Link>
               </div>
+              {game.viewerColor && (
+                <div className="result-report"><ReportGame gameId={id} /></div>
+              )}
               <p className="tiny muted result-note">
                 {s.competition && s.competition.stakeCents > 0
                   ? 'The server settled this match; nothing else is reserved.'
@@ -427,7 +439,8 @@ export function GamePage() {
               </p>
             </section>
           )}
-          <MoveList game={s} replayPly={game.replayPly} setReplayPly={setReplayPly} displayFen={boardFen} />
+          <MoveList game={s} replayPly={game.replayPly} setReplayPly={setReplayPly} displayFen={boardFen}
+            lockNotation={stakedGame && s.status === 'active'} />
           <ChatPanel chat={game.chat} connected={game.connected} isSpectator={game.isSpectator} onChat={game.sendChat} />
         </div>
       </div>

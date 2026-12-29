@@ -9,6 +9,7 @@ import { apiUrl, errorMessage } from '../lib/api';
 import { useToast } from '../app/ToastProvider';
 import { BoardToolbar } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
+import { ReportGame } from '../components/ReportGame';
 import {
   buildGameReport, formatCounts, invertScore, isSacrifice, materialBalance, VERDICT_META,
   type AnalysedPly, type GameReport,
@@ -354,6 +355,7 @@ export function AnalysisPage() {
     <div className="container analysis-page">
       <BoardToolbar title="Analysis board"
         description="Analyze moves and review mistakes with Stockfish."
+        actions={gameId ? <ReportGame gameId={gameId} /> : undefined}
         />
 
       <div className="analysis-shell">

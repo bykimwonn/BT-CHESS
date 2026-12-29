@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api, apiUrl, errorMessage } from '../lib/api';
 import { useToast } from '../app/ToastProvider';
 import { Icon } from './Icon';
+import { ReportGame } from './ReportGame';
 
 /**
  * One row shape for finished games, shared by `/history` and a player profile.
@@ -111,7 +112,7 @@ function AbortButton({ game }: { game: GameHistoryRow }) {
   );
 }
 
-export function GameHistoryCells({ game }: { game: GameHistoryRow }) {
+export function GameHistoryCells({ game, canReport = false }: { game: GameHistoryRow; canReport?: boolean }) {
   const opponent = game.played_white ? game.black_name : game.white_name;
   const opponentRating = game.opponent_rating === null || game.opponent_rating === undefined ? null : Number(game.opponent_rating);
   const delta = game.rating_delta === null || game.rating_delta === undefined ? null : Number(game.rating_delta);
@@ -149,6 +150,7 @@ export function GameHistoryCells({ game }: { game: GameHistoryRow }) {
             <>
               <Link className="btn btn-sm" to={`/analysis?gameId=${game.id}`}><Icon name="analysis" size={14} /> Analyze</Link>
               <a className="btn btn-sm btn-ghost" href={apiUrl(`/games/${game.id}/pgn`)}><Icon name="download" size={14} /> PGN</a>
+              {canReport && <ReportGame gameId={game.id} compact assumeParticipant />}
             </>
           )}
         </div>

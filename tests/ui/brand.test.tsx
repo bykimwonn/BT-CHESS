@@ -127,8 +127,12 @@ describe('UniChess brand assets on disk', () => {
     expect(manifest.theme_color).toBe('#0f1024');
     expect(manifest.background_color).toBe('#0f1024');
     const icons: { src: string; sizes: string; purpose?: string }[] = manifest.icons;
-    expect(icons.some((icon) => icon.src === '/icon-192.png' && icon.sizes === '192x192')).toBe(true);
-    expect(icons.some((icon) => icon.src === '/icon-512.png' && icon.sizes === '512x512')).toBe(true);
-    expect(icons.some((icon) => icon.src === '/icon-512-maskable.png' && icon.purpose === 'maskable')).toBe(true);
+    // Icons carry a `?v=` cache-buster (see tests/unit/brand-assets.test.ts), so
+    // compare the file path and judge the versioned query separately.
+    const bare = (src: string) => src.split('?')[0];
+    expect(icons.some((icon) => bare(icon.src) === '/icon-192.png' && icon.sizes === '192x192')).toBe(true);
+    expect(icons.some((icon) => bare(icon.src) === '/icon-512.png' && icon.sizes === '512x512')).toBe(true);
+    expect(icons.some((icon) => bare(icon.src) === '/icon-512-maskable.png' && icon.purpose === 'maskable')).toBe(true);
+    expect(icons.every((icon) => /\?v=2$/.test(icon.src))).toBe(true);
   });
 });

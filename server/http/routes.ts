@@ -6,10 +6,11 @@ import { z } from 'zod';
 import { Chess, type Square } from 'chess.js';
 import { formatCents, formatMoney, quoteTerms, LEDGER_BASE_CURRENCY, type PlatformStatus } from '../../shared/contracts.js';
 import {
-  challengeCreateSchema, conversionQuoteSchema, depositSchema, eligibilityVerificationSchema,
+  challengeAcceptSchema, challengeCreateSchema, conversionQuoteSchema, depositSchema, eligibilityVerificationSchema,
   emailSchema, exchangeRateSchema, internationalProfileSchema, jurisdictionPolicySchema,
   matchmakingSchema, moveSchema, quoteSchema, registerSchema, resetSchema,
-  tournamentCreateSchema, withdrawalSchema, passwordSchema,
+  tournamentCreateSchema, withdrawalSchema, passwordSchema, nationalIdSchema,
+  sponsorFundSchema, prizeDecisionSchema, nationalIdDecisionSchema, fraudDecisionSchema, prizeAllocationSchema,
 } from '../../shared/validation.js';
 import { env } from '../config/env.js';
 import type { AppContext } from '../services/context.js';
@@ -1180,9 +1181,7 @@ export function createApiRouter(ctx: AppContext): Router {
   }));
   router.post('/challenges/:id/accept', protectedRoute, wrap(async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
-    const input = z.object({
-      acceptedTermsHash: z.string().length(64).optional(), inviteToken: z.string().min(10).optional(),
-    }).parse(req.body ?? {});
+    const input = challengeAcceptSchema.parse(req.body ?? {});
     const result = await ctx.competition.acceptChallenge(user(req).id, id, input);
     await ctx.realtime?.emitChallenge(id, 'matched');
     await ctx.realtime?.publishGameState(result.gameId);
@@ -1270,7 +1269,15 @@ export function createApiRouter(ctx: AppContext): Router {
 
   // ------------------------------------------------------------ tournaments
   router.get('/tournaments', wrap(async (_req, res) => {
-    res.json({ items: await ctx.tournaments.list() });
+    // Capabilities come from the server so the interface never offers a form the
+    // deployment will refuse. Both money shapes are off unless switched on.
+    res.json({
+      items: await ctx.tournaments.list(),
+      capabilities: {
+        staked: env.tournamentStakedEnabled,
+        sponsored: env.tournamentSponsoredEnabled,
+      },
+    });
   }));
   router.get('/tournaments/:id', wrap(async (req, res) => {
     res.json(await ctx.tournaments.get(z.string().uuid().parse(req.params.id)));
@@ -1278,14 +1285,44 @@ export function createApiRouter(ctx: AppContext): Router {
   router.post('/tournaments', protectedRoute, wrap(async (req, res) => {
     res.status(201).json(await ctx.tournaments.create(user(req).id, tournamentCreateSchema.parse(req.body)));
   }));
+  router.get('/tournaments/:id/eligibility', protectedRoute, wrap(async (req, res) => {
+    res.json(await ctx.tournaments.eligibilityFor(user(req).id, z.string().uuid().parse(req.params.id)));
+  }));
   router.post('/tournaments/:id/join', protectedRoute, wrap(async (req, res) => {
-    res.json(await ctx.tournaments.join(user(req).id, z.string().uuid().parse(req.params.id)));
+    const body = z.object({ berserkOptIn: z.boolean().optional() }).parse(req.body ?? {});
+    res.json(await ctx.tournaments.join(user(req).id, z.string().uuid().parse(req.params.id),
+      { berserkOptIn: Boolean(body.berserkOptIn) }));
   }));
   router.post('/tournaments/:id/start', protectedRoute, wrap(async (req, res) => {
     res.json(await ctx.tournaments.start(user(req).id, z.string().uuid().parse(req.params.id)));
   }));
   router.post('/tournaments/:id/pair', protectedRoute, wrap(async (req, res) => {
     res.json(await ctx.tournaments.pairNextRound(user(req).id, z.string().uuid().parse(req.params.id)));
+  }));
+  router.post('/tournaments/:id/finish', protectedRoute, wrap(async (req, res) => {
+    res.json(await ctx.tournaments.finish(user(req).id, z.string().uuid().parse(req.params.id)));
+  }));
+  router.post('/tournaments/:id/cancel', protectedRoute, wrap(async (req, res) => {
+    const { reason } = z.object({ reason: z.string().trim().min(8).max(500) }).parse(req.body ?? {});
+    res.json(await ctx.tournaments.cancel(user(req).id, z.string().uuid().parse(req.params.id), reason));
+  }));
+
+  // ------------------------------------------------------- Money Berserk
+  // Consent is mutual and activation is per player. Both are server decisions.
+  router.get('/games/:id/berserk', protectedRoute, wrap(async (req, res) => {
+    res.json(await ctx.competition.berserkState(z.string().uuid().parse(req.params.id)));
+  }));
+  router.post('/games/:id/berserk', protectedRoute, wrap(async (req, res) => {
+    res.json(await ctx.competition.activateBerserk(user(req).id, z.string().uuid().parse(req.params.id)));
+  }));
+
+  // ------------------------------------------------------ National ID (player)
+  router.get('/national-id', protectedRoute, wrap(async (req, res) => {
+    res.json(await ctx.nationalId.state(user(req).id));
+  }));
+  router.post('/national-id', protectedRoute, wrap(async (req, res) => {
+    const input = nationalIdSchema.parse(req.body);
+    res.status(201).json(await ctx.nationalId.submit(user(req).id, input));
   }));
 
   // ------------------------------------------------------------ admin API
@@ -1305,6 +1342,84 @@ export function createApiRouter(ctx: AppContext): Router {
       backedUp: row.backed_up === true,
     }));
   };
+  // ------------------------------------------------- tournament money (admin)
+  // Sponsor money is recorded, confirmed against a bank or wallet statement, then
+  // locked before a tournament can start. No deposit rail is invented for it.
+  router.get('/admin/tournaments/:id/money', adminRoute, wrap(async (req, res) => {
+    const id = z.string().uuid().parse(req.params.id);
+    const tournament = await db.query<Row>(
+      `SELECT id, name, status, format, is_sponsored, sponsor_total_cents, stake_cents, allow_berserk
+         FROM tournaments WHERE id = $1`, [id]);
+    if (!tournament.rows.length) throw notFound('Tournament not found');
+    const funds = await db.query<Row>(
+      'SELECT * FROM sponsorship_funds WHERE tournament_id = $1 ORDER BY created_at', [id]);
+    const pool = await db.query<Row>('SELECT * FROM prize_pools WHERE tournament_id = $1 ORDER BY created_at DESC LIMIT 1', [id]);
+    const prizes = await db.query<Row>(`
+      SELECT tp.*, u.username FROM tournament_prizes tp
+        LEFT JOIN users u ON u.id = tp.user_id
+       WHERE tp.tournament_id = $1 ORDER BY tp.position, tp.attempt`, [id]);
+    res.json({
+      tournament: tournament.rows[0],
+      funds: funds.rows,
+      pool: pool.rows[0] ?? null,
+      prizes: prizes.rows,
+      reconcile: await ctx.tournamentMoney.reconcile(),
+      alerts: await ctx.tournamentMoney.alerts(),
+    });
+  }));
+  router.post('/admin/tournaments/:id/sponsor-funds', adminRoute, wrap(async (req, res) => {
+    const id = z.string().uuid().parse(req.params.id);
+    const input = sponsorFundSchema.parse(req.body);
+    res.status(201).json(await ctx.tournamentMoney.recordSponsorFund(user(req).id, id, input));
+  }));
+  router.post('/admin/sponsor-funds/:id/confirm', adminRoute, wrap(async (req, res) => {
+    res.json(await ctx.tournamentMoney.confirmSponsorFund(user(req).id, z.string().uuid().parse(req.params.id)));
+  }));
+  router.post('/admin/tournaments/:id/lock-funds', adminRoute, wrap(async (req, res) => {
+    res.json(await ctx.tournamentMoney.lockSponsorFunds(user(req).id, z.string().uuid().parse(req.params.id)));
+  }));
+  router.post('/admin/tournaments/:id/prizes', adminRoute, wrap(async (req, res) => {
+    const id = z.string().uuid().parse(req.params.id);
+    const { allocations } = z.object({ allocations: z.array(prizeAllocationSchema).min(1).max(20) }).parse(req.body);
+    res.status(201).json({ allocations: await ctx.tournamentMoney.buildPool(user(req).id, id, allocations) });
+  }));
+  router.post('/admin/tournament-prizes/:id/decision', adminRoute, wrap(async (req, res) => {
+    const id = z.string().uuid().parse(req.params.id);
+    const { action, reason } = prizeDecisionSchema.parse(req.body);
+    const actor = user(req).id;
+    if (action === 'pay') res.json(await ctx.tournamentMoney.payPrize(id, actor));
+    else if (action === 'hold') res.json(await ctx.tournamentMoney.holdPrize(actor, id, reason ?? 'Held for review'));
+    else if (action === 'release') res.json(await ctx.tournamentMoney.markEligible(actor, id, reason ?? 'Hold released'));
+    else res.json(await ctx.tournamentMoney.disqualifyPrize(actor, id, reason ?? 'Disqualified'));
+  }));
+
+  // -------------------------------------------------------- fraud review (admin)
+  router.get('/admin/fraud', adminRoute, wrap(async (req, res) => {
+    const status = typeof req.query.status === 'string' ? req.query.status : 'open';
+    res.json({ items: await ctx.fraud.list(status) });
+  }));
+  router.post('/admin/tournaments/:id/fraud-scan', adminRoute, wrap(async (req, res) => {
+    res.json(await ctx.fraud.scanTournament(z.string().uuid().parse(req.params.id), user(req).id));
+  }));
+  router.post('/admin/fraud/:id/decision', adminRoute, wrap(async (req, res) => {
+    const id = z.string().uuid().parse(req.params.id);
+    const { decision, reason } = fraudDecisionSchema.parse(req.body);
+    res.json(await ctx.fraud.decide(user(req).id, id, decision, reason));
+  }));
+
+  // --------------------------------------------------- National ID review (admin)
+  router.get('/admin/id-verifications', adminRoute, wrap(async (_req, res) => {
+    res.json({ items: await ctx.nationalId.pending() });
+  }));
+  router.get('/admin/id-verifications/:id/image', adminRoute, wrap(async (req, res) => {
+    res.json(await ctx.nationalId.imageLink(z.string().uuid().parse(req.params.id)));
+  }));
+  router.post('/admin/id-verifications/:id/decision', adminRoute, wrap(async (req, res) => {
+    const id = z.string().uuid().parse(req.params.id);
+    const { decision, reason } = nationalIdDecisionSchema.parse(req.body);
+    res.json(await ctx.nationalId.decide(user(req).id, id, decision, reason));
+  }));
+
   router.get('/admin/passkeys', adminRoute, wrap(async (req, res) => {
     res.json({ items: await adminPasskeys(String(user(req).id)) });
   }));

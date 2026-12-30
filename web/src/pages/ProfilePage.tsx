@@ -8,6 +8,7 @@ import { countryFlag, countryName, formatLocalDateTime } from '@shared/countries
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
 import { GameHistoryCells, GameHistoryHead, type GameHistoryRow } from '../components/GameHistoryTable';
+import { NationalIdCard } from '../components/NationalIdCard';
 
 interface ProfileResponse {
   user: {
@@ -147,13 +148,16 @@ export function ProfilePage() {
               </div>}
             </section>
           </div>
-          <aside className="card">
+          <aside className="stack">
+            {viewer && data && viewer.id === data.id && <NationalIdCard />}
+            <div className="card">
             <div className="card-header"><h2 className="card-title">Achievements</h2></div>
             <div className="stack" style={{ gap: '.5rem' }}>
               {profile.data?.achievements.map((achievement) => <div className={`alert ${achievement.earnedAt ? 'alert-success' : ''}`} key={achievement.id}>
                 <div className="spread"><strong>{achievement.title}</strong><Icon name={achievement.earnedAt ? 'check' : 'lock'} size={16} /></div>
                 <div className="tiny muted">{achievement.earnedAt ? `Earned ${new Date(achievement.earnedAt).toLocaleDateString()}` : 'Not earned yet'}</div>
               </div>)}
+            </div>
             </div>
           </aside>
         </div>

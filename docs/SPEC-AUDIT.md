@@ -193,3 +193,21 @@ cannot be followed literally without inventing something:
 8. **Staked tournaments: per-game escrow or tournament entry pool?** §4.1 says
    registration is $0 in all four configurations, which implies each game's stake is
    escrowed per game (consistent with §3.2). Confirm that reading.
+
+---
+
+## Implementation status (phases 2–5)
+
+Delivered on branch `arena/26e048a6-bt-chess`; see `docs/TOURNAMENT-MONEY.md` for the
+full record, the eight chosen defaults and the operations notes.
+
+| Phase | What landed | Gate |
+| --- | --- | --- |
+| 2 — financial integrity | Migration `023`, sponsor pool account `…0006`, `server/tournament/{money,prizes,scoring}.ts`, `server/finance/berserk.ts`, sponsor record→confirm→lock, exact-cent pools, prize lifecycle, reconciliation and alerts | `tests/unit/tournament-money.test.ts`, `tests/integration/tournament-money.test.ts` (whole-ledger zero-sum, duplicate-payment, cancellation refund) |
+| 3 — tournament engine | Arena and Swiss pairing, Buchholz/Sonneborn-Berger tie-breaks, byes, streak scoring, idempotent result capture, per-board escrow for staked events, director start/pair/finish/cancel | Pairing, scoring and staked-board integration tests |
+| 4 — identity, fraud, fair play | National ID service with HMAC hashing, byte-sniffed uploads, private storage, delete-on-decision, unique-document index; fraud scanning with evidence cards and human decisions | ID hashing/sniffing unit tests, fraud integration test, existing fair-play suites unchanged |
+| 5 — player and admin experience | Tournament page (money panel, prize states, eligibility, director controls, Berserk opt-in), Berserk board panel, National ID card on the profile, admin Tournament money + National ID tabs, quote/accept consent on challenges | `npm run test:ui` (190), `npm run build:web` |
+| 6 — regression | `npm run typecheck`, `test:unit` 273, `test:integration` 99, `test:ui` 190, `test:deploy` all green | — |
+
+Both money shapes remain behind separate server-side flags, off by default, and a test
+asserts a deployment cannot create either by accident.

@@ -3,7 +3,7 @@ import {
   TIME_PRESETS,
   canonicalTerms, formatMoney, quoteTerms, TERMS_VERSION, LEDGER_BASE_CURRENCY,
   type ChallengeKind, type ChallengeView, type CompetitionTerms, type TimeControl,
-  type OperatingMode,
+  type OperatingMode, type BerserkState,
 } from '../../shared/contracts.js';
 import {
   challengeCreateSchema, matchmakingSchema, normalizeTimeControl, quoteSchema,
@@ -15,6 +15,7 @@ import { badRequest, conflict, forbidden, notFound } from '../services/errors.js
 import { audit, notify } from '../services/audit.js';
 import { uuid, randomToken, sha256 } from '../services/ids.js';
 import type { AppLogger } from '../services/logger.js';
+import { BERSERK_RESERVE_CENTS, berserkTable } from '../finance/berserk.js';
 import type { AuthService } from '../auth/service.js';
 import type { ConfigService } from '../services/config-service.js';
 import type { GameService } from '../games/service.js';
@@ -144,6 +145,58 @@ export class CompetitionService {
     }
   }
 
+  /**
+   * Activate Money Berserk. Consent only makes the option available; this is the
+   * player's own decision, it must arrive before their first move, and the server
+   * — not the browser — decides whether it is allowed.
+   */
+  async activateBerserk(userId: string, gameId: string): Promise<{ activated: boolean }> {
+    return this.db.transaction(async (tx) => {
+      const game = await tx.query<Row>(
+        `SELECT id, status, white_id, black_id FROM games WHERE id = $1 FOR UPDATE`, [gameId],
+      );
+      if (!game.rows.length) throw notFound('Game not found');
+      const row = game.rows[0];
+      if (String(row.status) !== 'active') throw conflict('Berserk can only be activated in an active game');
+      if (userId !== String(row.white_id) && userId !== String(row.black_id)) {
+        throw forbidden('You are not a player in this game');
+      }
+      const consent = await tx.query<Row>(
+        'SELECT consented_at, activated_at FROM game_berserk WHERE game_id = $1 AND user_id = $2',
+        [gameId, userId],
+      );
+      if (!consent.rows.length || !consent.rows[0].consented_at) {
+        throw conflict('Money Berserk was not mutually agreed for this game');
+      }
+      if (consent.rows[0].activated_at) return { activated: true };
+      const moved = await tx.query<Row>('SELECT 1 FROM moves WHERE game_id = $1 AND by_user_id = $2 LIMIT 1', [gameId, userId]);
+      if (moved.rows.length) throw conflict('Berserk must be activated before your first move');
+      await tx.query('UPDATE game_berserk SET activated_at = now() WHERE game_id = $1 AND user_id = $2', [gameId, userId]);
+      await audit(tx, 'berserk.activated', 'game', gameId, { userId }, { type: 'user', id: userId });
+      return { activated: true };
+    });
+  }
+
+  /** What each player agreed to and activated, for the board and the settlement. */
+  async berserkState(gameId: string): Promise<BerserkState> {
+    const rows = await this.db.query<Row>(
+      `SELECT gb.user_id, gb.consented_at, gb.activated_at, gb.reserve_cents, u.username
+         FROM game_berserk gb JOIN users u ON u.id = gb.user_id
+        WHERE gb.game_id = $1`, [gameId],
+    );
+    return {
+      enabled: rows.rows.length > 0,
+      reserveCents: BERSERK_RESERVE_CENTS,
+      players: rows.rows.map((row) => ({
+        userId: String(row.user_id),
+        username: String(row.username),
+        consented: Boolean(row.consented_at),
+        activated: Boolean(row.activated_at),
+      })),
+      table: berserkTable(),
+    };
+  }
+
   private async viewFromRow(row: Row): Promise<ChallengeView> {
     const creator = await this.db.query<Row>(`
       SELECT u.id, u.username, p.rating FROM users u JOIN profiles p ON p.user_id = u.id WHERE u.id = $1`, [row.creator_id]);
@@ -170,6 +223,7 @@ export class CompetitionService {
       expiresAt: String(row.expires_at), createdAt: String(row.created_at),
       inviteUrl: null, gameId: row.game_id ? String(row.game_id) : null,
       requiresAcceptance: Number(row.stake_cents) > 0,
+      allowBerserk: Boolean(row.allow_berserk) && Number(row.stake_cents) > 0,
       creatorColor: (row.creator_color as ChallengeView['creatorColor']) ?? 'random',
       // Older rows predate the column; anything without an explicit false is rated.
       rated: row.rated !== false,
@@ -211,12 +265,14 @@ export class CompetitionService {
       await tx.query(
         `INSERT INTO challenges
           (id, creator_id, opponent_id, kind, invite_token_hash, time_control, stake_cents,
-           fee_bps, terms, terms_hash, rating_range, creator_color, rated, status, expires_at)
-         VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb,$10,$11,$12,$13,'open',$14)`,
+           fee_bps, terms, terms_hash, rating_range, creator_color, rated,
+           allow_berserk, berserk_consent_creator, status, expires_at)
+         VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb,$10,$11,$12,$13,$14,$15,'open',$16)`,
         [challengeId, userId, opponentId, data.kind, inviteToken ? sha256(inviteToken) : null,
           JSON.stringify(timeControl), data.stakeCents, quote.feeBps,
           JSON.stringify(quote.terms), quote.termsHash, data.ratingRange, data.creatorColor,
-          data.rated, expiresAt.toISOString()],
+          data.rated, data.allowBerserk && data.stakeCents > 0, data.allowBerserk && data.stakeCents > 0,
+          expiresAt.toISOString()],
       );
       if (quote.terms && quote.termsHash) {
         await tx.query(
@@ -339,16 +395,20 @@ export class CompetitionService {
     whiteId: string,
     blackId: string,
     terms: CompetitionTerms,
+    withBerserk = false,
   ): Promise<void> {
     const currency = String(terms.currency ?? LEDGER_BASE_CURRENCY).toUpperCase();
     const white = await this.ledger.ensureUserAccounts(tx, whiteId, currency);
     const black = await this.ledger.ensureUserAccounts(tx, blackId, currency);
     const stake = terms.stakeCents;
+    // The stake is reserved once, never twice. Berserk adds only its own maximum
+    // exposure, and only after both players agreed to it.
+    const extra = withBerserk ? BERSERK_RESERVE_CENTS : 0;
     const entries = [
-      { accountId: white.availableId, amountCents: -stake },
-      { accountId: white.reservedId, amountCents: stake },
-      { accountId: black.availableId, amountCents: -stake },
-      { accountId: black.reservedId, amountCents: stake },
+      { accountId: white.availableId, amountCents: -(stake + extra) },
+      { accountId: white.reservedId, amountCents: stake + extra },
+      { accountId: black.availableId, amountCents: -(stake + extra) },
+      { accountId: black.reservedId, amountCents: stake + extra },
     ];
     await this.ledger.postTransaction({
       type: 'stake_reservation', reference: `RSV-${challengeId}`,
@@ -372,7 +432,7 @@ export class CompetitionService {
   async acceptChallenge(
     userId: string,
     challengeId: string,
-    input: { acceptedTermsHash?: string; inviteToken?: string },
+    input: { acceptedTermsHash?: string; inviteToken?: string; berserkConsent?: boolean },
   ): Promise<{ gameId: string; snapshot: Awaited<ReturnType<GameService['getSnapshot']>> }> {
     // Eligibility reads happen before the transaction to avoid nested reads on
     // a single embedded database connection. The financial checks inside the
@@ -420,13 +480,35 @@ export class CompetitionService {
           [uuid(), challengeId, userId, String(challenge.terms_hash), JSON.stringify(terms)],
         );
         await this.assertAgreements(tx, challengeId, String(challenge.terms_hash), [String(challenge.creator_id), userId]);
+        // Money Berserk is only available when BOTH players agreed. An absent
+        // answer is a no, and declining is never penalised.
+        const berserkAvailable = Boolean(challenge.allow_berserk)
+          && Boolean(challenge.berserk_consent_creator)
+          && Boolean(input.berserkConsent);
+        if (berserkAvailable) {
+          await tx.query(
+            `UPDATE challenges SET berserk_consent_opponent = TRUE, allow_berserk = TRUE WHERE id = $1`,
+            [challengeId],
+          );
+        } else {
+          await tx.query('UPDATE challenges SET allow_berserk = FALSE WHERE id = $1', [challengeId]);
+        }
         const { whiteId, blackId } = this.assignColors(challenge, userId);
-        await this.reserveStakes(tx, challengeId, whiteId, blackId, terms);
+        await this.reserveStakes(tx, challengeId, whiteId, blackId, terms, berserkAvailable);
         const created = await this.games.createGame({
           whiteId, blackId, mode: this.modeFor(stake), rated: challenge.rated !== false,
           timeControl: challenge.time_control as TimeControl,
           challengeId, terms, termsHash: String(challenge.terms_hash),
         }, tx);
+        if (berserkAvailable) {
+          for (const playerId of [whiteId, blackId]) {
+            await tx.query(
+              `INSERT INTO game_berserk (game_id, user_id, consented_at, reserve_cents)
+               VALUES ($1,$2,now(),$3) ON CONFLICT (game_id, user_id) DO NOTHING`,
+              [created.gameId, playerId, BERSERK_RESERVE_CENTS],
+            );
+          }
+        }
         await tx.query(`UPDATE game_invitations SET status = 'accepted', accepted_at = now() WHERE challenge_id = $1`, [challengeId]);
         return { ...created, creatorId: String(challenge.creator_id) };
       }

@@ -5,7 +5,7 @@ import {
   COUNTRY_CODES, UNDISCLOSED_COUNTRY, countryFlag, countryName,
   formatLocalDateTime, isValidTimeZone, normalizeCountryCode,
 } from '../../shared/countries.js';
-import { pairEntrants } from '../../server/tournament/service.js';
+import { pairSwiss } from '../../server/tournament/pairing.js';
 
 test('country helpers support voluntary international display', () => {
   assert.ok(COUNTRY_CODES.length > 200);
@@ -49,7 +49,7 @@ test('tournament pairing uses real entrants, avoids rematches where possible and
   const previous = new Map<string, Set<string>>([
     ['a', new Set(['b'])], ['b', new Set(['a'])],
   ]);
-  const result = pairEntrants(seeds, previous, 2);
+  const result = pairSwiss(seeds, previous, new Map(), 2, { allowBye: true });
   assert.equal(result.pairs.length, 2);
   assert.equal(result.bye, 'e');
   assert.equal(result.pairs.some((pair) =>

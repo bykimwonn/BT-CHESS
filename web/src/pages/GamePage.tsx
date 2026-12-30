@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Chess, type Square } from 'chess.js';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../app/AuthProvider';
+import { BerserkPanel } from '../components/BerserkPanel';
 import { usePreferences } from '../app/ThemeProvider';
 import { useToast } from '../app/ToastProvider';
 import {
@@ -371,6 +372,9 @@ export function GamePage() {
                 : <button className="btn btn-sm btn-danger" onClick={() => setConfirm('resign')}>Resign</button>}
             </div>
           )}
+
+          <BerserkPanel gameId={id} userId={user?.id ?? null} live={s.status === 'active' && !game.isSpectator}
+            movesPlayed={s.moves.length} />
         </div>
 
         <div className="play-side">

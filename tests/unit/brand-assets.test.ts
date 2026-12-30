@@ -31,6 +31,14 @@ test('PWA icons exist at the sizes the manifest promises', () => {
   }
 });
 
+test('PWA manifest uses versioned brand icons so Android refreshes installed artwork', () => {
+  const manifest = JSON.parse(readFileSync('web/public/manifest.webmanifest', 'utf8')) as { icons: { src: string; purpose: string }[] };
+  assert.ok(manifest.icons.length >= 3);
+  for (const icon of manifest.icons) assert.match(icon.src, /\?v=2$/, `${icon.src} must invalidate Android’s cached icon`);
+  const html = readFileSync('web/index.html', 'utf8');
+  assert.match(html, /rel="manifest" href="\/manifest\.webmanifest\?v=2"/);
+});
+
 test('favicons are shipped in both ico and svg form', () => {
   const ico = readFileSync('web/public/favicon.ico');
   assert.equal(ico.readUInt16LE(0), 0, 'favicon.ico reserved field');

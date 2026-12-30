@@ -43,6 +43,8 @@ export function App() {
         <Route path="play" element={<PlayPage />} />
         <Route path="competitions" element={<CompetitionsPage />} />
         <Route path="tournaments" element={<TournamentsPage />} />
+        {/* The shareable form of a single event: /tournaments/<id>. */}
+        <Route path="tournaments/:id" element={<TournamentsPage />} />
         <Route path="challenge/:idOrToken" element={<ChallengePage />} />
         {/* Short, shareable form of the same invitation. */}
         <Route path="c/:code" element={<ChallengePage />} />

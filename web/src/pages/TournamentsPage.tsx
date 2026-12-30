@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   TIME_PRESETS, formatMoney,
@@ -78,14 +78,27 @@ export function TournamentsPage() {
   const toast = useToast();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // The selected tournament lives in the URL, so the page a director shares is
+  // the page a player opens: /tournaments/<id>.
+  const { id: routeId } = useParams<{ id: string }>();
+  const [selectedId, setSelectedId] = useState<string | null>(routeId ?? null);
   const [form, setForm] = useState({
     name: '', category: 'blitz' as TimeControl['category'], maxPlayers: '16', rated: true,
     format: 'arena' as TournamentView['format'], stakeCents: '0', minEntryCents: '200',
     sponsored: false, sponsorTotalCents: '10', prizes: '60,30,10', allowBerserk: false,
+    startsDate: '', startsTime: '',
   });
   const [berserkOptIn, setBerserkOptIn] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (routeId && routeId !== selectedId) setSelectedId(routeId);
+  }, [routeId, selectedId]);
+
+  const selectTournament = (id: string) => {
+    setSelectedId(id);
+    navigate(`/tournaments/${id}`);
+  };
 
   const list = useQuery({ queryKey: ['tournaments'], queryFn: () => api<TournamentListResponse>('/tournaments'), refetchInterval: 20_000 });
   const detail = useQuery({
@@ -109,7 +122,8 @@ export function TournamentsPage() {
   };
 
   const requireUser = () => {
-    if (!user) { navigate('/auth?next=/tournaments'); return false; }
+    // Sign-in returns to the exact page that was shared, not the bare list.
+    if (!user) { navigate(`/auth?next=${encodeURIComponent(selectedId ? `/tournaments/${selectedId}` : '/tournaments')}`); return false; }
     return true;
   };
 
@@ -118,6 +132,13 @@ export function TournamentsPage() {
     if (form.name.trim().length < 3) { toast.error('Enter a tournament name'); return; }
     setBusy(true);
     try {
+      // Date and time are typed in the director's own timezone and stored as UTC.
+      let startsAt: string | undefined;
+      if (form.startsDate) {
+        const when = new Date(`${form.startsDate}T${form.startsTime || '18:00'}`);
+        if (Number.isNaN(when.getTime())) { toast.error('Check the date and time'); setBusy(false); return; }
+        startsAt = when.toISOString();
+      }
       const stakeCents = Math.max(0, Math.round(Number(form.stakeCents) * 100));
       const prizes = form.sponsored
         ? form.prizes.split(',').map((part) => Math.round(Number(part.trim())))
@@ -131,6 +152,7 @@ export function TournamentsPage() {
           name: form.name, timeControl: { ...TIME_PRESETS[form.category as Exclude<TimeControl['category'], 'custom'>] },
           maxPlayers: Number(form.maxPlayers), rated: form.rated,
           format: form.format,
+          ...(startsAt ? { startsAt } : {}),
           stakeCents,
           minEntryCents: Math.max(200, Math.round(Number(form.minEntryCents) * 100)),
           allowBerserk: stakeCents > 0 && form.allowBerserk,
@@ -139,8 +161,8 @@ export function TournamentsPage() {
           prizes,
         },
       });
-      setSelectedId(created.id);
-      setForm((f) => ({ ...f, name: '' }));
+      selectTournament(created.id);
+      setForm((f) => ({ ...f, name: '', startsDate: '', startsTime: '' }));
       toast.success('Tournament created', created.money === 'free'
         ? 'Share the page with international players. No payment is required.'
         : 'Sponsor funds must be confirmed by the finance team before this event can start.');
@@ -166,6 +188,15 @@ export function TournamentsPage() {
   const activeRoundGames = detail.data?.pairings.filter((p) => p.roundNo === selected?.currentRound) ?? [];
   const roundFinished = activeRoundGames.length > 0 && activeRoundGames.every((p) => p.result !== null);
   const gate = eligibility.data;
+  const shareUrl = selectedId ? `${window.location.origin}/tournaments/${selectedId}` : '';
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      toast.success('Link copied', 'Send it to the players you want in this event.');
+    } catch {
+      toast.error('Copy the link manually', shareUrl);
+    }
+  };
 
   return (
     <div className="container">
@@ -182,11 +213,12 @@ export function TournamentsPage() {
             {list.data?.items.length === 0 && <EmptyState title="No tournaments yet">Create one and invite real players. The server will pair actual entrants only.</EmptyState>}
             <div className="stack">
               {list.data?.items.map((item) => (
-                <button key={item.id} className={`btn tournament-row ${selectedId === item.id ? 'btn-primary' : ''}`} onClick={() => setSelectedId(item.id)}>
+                <button key={item.id} className={`btn tournament-row ${selectedId === item.id ? 'btn-primary' : ''}`} onClick={() => selectTournament(item.id)}>
                   <span className="grow" style={{ textAlign: 'left' }}>
                     <strong>{item.name}</strong>
                     <span className="tiny muted" style={{ display: 'block' }}>
                       {item.status} · {item.format} · {item.timeControl.category} · {item.entrants}/{item.maxPlayers} entrants · {item.rated ? 'rated' : 'casual'} · {tournamentMoneyLabel(item)}
+                      {' · '}{item.startsAt ? `starts ${formatLocalDateTime(item.startsAt)}` : 'open start (director begins it)'}
                     </span>
                   </span>
                   <Icon name="arrowRight" size={16} />
@@ -198,6 +230,21 @@ export function TournamentsPage() {
           {selectedId && detail.data && <section className="card" data-testid="tournament-detail">
             <div className="card-header"><div><h2 className="card-title">{detail.data.tournament.name}</h2><p className="card-subtitle">Round {detail.data.tournament.currentRound} of {detail.data.tournament.format === 'swiss' ? detail.data.tournament.totalRounds : '∞'} · started {formatLocalDateTime(detail.data.tournament.createdAt)} in your timezone</p></div>
               <span className="pill">{detail.data.tournament.status}</span></div>
+
+            <div className="alert" data-testid="tournament-share" style={{ marginBottom: '1rem' }}>
+              <strong>Share this tournament</strong>
+              <div className="row-wrap" style={{ marginTop: '.4rem' }}>
+                <input className="input" readOnly value={shareUrl} aria-label="Tournament link"
+                  onFocus={(event) => event.currentTarget.select()} style={{ minWidth: 260, flex: 1 }} />
+                <button className="btn btn-sm" onClick={() => void copyLink()}>Copy link</button>
+              </div>
+              <div className="tiny muted">
+                {detail.data.tournament.startsAt
+                  ? `Scheduled to start ${formatLocalDateTime(detail.data.tournament.startsAt)} in your timezone.`
+                  : 'No time set: the director starts it once enough players have joined.'}
+                {' '}Anyone with the link can read the standings and pairings; joining still needs an account.
+              </div>
+            </div>
 
             <div className="alert" style={{ marginBottom: '1rem' }}>
               <strong>{tournamentMoneyLabel(detail.data.tournament)}</strong>
@@ -280,6 +327,18 @@ export function TournamentsPage() {
           <p className="small soft">Same rules, clocks and ratings as regular games.</p>
           <div className="stack">
             <label className="field"><span className="field-label">Name</span><input className="input" value={form.name} maxLength={80} placeholder="Global Blitz Open" onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></label>
+            <div className="grid-2">
+              <label className="field"><span className="field-label">Date (optional)</span>
+                <input className="input" type="date" value={form.startsDate}
+                  onChange={(e) => setForm((f) => ({ ...f, startsDate: e.target.value }))} /></label>
+              <label className="field"><span className="field-label">Start time (your timezone)</span>
+                <input className="input" type="time" value={form.startsTime} disabled={!form.startsDate}
+                  onChange={(e) => setForm((f) => ({ ...f, startsTime: e.target.value }))} /></label>
+            </div>
+            <p className="tiny muted" style={{ marginTop: '-.4rem' }}>
+              Leave the date empty for an open start. A scheduled time is shown in each player&apos;s own
+              timezone; the director still starts the first round.
+            </p>
             <label className="field"><span className="field-label">Format</span>
               <select className="select" value={form.format} onChange={(e) => setForm((f) => ({ ...f, format: e.target.value as TournamentView['format'] }))}>
                 <option value="arena">Arena · open rounds, streak bonus</option>

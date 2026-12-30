@@ -37,11 +37,19 @@ test('staked and sponsored tournaments are refused while their flags are off', a
   // Free tournaments are untouched by any of this.
   const free = await harness.ctx.tournaments.create(admin.id, {
     name: 'Free As Always', timeControl: BLITZ, format: 'arena',
+    startsAt: '2026-12-31T16:30:00.000Z',
   });
   assert.equal(free.money, 'free');
   assert.equal(free.stakeCents, 0);
   assert.equal(free.isSponsored, false);
   assert.deepEqual(free.prizes, []);
+  // A director may schedule the event; the server stores the instant as given and
+  // every client renders it in the viewer's own timezone.
+  assert.equal(free.startsAt, '2026-12-31T16:30:00.000Z');
+  const open = await harness.ctx.tournaments.create(admin.id, {
+    name: 'Free Open Start', timeControl: BLITZ, format: 'arena',
+  });
+  assert.equal(open.startsAt, null, 'no date means the director starts it');
 });
 
 test('the sponsor pool is a real system account, separate from player funds', async () => {

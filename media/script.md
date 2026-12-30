@@ -1,49 +1,57 @@
-# UniChess advert — script
+# UniChess advert — master film script
 
-Voiceover: one narrator, calm, Zimbabwean English. Total spoken word count 96,
-delivered over 40.3 seconds with short pauses between beats.
+Voiceover: one narrator, calm, Zimbabwean English, dry rather than salesy. 96
+spoken words over 40 seconds, one line per scene, no line louder than the last.
 
-| # | Timecode | On screen (caption) | Spoken |
-| --- | --- | --- | --- |
-| 01 | 0:00–0:03 | Chess worth taking seriously | "Chess worth taking seriously." |
-| 02 | 0:03–0:06 | Real opponents. Rated. In seconds. | "Play real people — rated, in seconds." |
-| 03 | 0:06–0:16 | A dollar, or fifty — you set the ceiling / Fair play is reviewed before staked payouts | "Choose your own entry. A dollar, or fifty. You set the ceiling. And before any staked payout, fair play gets a human look." |
-| 04 | 0:16–0:21 | Every move verified by the server / No engines. No shortcuts. | "Every move runs on our server. No engines. No shortcuts." |
-| 05 | 0:21–0:24 | The pot settles into your wallet | "Win, and the pot settles straight into your wallet." |
-| 06 | 0:24–0:30 | Cash out to EcoCash or InnBucks / Every cent is on the ledger | "Cash out to EcoCash or InnBucks. Every cent is on your ledger." |
-| 07–09 | 0:30–0:32 | Reviewed. Rated. Drilled. | "So what you're stacking is your chess." |
-| 10 | 0:32–0:40 | *(end card, no caption)* | "UniChess. Every move accounted for. Built in Zimbabwe by Bongani Tshuma." |
+**The idea:** you have spent years getting good at the one game luck cannot touch,
+and nobody has ever paid you for it. UniChess is the receipt.
 
-## Full read (as one block)
+| # | Scene | Time | Caption | Spoken |
+| --- | --- | --- | --- | --- |
+| 01 | dashboard | 0:00–0:06 | Luck can't save you | "You've spent years getting good at the one game where luck can't save you." |
+| 02 | live lobby | 0:06–0:10 | Somebody owes you twenty | "Nobody's ever paid you for it. The club game? Somebody owes you twenty and forgets." |
+| 03 | entry picker, pot breakdown, fair-play terms | 0:10–0:18 | Same entry · Escrow · Fee on the table | "UniChess pays. Same entry from both sides, held in escrow. Winner takes the purse. The fee is on the table before you sit down." |
+| 04 | a real game: queen to b3, then the move list | 0:18–0:23 | Cheats don't get paid | "Cheats don't get paid either — every finished game is screened automatically." |
+| 05 | result card: purse, fee, winner payout | 0:23–0:28 | Nothing leaves escrow until it's clean | "Nothing leaves escrow until the result is clean." |
+| 06 | wallet: balance, EcoCash / InnBucks cash-out, ledger rows | 0:28–0:33 | Every cent on a ledger you can open | "Cash out to EcoCash or InnBucks. Every cent on a ledger you can open." |
+| 07–09 | analysis board, leaderboard, puzzles | 0:33–0:36 | Still chess. Free play, always. | "And it's still chess. Free play, always." |
+| 10 | end card | 0:36–0:40 | *(no caption)* | "Built in Zimbabwe by BT Software Solutions, founded by Bongani Tshuma. UniChess — play for something." |
 
-Chess worth taking seriously.
+## Full read
 
-Play real people — rated, in seconds.
+You've spent years getting good at the one game where luck can't save you.
 
-Choose your own entry. A dollar, or fifty. You set the ceiling. And before any
-staked payout, fair play gets a human look.
+Nobody's ever paid you for it. The club game? Somebody owes you twenty and forgets.
 
-Every move runs on our server. No engines. No shortcuts.
+UniChess pays. Same entry from both sides, held in escrow. Winner takes the purse.
+The fee is on the table before you sit down.
 
-Win, and the pot settles straight into your wallet.
+Cheats don't get paid either — every finished game is screened automatically.
 
-Cash out to EcoCash or InnBucks. Every cent is on your ledger.
+Nothing leaves escrow until the result is clean.
 
-So what you're stacking is your chess.
+Cash out to EcoCash or InnBucks. Every cent on a ledger you can open.
 
-UniChess. Every move accounted for. Built in Zimbabwe by Bongani Tshuma.
+And it's still chess. Free play, always.
+
+Built in Zimbabwe by BT Software Solutions, founded by Bongani Tshuma.
+UniChess — play for something.
 
 ## End card copy
 
 > **UniChess**
-> Every move accounted for
-> Built in Zimbabwe by **Bongani Tshuma**
-> BT Software Solutions
+> Play for something
+> Built in Zimbabwe by **BT Software Solutions**
+> founded by Bongani Tshuma
 > *Demo build · figures illustrative*
 
 ## Notes
 
-- The money language is deliberate: entry, pot, payout, ledger, reserved. No
-  odds, no jackpot, no countdown pressure.
+- The money language is plumbing, never thrill: entry, escrow, purse, fee, ledger.
+  No odds, no jackpot, no countdown pressure, no "win big".
+- Cheating is a reason to believe, not a disclaimer — it is said once, plainly, and
+  the pause after it does the rest.
 - The credit is spoken in the last line and printed on the end card.
 - "Built in Zimbabwe" is stated plainly, not as a slogan.
+- The 60-second and 15-second cuts of the same idea live in
+  `media/script-60s-advert.md`.

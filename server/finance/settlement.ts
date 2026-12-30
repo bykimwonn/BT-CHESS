@@ -1,5 +1,6 @@
 import { canonicalTerms, formatMoney, quoteTerms, LEDGER_BASE_CURRENCY, type CompetitionTerms, type GameResult, type Termination } from '../../shared/contracts.js';
 import type { Database, Queryable, Row } from '../db/client.js';
+import { berserkJournal, type BerserkResult } from './berserk.js';
 import { badRequest, conflict } from '../services/errors.js';
 import { audit, notify } from '../services/audit.js';
 import { uuid } from '../services/ids.js';
@@ -209,6 +210,56 @@ export class SettlementService {
       }
     }
     return { checked: candidates.rows.length, posted, blocked, failed };
+  }
+
+  /**
+   * The Berserk side bet, settled after the stake. It is a separate journal with
+   * its own idempotency key, so a retry of either settlement cannot pay twice and
+   * a failure of one cannot corrupt the other.
+   */
+  async settleBerserkInTransaction(
+    tx: Queryable,
+    game: SettlementGameRow,
+    result: GameResult,
+    currency: string = LEDGER_BASE_CURRENCY,
+  ): Promise<{ posted: boolean; transfers: number }> {
+    const rows = await tx.query<Row>(
+      'SELECT user_id, activated_at, reserve_cents, settled_at FROM game_berserk WHERE game_id = $1',
+      [game.id],
+    );
+    if (!rows.rows.length) return { posted: false, transfers: 0 };
+    const reserved = { white: 0, black: 0 };
+    const activated = { white: false, black: false };
+    for (const row of rows.rows) {
+      const side = String(row.user_id) === String(game.white_id) ? 'white' : 'black';
+      reserved[side] = Number(row.reserve_cents);
+      activated[side] = Boolean(row.activated_at);
+    }
+    if (reserved.white === 0 && reserved.black === 0) return { posted: false, transfers: 0 };
+    const white = await this.ledger.ensureUserAccounts(tx, String(game.white_id), currency);
+    const black = await this.ledger.ensureUserAccounts(tx, String(game.black_id), currency);
+    const entries = berserkJournal({
+      result: String(result) as BerserkResult,
+      activated,
+      accounts: { white, black },
+      reserved,
+    });
+    if (!entries.length) {
+      await tx.query('UPDATE game_berserk SET settled_at = now() WHERE game_id = $1 AND settled_at IS NULL', [game.id]);
+      return { posted: false, transfers: 0 };
+    }
+    await this.ledger.postTransaction({
+      type: 'berserk_settlement',
+      reference: `BSK-${game.id}`,
+      idempotencyKey: `berserk:${game.id}`,
+      description: 'Money Berserk side bet',
+      entries,
+      currency,
+      gameId: game.id,
+      metadata: { activated, reserved },
+    }, tx);
+    await tx.query('UPDATE game_berserk SET settled_at = now() WHERE game_id = $1 AND settled_at IS NULL', [game.id]);
+    return { posted: true, transfers: entries.length };
   }
 
   async getForGame(gameId: string): Promise<Row | null> {

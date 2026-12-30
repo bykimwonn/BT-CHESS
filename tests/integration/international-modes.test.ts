@@ -309,7 +309,7 @@ test('currency-specific accounts stay isolated and conversion quotes never move 
   assert.equal((await ledger.walletView(whiteId, 'USD')).availableCents, 0);
 });
 
-test('free international tournaments pair real entrants and update standings without money', async (t) => {
+test('free international tournaments pair real entrants and create no ledger entries', async (t) => {
   const harness = await createHarness();
   t.after(() => harness.close());
   const { white, whiteId, black } = await makeUsers(harness, 'Tourney');
@@ -334,8 +334,15 @@ test('free international tournaments pair real entrants and update standings wit
   assert.equal(detail.status, 200);
   assert.equal(detail.body.standings.length, 2);
   assert.equal(detail.body.standings.find((s: any) => s.userId !== whitePlayerId).points, 2);
+  // A free tournament touches no money at all. The money shapes are separate,
+  // default-off flags and are covered by tests/integration/tournament-money.test.ts.
   const journals = await harness.db.query('SELECT COUNT(*)::int AS n FROM ledger_transactions');
   assert.equal(Number(journals.rows[0].n), 0);
+  const staked = await white.post('/api/tournaments', {
+    name: 'Not Enabled Here', timeControl: BLITZ, stakeCents: 100,
+  });
+  assert.equal(staked.status, 403, JSON.stringify(staked.body));
+  assert.match(JSON.stringify(staked.body), /Staked tournaments are not enabled/);
   const leaderboard = await harness.ctx.games.leaderboard();
   assert.equal(leaderboard.length, 2);
   assert.ok(leaderboard.every((row) => Number(row.games_played) === 1));

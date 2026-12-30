@@ -22,6 +22,9 @@ import { FairPlayService } from '../fairplay/service.js';
 import { FairPlayAutomation } from '../fairplay/automation.js';
 import { AdminService } from '../admin/service.js';
 import { TournamentService } from '../tournament/service.js';
+import { TournamentMoneyService } from '../tournament/money.js';
+import { NationalIdService } from '../kyc/nationalId.js';
+import { FraudService } from '../fraud/service.js';
 import type { RealtimeService } from '../games/realtime.js';
 
 export interface AppContext {
@@ -39,6 +42,9 @@ export interface AppContext {
   games: GameService;
   competition: CompetitionService;
   tournaments: TournamentService;
+  tournamentMoney: TournamentMoneyService;
+  nationalId: NationalIdService;
+  fraud: FraudService;
   payments: PaymentService;
   manualMoney: ManualMobileMoneyService;
   cash: CashVoucherService;
@@ -64,7 +70,10 @@ export function createContext(db: Database, log: AppLogger = createLogger()): Ap
   const games = new GameService(db, settlement, log);
   const auth = new AuthService(db, ledger, mailer, log, eligibility);
   const competition = new CompetitionService(db, ledger, games, auth, config, eligibility, compliance, log);
-  const tournaments = new TournamentService(db, games, eligibility, log);
+  const tournamentMoney = new TournamentMoneyService(db, ledger, log);
+  const tournaments = new TournamentService(db, games, eligibility, log, ledger, config, compliance, tournamentMoney);
+  const nationalId = new NationalIdService(db, log);
+  const fraud = new FraudService(db, tournamentMoney, log);
   const engine = new EngineService(log);
   const analysis = new AnalysisService(db, games, engine, log);
   const fairPlayAutomation = new FairPlayAutomation(db, games, analysis, log);
@@ -77,6 +86,6 @@ export function createContext(db: Database, log: AppLogger = createLogger()): Ap
   const admin = new AdminService(db, compliance, config, auth, games, ledger, settlement, payments, engine, analysis, mailer, log, fairPlayAutomation);
   return {
     db, log, compliance, config, mailer, eligibility, kyc, support, auth, ledger, settlement, games,
-    competition, tournaments, payments, manualMoney, cash, engine, analysis, fairPlay, fairPlayAutomation, admin, realtime: null,
+    competition, tournaments, tournamentMoney, nationalId, fraud, payments, manualMoney, cash, engine, analysis, fairPlay, fairPlayAutomation, admin, realtime: null,
   };
 }

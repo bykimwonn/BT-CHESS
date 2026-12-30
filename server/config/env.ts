@@ -126,6 +126,12 @@ export const env = {
   // Operational flag only: the rail additionally requires test or authorised
   // real-money mode, enforced in CashVoucherService.
   cashAgentsEnabled: bool(process.env.CASH_AGENTS_ENABLED),
+  // Tournament money. Both are server-side gates and both default to OFF: a
+  // deployment does not gain paid or sponsored tournaments because the code
+  // exists, only because someone turned it on deliberately.
+  tournamentStakedEnabled: bool(process.env.TOURNAMENT_STAKED_ENABLED),
+  tournamentSponsoredEnabled: bool(process.env.TOURNAMENT_SPONSORED_ENABLED),
+  idHashSecret: process.env.ID_HASH_SECRET ?? '',
   mobileMoneyManualEnabled: bool(process.env.MOBILE_MONEY_MANUAL_ENABLED, true),
   mobileMoneyOperatorNumber: (process.env.MOBILE_MONEY_OPERATOR_NUMBER ?? '+263776544035').trim(),
   // One operator identity per provider: EcoCash and InnBucks are different

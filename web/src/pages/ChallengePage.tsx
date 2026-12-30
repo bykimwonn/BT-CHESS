@@ -39,6 +39,7 @@ export function ChallengePage() {
     enabled: !!challenge.data && challenge.data.stakeCents > 0,
   });
 
+  const [berserkConsent, setBerserkConsent] = useState(false);
   const accept = async () => {
     if (!challenge.data) return;
     // Return to exactly the link the friend was sent, so the short URL survives sign-in.
@@ -51,7 +52,11 @@ export function ChallengePage() {
     try {
       const result = await api<{ gameId: string }>(`/challenges/${challenge.data.id}/accept`, {
         method: 'POST',
-        body: { acceptedTermsHash: quote.data?.termsHash ?? undefined, inviteToken: isToken ? idOrToken : undefined },
+        body: {
+          acceptedTermsHash: quote.data?.termsHash ?? undefined,
+          inviteToken: isToken ? idOrToken : undefined,
+          berserkConsent: challenge.data.allowBerserk ? berserkConsent : undefined,
+        },
       });
       navigate(`/game/${result.gameId}`);
     } catch (error) { toast.error('Could not accept challenge', errorMessage(error)); }
@@ -109,6 +114,20 @@ export function ChallengePage() {
         {challenge.data.stakeCents > 0 && quote.data && <QuoteDisclosure quote={quote.data} showAccept={!!user} accepted={accepted} onAccept={setAccepted} />}
         {challenge.data.stakeCents > 0 && quote.isLoading && <div className="card"><span className="loading" /> Fetching exact server quote…</div>}
         {challenge.data.stakeCents === 0 && <div className="alert alert-success"><strong>Free chess.</strong> No funds are reserved and no commission is charged.</div>}
+        {challenge.data.stakeCents > 0 && challenge.data.allowBerserk && (
+          <div className="card">
+            <div className="card-header"><h2 className="card-title">Money Berserk (optional)</h2><span className="pill">{formatCents(30)} reserve</span></div>
+            <p className="small soft">
+              The host offered it. If you both agree, either player may activate before their first move.
+              The reserve is returned in full after the game; only the agreed transfer moves — 30¢ if the
+              berserker wins, 5¢ on a draw, 10¢ if the berserker loses. Decline and nothing changes.
+            </p>
+            <label className="checkbox">
+              <input type="checkbox" checked={berserkConsent} onChange={(e) => setBerserkConsent(e.target.checked)} />
+              I agree to Money Berserk in this game
+            </label>
+          </div>
+        )}
 
         <div className="card">
           {!user && (

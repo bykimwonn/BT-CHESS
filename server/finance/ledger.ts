@@ -9,6 +9,8 @@ export const SYSTEM_ACCOUNTS = {
   external: '00000000-0000-4000-8000-000000000003',
   providerClearing: '00000000-0000-4000-8000-000000000004',
   platformBank: '00000000-0000-4000-8000-000000000005',
+  /** Sponsor money, held until it is paid out or returned. */
+  sponsorPool: '00000000-0000-4000-8000-000000000006',
 } as const;
 
 export type SystemAccountRole = keyof typeof SYSTEM_ACCOUNTS;
@@ -39,6 +41,7 @@ const SYSTEM_ACCOUNT_META: Record<SystemAccountRole, { ownerType: string; kind: 
   // Cash physically held by the operator. Like the external counter-account,
   // custody balances are negative: cash held = -balance.
   platformBank: { ownerType: 'platform_bank', kind: 'asset' },
+  sponsorPool: { ownerType: 'platform_cash', kind: 'liability' },
 };
 
 function deterministicUuid(seed: string): string {
@@ -190,13 +193,27 @@ export class LedgerService {
   }
 
   async walletView(userId: string, currency = LEDGER_BASE_CURRENCY): Promise<WalletView> {
+    return this.walletViewFrom(this.db, userId, currency);
+  }
+
+  /**
+   * The same view, read inside a caller's transaction. A driver with a single
+   * connection (the embedded test database) would deadlock if a service opened a
+   * second connection while holding one; this keeps tournament pairing inside the
+   * transaction that owns the round.
+   */
+  async walletViewInTransaction(tx: Queryable, userId: string, currency = LEDGER_BASE_CURRENCY): Promise<WalletView> {
+    return this.walletViewFrom(tx, userId, currency);
+  }
+
+  private async walletViewFrom(reader: Queryable, userId: string, currency = LEDGER_BASE_CURRENCY): Promise<WalletView> {
     const code = String(currency || LEDGER_BASE_CURRENCY).toUpperCase();
-    const balances = await this.db.query<Row>(`
+    const balances = await reader.query<Row>(`
       SELECT purpose, available_cents, reserved_cents FROM wallet_accounts
       WHERE owner_type = 'user' AND owner_id = $1 AND currency = $2`, [userId, code]);
     const available = balances.rows.find((r) => r.purpose === 'available');
     const reserved = balances.rows.find((r) => r.purpose === 'reserved');
-    const pending = await this.db.query<Row>(`
+    const pending = await reader.query<Row>(`
       SELECT
         (SELECT COALESCE(SUM(amount_cents), 0) FROM deposits
           WHERE user_id = $1 AND status = 'pending' AND currency = $2) AS pending_deposits,

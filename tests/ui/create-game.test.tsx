@@ -205,11 +205,14 @@ describe('create a game card', () => {
     renderCard();
     await waitFor(() => expect(screen.getByRole('button', { name: '$1' })).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: '$1' }));
-    await waitFor(() => expect(screen.getByRole('checkbox')).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: /I accept these terms/i })).toBeTruthy());
+    // Money Berserk is offered separately and is never pre-agreed.
+    const berserk = screen.getByRole('checkbox', { name: /Offer Money Berserk/i }) as HTMLInputElement;
+    expect(berserk.checked).toBe(false);
     const submit = screen.getByRole('button', { name: 'Post challenge' }) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
 
-    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('checkbox', { name: /I accept these terms/i }));
     await waitFor(() => expect((screen.getByRole('button', { name: 'Post challenge' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Post challenge' }));
     await waitFor(() => expect(posted.length).toBe(1));

@@ -65,14 +65,15 @@ export function AboutPage() {
             <div>
               <strong style={{ fontSize: '1.05rem' }}>Bongani Tshuma</strong>
               <p className="small soft" style={{ margin: '.25rem 0 0' }}>
-                Founder of <strong>BT Software Solutions</strong>, a competitive chess player based in
-                Zimbabwe. UniChess is built in-house — the board, the ratings and the wallet are all one
-                product, not a white label.
+                Founder of <strong>BT Software Solutions</strong>, the studio behind UniChess. A
+                competitive chess player based in Zimbabwe, he builds the board, the ratings and the
+                wallet in-house — one product, not a white label.
               </p>
             </div>
           </div>
           <dl className="about-facts">
             <div><dt>Studio</dt><dd>BT Software Solutions</dd></div>
+            <div><dt>Product</dt><dd>UniChess</dd></div>
             <div><dt>Founder</dt><dd>Bongani Tshuma</dd></div>
             <div><dt>Based in</dt><dd>Zimbabwe</dd></div>
             <div><dt>Plays</dt><dd>Competitive chess</dd></div>

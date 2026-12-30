@@ -8,6 +8,7 @@ import { badRequest, conflict, forbidden, notFound } from '../services/errors.js
 import { audit, notify } from '../services/audit.js';
 import { uuid } from '../services/ids.js';
 import type { AppLogger } from '../services/logger.js';
+import { applyGameResult } from '../tournament/scoring.js';
 import type { SettlementService, SettlementGameRow } from '../finance/settlement.js';
 import {
   START_FEN, allLegalUci, applyMove, claimToTermination, claimableDraw,
@@ -504,15 +505,15 @@ export class GameService {
     // only the rating transfer is skipped.
     if (status === 'finished' && result !== 'void' && game.rated !== false) await this.updateRatings(tx, game, result);
     if (game.tournament_id && status === 'finished') {
-      const whitePoints = result === 'white' ? 2 : result === 'draw' ? 1 : 0;
-      const blackPoints = result === 'black' ? 2 : result === 'draw' ? 1 : 0;
-      await tx.query(
-        `UPDATE tournament_entries SET points = points + CASE
-           WHEN user_id = $2 THEN $3 WHEN user_id = $4 THEN $5 ELSE 0 END
-         WHERE tournament_id = $1 AND user_id IN ($2,$4)`,
-        [game.tournament_id, String(game.white_id), whitePoints, String(game.black_id), blackPoints],
-      );
-      await tx.query('UPDATE tournament_pairings SET result = $2 WHERE game_id = $1', [gameId, result]);
+      // Scoring now lives in the tournament module and only fires on the request
+      // that claims the pairing row, so a retried finish cannot score twice.
+      await applyGameResult(tx, {
+        gameId,
+        tournamentId: String(game.tournament_id),
+        whiteId: String(game.white_id),
+        blackId: String(game.black_id),
+        result,
+      });
     }
     if (game.terms) {
       const settlement = await this.settlement.settleInTransaction(tx, {
@@ -522,6 +523,11 @@ export class GameService {
       if (settlement.status === 'blocked') {
         this.log.warn({ gameId }, 'Settlement blocked by an open dispute');
       }
+      // The Berserk side bet rides on the same transaction but its own journal.
+      await this.settlement.settleBerserkInTransaction(tx, {
+        id: String(game.id), white_id: String(game.white_id), black_id: String(game.black_id),
+        mode: String(game.mode), terms: game.terms as CompetitionTerms,
+      } as SettlementGameRow, result);
     }
     await audit(tx, 'game.finished', 'game', gameId, { result, termination, status },
       actorId ? { type: 'user', id: actorId } : { type: 'system', id: null });

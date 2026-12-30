@@ -99,7 +99,16 @@ export const challengeCreateSchema = z.object({
   creatorColor: z.enum(['random', 'white', 'black']).default('random'),
   /** Casual challenges are played and settled normally but move no rating. */
   rated: z.boolean().default(true),
+  /** The creator agrees that Money Berserk may be available in this game. */
+  allowBerserk: z.boolean().default(false),
 }).refine((c) => c.kind !== 'direct' || !!c.opponentUsername, 'Direct challenges need a username');
+
+export const challengeAcceptSchema = z.object({
+  acceptedTermsHash: z.string().length(64).optional(),
+  inviteToken: z.string().min(10).optional(),
+  /** The opponent's own answer. Absent means no. */
+  berserkConsent: z.boolean().default(false),
+});
 
 export const matchmakingSchema = z.object({
   timeControl: timeControlSchema,
@@ -117,12 +126,58 @@ export const quoteSchema = z.object({
   ratingRange: z.number().int().min(50).max(1000).default(300),
 });
 
+export const prizeAllocationSchema = z.object({
+  position: z.number().int().min(1).max(64),
+  kind: z.enum(['percent', 'fixed']),
+  value: z.number().int().min(1),
+});
+
 export const tournamentCreateSchema = z.object({
   name: z.string().trim().min(3).max(80),
   timeControl: timeControlSchema,
   maxPlayers: z.number().int().min(2).max(128).default(32),
   rated: z.boolean().default(true),
   startsAt: z.string().datetime().nullable().optional(),
+  format: z.enum(['arena', 'swiss']).default('swiss'),
+  stakeCents: z.number().int().min(0).max(50000).default(0),
+  isSponsored: z.boolean().default(false),
+  sponsorTotalCents: z.number().int().min(0).max(1_000_000).default(0),
+  allowBerserk: z.boolean().default(false),
+  minEntryCents: z.number().int().min(0).max(100_000).default(200),
+  totalRounds: z.number().int().min(1).max(30).default(5),
+  roundSeconds: z.number().int().min(60).max(3600).default(300),
+  byePoints: z.number().int().min(0).max(10).default(2),
+  prizes: z.array(prizeAllocationSchema).max(64).default([]),
+});
+
+export const berserkConsentSchema = z.object({
+  consent: z.boolean(),
+});
+
+export const fraudDecisionSchema = z.object({
+  decision: z.enum(['approve-release', 'disqualify', 'dismiss']),
+  reason: z.string().trim().min(8).max(500),
+});
+
+export const sponsorFundSchema = z.object({
+  sponsorName: z.string().trim().min(2).max(120),
+  fundingSource: z.enum(['bank_transfer', 'mobile_money', 'cash', 'other']),
+  amountCents: z.number().int().min(100).max(10_000_000),
+  currency: z.literal('USD').default('USD'),
+  reference: z.string().trim().min(3).max(120),
+  notes: z.string().trim().max(500).optional(),
+  confirm: z.literal(true),
+});
+
+export const nationalIdSchema = z.object({
+  /** Base64 of the document image; the server sniffs the real type. */
+  image: z.string().min(64).max(6_000_000),
+  idNumber: z.string().trim().min(4).max(32),
+});
+
+export const nationalIdDecisionSchema = z.object({
+  decision: z.enum(['approve', 'reject']),
+  reason: z.string().trim().min(8).max(500),
 });
 
 export const jurisdictionPolicySchema = z.object({
@@ -182,3 +237,8 @@ export function normalizeTimeControl(input: z.infer<typeof timeControlSchema>): 
   if (input.category !== 'custom') return { ...TIME_PRESETS[input.category] };
   return input;
 }
+
+export const prizeDecisionSchema = z.object({
+  action: z.enum(['pay', 'hold', 'release', 'disqualify']),
+  reason: z.string().trim().min(8).max(500).optional(),
+});

@@ -76,6 +76,8 @@ export function CreateGameCard({
   const [rated, setRated] = useState(true);
   const [side, setSide] = useState<Side>('random');
   const [termsAccepted, setTermsAccepted] = useState(false);
+  /** The host's own answer for Money Berserk. The opponent must also agree. */
+  const [berserkOffered, setBerserkOffered] = useState(false);
   const [busy, setBusy] = useState(false);
   const [posted, setPosted] = useState<{ challenge: ChallengeView; inviteUrl: string | null } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -200,7 +202,7 @@ export function CreateGameCard({
           ratingRange: 300,
           creatorColor: side,
           rated,
-          ...(stakeCents > 0 ? { acceptedTermsHash: quote.data?.termsHash } : {}),
+          ...(stakeCents > 0 ? { acceptedTermsHash: quote.data?.termsHash, allowBerserk: berserkOffered } : {}),
         },
       });
       setPosted({ challenge: result.challenge, inviteUrl: result.inviteUrl });
@@ -456,6 +458,15 @@ export function CreateGameCard({
               <input type="checkbox" checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} />
               <span className="tiny">
                 I accept these terms: {quote.data.label} · draws refund both stakes with no fee.
+              </span>
+            </label>
+          )}
+          {quote.data?.allowed && quote.data.termsHash && (
+            <label className="check-row" style={{ marginTop: '.25rem' }}>
+              <input type="checkbox" checked={berserkOffered} onChange={(event) => setBerserkOffered(event.target.checked)} />
+              <span className="tiny">
+                Offer Money Berserk ({formatMoney(30)} reserve, returned after the game). Your opponent must
+                agree before it is possible, and either of you can decline.
               </span>
             </label>
           )}

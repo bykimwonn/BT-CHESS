@@ -286,6 +286,8 @@ export interface ChallengeView {
   creatorColor?: 'random' | 'white' | 'black';
   /** false means a casual game: played, settled and recorded, but unrated. */
   rated: boolean;
+  /** The creator agreed Money Berserk may be available; the opponent still decides. */
+  allowBerserk?: boolean;
 }
 
 export interface PlatformStatus {
@@ -388,11 +390,40 @@ export interface EligibilityView {
   platform: { mode: OperatingMode; realMoneyEnabled: boolean; competitionsEnabled: boolean };
 }
 
+/** Arena pairs continuously; Swiss pairs round by round. */
+export type TournamentFormat = 'arena' | 'swiss';
+
+/** What the player risks: nothing, their own stake per game, or a sponsor's purse. */
+export type TournamentMoney = 'free' | 'staked' | 'sponsored';
+
+export interface TournamentPrizeView {
+  position: number;
+  cents: number;
+  /** Percentage of the pool, when the administrator allocated by percentage. */
+  percent: number | null;
+  userId: string | null;
+  username: string | null;
+  status: 'pending' | 'eligible' | 'pending_fair_play' | 'disqualified' | 'redistributed' | 'returned' | 'paid' | null;
+}
+
 export interface TournamentView {
   id: string;
   name: string;
+  /** The ledger mode the games run in. */
   mode: OperatingMode;
-  status: 'registration' | 'active' | 'finished';
+  format: TournamentFormat;
+  /** What money is involved, in the player's terms. */
+  money: TournamentMoney;
+  isSponsored: boolean;
+  sponsorTotalCents: number;
+  allowBerserk: boolean;
+  stakeCents: number;
+  /** Minimum available balance to register. Not a fee: nothing is deducted. */
+  minEntryCents: number;
+  totalRounds: number;
+  roundSeconds: number;
+  byePoints: number;
+  status: 'registration' | 'active' | 'finished' | 'cancelled';
   timeControl: TimeControl;
   maxPlayers: number;
   currentRound: number;
@@ -402,6 +433,26 @@ export interface TournamentView {
   startsAt: string | null;
   createdAt: string;
   entrants: number;
+  prizes: TournamentPrizeView[];
+}
+
+/** Whether this player may join, and why not when they may not. */
+export interface TournamentEligibility {
+  eligible: boolean;
+  reason: string | null;
+  minEntryCents: number;
+  availableCents: number;
+  identityRequired: boolean;
+  identityVerified: boolean;
+}
+
+/** Money Berserk: two separate acts, recorded separately. */
+export interface BerserkState {
+  enabled: boolean;
+  reserveCents: number;
+  players: Array<{ userId: string; username: string; consented: boolean; activated: boolean }>;
+  /** The complete additional payout table, so nobody consents blind. */
+  table: Array<{ case: string; payer: string; payee: string; cents: number }>;
 }
 
 export interface TournamentStanding {

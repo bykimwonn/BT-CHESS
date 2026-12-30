@@ -8,14 +8,16 @@ import { api, errorMessage, type ApiOptions } from '../lib/api';
 import { useToast } from '../app/ToastProvider';
 import { useAuth } from '../app/AuthProvider';
 import { AdminDevicesCard } from '../components/AdminDevices';
+import { AdminTournamentMoney } from '../components/AdminTournamentMoney';
+import { AdminIdentityReview } from '../components/AdminIdentityReview';
 import { PayoutInstruction, type PendingPayout } from '../components/AdminPayoutCard';
 import { CommissionCard, ReconciliationCard, SystemHealthCard } from '../components/AdminSystemCards';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
 
-type Tab = 'overview' | 'deposits' | 'withdrawals' | 'users' | 'settings' | 'games' | 'disputes' | 'fairplay' | 'ledger' | 'providers' | 'agents' | 'support' | 'security' | 'responsible' | 'compliance';
+type Tab = 'overview' | 'deposits' | 'withdrawals' | 'users' | 'settings' | 'games' | 'disputes' | 'fairplay' | 'ledger' | 'providers' | 'agents' | 'support' | 'security' | 'responsible' | 'compliance' | 'tournaments' | 'identity';
 const PRIMARY_TABS: Array<{ id: Tab; label: string }> = [{ id: 'overview', label: 'Overview' }, { id: 'deposits', label: 'Deposits' }, { id: 'withdrawals', label: 'Withdrawals' }, { id: 'users', label: 'Users' }, { id: 'settings', label: 'Settings' }];
-const TOOL_TABS: Array<{ id: Tab; label: string }> = [{ id: 'games', label: 'Games' }, { id: 'disputes', label: 'Disputes' }, { id: 'fairplay', label: 'Fair play' }, { id: 'ledger', label: 'Ledger' }, { id: 'providers', label: 'Providers' }, { id: 'agents', label: 'Cash agents' }, { id: 'support', label: 'Support' }, { id: 'security', label: 'Audit & security' }, { id: 'responsible', label: 'Player restrictions' }, { id: 'compliance', label: 'Compliance' }];
+const TOOL_TABS: Array<{ id: Tab; label: string }> = [{ id: 'tournaments', label: 'Tournament money' }, { id: 'identity', label: 'National ID' }, { id: 'games', label: 'Games' }, { id: 'disputes', label: 'Disputes' }, { id: 'fairplay', label: 'Fair play' }, { id: 'ledger', label: 'Ledger' }, { id: 'providers', label: 'Providers' }, { id: 'agents', label: 'Cash agents' }, { id: 'support', label: 'Support' }, { id: 'security', label: 'Audit & security' }, { id: 'responsible', label: 'Player restrictions' }, { id: 'compliance', label: 'Compliance' }];
 
 /** Agent codes are letters and digits only, always upper case. */
 function agentCodeDraft(value: string): string { return value.replace(/[^A-Za-z0-9]/g, '').toUpperCase(); }
@@ -342,6 +344,8 @@ export function AdminPage() {
             onHold={() => void action(`/admin/reviews/${String(row.id)}/hold`, { notes: reviewDecision.trim() || undefined })} />)}</div></section>}
       </div>}
 
+      {adminReady && tab === 'tournaments' && <AdminTournamentMoney adminApi={adminApi} action={action} busy={busy} />}
+      {adminReady && tab === 'identity' && <AdminIdentityReview adminApi={adminApi} action={action} busy={busy} />}
       {adminReady && tab === 'disputes' && <section className="card"><div className="card-header"><h2 className="card-title">Disputes</h2><span className="pill">Human review required</span></div>
         {disputes.error && <ErrorState message={errorMessage(disputes.error)} retry={() => void disputes.refetch()} />}
         {disputes.data?.items.length === 0 && <EmptyState title="No disputes">No player has opened a dispute.</EmptyState>}

@@ -11,10 +11,12 @@ import { providerFailureReason } from './detail.js';
 import {
   canPollProvider,
   decisionUrl,
+  identityStorageReport,
   isInFlightStatus,
   probeProvider,
   probeVerdict,
   providerActions,
+  type IdentityStorageReport,
   type ProviderProbe,
 } from './health.js';
 
@@ -62,6 +64,12 @@ export interface KycHealth {
   reconciliation: {
     enabled: boolean; lastRunAt: string | null; checked: number; applied: number; failed: number; lastError: string | null;
   };
+  /**
+   * Whether a National ID can actually be stored and fingerprinted. The
+   * verification provider and the document store are configured separately, so
+   * one can be ready while the other refuses every upload.
+   */
+  identityStorage: IdentityStorageReport;
   checkedAt: string;
 }
 
@@ -504,6 +512,7 @@ export class KycService {
         canPollProvider(settings) && (verdict === 'ready' || verdict === 'degraded'),
       backlog: { ...tally, stalePending, oldestPendingMinutes },
       reconciliation: { ...this.reconcileState, enabled: canPollProvider(settings) },
+      identityStorage: identityStorageReport(),
       checkedAt: new Date().toISOString(),
     };
   }

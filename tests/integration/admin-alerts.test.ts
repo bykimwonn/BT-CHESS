@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 const { createHarness } = await import('../helpers.js');
 const {
   configureAdminAlerts, resetAdminAlerts, notifyAdminEmail, renderAdminAlert,
-  isSensitiveAlertField, playerName,
+  isSensitiveAlertField, playerName, drainAdminAlerts,
 } = await import('../../server/services/admin-alerts.js');
 
 function silentLog(): { warn: (...args: any[]) => void; entries: Array<Record<string, unknown>> } {
@@ -119,6 +119,85 @@ test('a real request path still answers the player when the mail transport is br
     assert.equal(created.status, 201, JSON.stringify(created.body));
     assert.ok(created.body.reference?.startsWith('RS-'), 'the ticket exists even though no email left the server');
     assert.equal(await playerName(harness.db, null), 'guest');
+  } finally {
+    resetAdminAlerts();
+  }
+});
+
+test('an alert the request could not finish is retried from the queue', async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  let broken = true;
+  const delivered: string[] = [];
+  configureAdminAlerts({
+    db: harness.db,
+    log: silentLog() as any,
+    mailer: {
+      send: async (_to: string, subject: string) => {
+        if (broken) return { delivered: false, reason: 'SMTP is down' };
+        delivered.push(subject);
+        return { delivered: true };
+      },
+    } as any,
+  });
+  try {
+    // The request path tries once, fails, and leaves the message behind.
+    const first = await notifyAdminEmail({
+      subject: 'Manual withdrawal waiting for payout',
+      fields: [{ label: 'Player', value: 'Tendai' }, { label: 'Amount', value: '$20.00' }],
+    });
+    assert.equal(first.delivered, false);
+
+    const queued = await harness.db.query('SELECT status, attempts, subject FROM admin_alert_queue');
+    assert.equal(queued.rows.length, 1, 'the row is the promise: it exists before the mail is sent');
+    assert.equal(queued.rows[0].status, 'queued');
+    assert.equal(Number(queued.rows[0].attempts), 1);
+    assert.match(String(queued.rows[0].subject), /Manual withdrawal waiting for payout/);
+
+    // The transport recovers; the maintenance pass is what gets the alert out.
+    broken = false;
+    const drained = await drainAdminAlerts();
+    assert.equal(drained?.sent, 1);
+    assert.equal(delivered.length, 1);
+    assert.equal(drained?.remaining, 0);
+
+    const after = await harness.db.query('SELECT status, sent_at FROM admin_alert_queue');
+    assert.equal(after.rows[0].status, 'sent');
+    assert.ok(after.rows[0].sent_at);
+
+    // Draining again sends nothing twice.
+    const again = await drainAdminAlerts();
+    assert.equal(again?.sent, 0);
+    assert.equal(delivered.length, 1);
+  } finally {
+    resetAdminAlerts();
+  }
+});
+
+test('the same alert repeated in a burst is sent once', async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  let sends = 0;
+  configureAdminAlerts({
+    db: harness.db,
+    log: silentLog() as any,
+    mailer: { send: async () => { sends += 1; return { delivered: true }; } } as any,
+  });
+  try {
+    const alert = {
+      subject: 'A player needs a fair play review',
+      fields: [{ label: 'Player', value: 'Tendai' }, { label: 'Reason', value: 'engine agreement' }],
+    };
+    assert.equal((await notifyAdminEmail(alert)).delivered, true);
+    const second = await notifyAdminEmail(alert);
+    assert.equal(second.delivered, false);
+    assert.match(String(second.reason), /same alert/i);
+    assert.equal(sends, 1, 'a mail storm is not a way to get an operator to read the second one');
+
+    // A different alert is never folded into the same window.
+    const other = await notifyAdminEmail({ ...alert, subject: 'A support message arrived' });
+    assert.equal(other.delivered, true);
+    assert.equal(sends, 2);
   } finally {
     resetAdminAlerts();
   }

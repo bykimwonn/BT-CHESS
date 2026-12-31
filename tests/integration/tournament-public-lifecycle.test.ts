@@ -260,3 +260,45 @@ test('an empty test tournament deletes, while settled money refuses with a 409',
   const listed = await harness.ctx.tournaments.list();
   assert.equal(listed.some((item) => item.id === staked.id), false, 'an archived event leaves the list');
 });
+
+test('an Arena from before end times existed closes itself once it has gone quiet', async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const admin = await createAdmin(harness.ctx, 'LegacyAdmin', 'legacy-admin@example.com');
+  const { whiteId, blackId } = await makeUsers(harness, 'Legacy');
+
+  const tournament = await harness.ctx.tournaments.create(admin.id, {
+    name: 'Legacy Arena', timeControl: BLITZ, maxPlayers: 8, format: 'arena',
+    totalRounds: 2, roundSeconds: 60,
+  });
+  await harness.ctx.tournaments.join(whiteId, tournament.id);
+  await harness.ctx.tournaments.join(blackId, tournament.id);
+  await harness.ctx.tournaments.start(admin.id, tournament.id);
+  const board = await harness.db.query(
+    'SELECT game_id, white_id FROM tournament_pairings WHERE tournament_id = $1', [tournament.id],
+  );
+  const loser = board.rows[0].white_id === whiteId ? blackId : whiteId;
+  await harness.ctx.games.resign(loser, String(board.rows[0].game_id));
+
+  // The row a pre-024 Arena left behind: no end time at all.
+  await harness.db.query('UPDATE tournaments SET ends_at = NULL WHERE id = $1', [tournament.id]);
+
+  // The board finished a moment ago, so the event is not quiet yet.
+  const early = await harness.ctx.tournaments.sweep();
+  assert.deepEqual(early.finished, [], 'a board that just ended is not an abandoned Arena');
+
+  // A quarter of an hour of nothing closes it rather than leaving it open forever.
+  await harness.db.query(
+    `UPDATE games SET ended_at = now() - interval '20 minutes' WHERE tournament_id = $1`,
+    [tournament.id],
+  );
+  const swept = await harness.ctx.tournaments.sweep();
+  assert.deepEqual(swept.finished, [tournament.id]);
+
+  const row = await harness.db.query('SELECT status FROM tournaments WHERE id = $1', [tournament.id]);
+  assert.equal(row.rows[0].status, 'finished');
+
+  // The finished board keeps its real result: a won game is not voided by time.
+  const kept = await harness.db.query('SELECT result FROM games WHERE tournament_id = $1', [tournament.id]);
+  assert.notEqual(kept.rows[0].result, 'void');
+});

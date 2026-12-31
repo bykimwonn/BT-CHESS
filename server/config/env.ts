@@ -79,6 +79,19 @@ export interface EmailSettings {
   replyTo: string;
 }
 
+/**
+ * How many proxy hops to trust. `X-Forwarded-For` is only read when this is set,
+ * and on a platform that terminates TLS in front of the app — Vercel does — the
+ * socket address is the platform's proxy, so leaving it at zero puts every player
+ * in one rate-limit bucket and lets one client exhaust another's allowance. The
+ * platform is knowable at runtime, so the default follows it instead of asking an
+ * operator to remember; an explicit value always wins.
+ */
+export function resolveTrustProxy(source: NodeJS.ProcessEnv = process.env): number {
+  if ((source.TRUST_PROXY ?? '').trim()) return int(source.TRUST_PROXY, 0);
+  return source.VERCEL ? 1 : 0;
+}
+
 export const env = {
   root,
   nodeEnv: process.env.NODE_ENV ?? 'development',
@@ -95,7 +108,7 @@ export const env = {
   allowEmbeddedInProduction: bool(process.env.ALLOW_EMBEDDED_DB),
   sessionSecret: process.env.SESSION_SECRET ?? '',
   sessionTtlHours: int(process.env.SESSION_TTL_HOURS, 24 * 14),
-  trustProxy: int(process.env.TRUST_PROXY, 0),
+  trustProxy: resolveTrustProxy(),
   smtpUrl: process.env.SMTP_URL ?? '',
   emailFrom,
   email: {

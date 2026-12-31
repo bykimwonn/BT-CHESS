@@ -77,3 +77,32 @@ test('HTTP matchmaking status reports a match to the player who was already queu
   assert.equal(statusAfter.body.status, 'matched');
   assert.equal(statusAfter.body.gameId, matched.body.gameId);
 });
+
+test('a light pass closes due events on traffic, and leaves providers alone', async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const white = harness.client();
+  const black = harness.client();
+  const admin = harness.client();
+  const whiteReg = await white.register('LightWhite', 'light-white@example.com');
+  const blackReg = await black.register('LightBlack', 'light-black@example.com');
+  await admin.register('LightAdmin', 'light-admin@example.com');
+  const adminRow = await harness.db.query('SELECT id FROM users WHERE lower(username)=lower($1)', ['LightAdmin']);
+  await harness.db.query(`UPDATE users SET role = 'admin' WHERE id = $1`, [adminRow.rows[0].id]);
+  const tournament = await harness.ctx.tournaments.create(String(adminRow.rows[0].id), {
+    name: 'Light Arena', maxPlayers: 8, format: 'arena', totalRounds: 2, roundSeconds: 60,
+    timeControl: { category: 'blitz', baseMs: 180_000, incrementMs: 2_000 },
+  });
+  await harness.ctx.tournaments.join(whiteReg.user.id, tournament.id);
+  await harness.ctx.tournaments.join(blackReg.user.id, tournament.id);
+  await harness.ctx.tournaments.start(String(adminRow.rows[0].id), tournament.id);
+  await harness.db.query(`UPDATE tournaments SET ends_at = now() - interval '1 second' WHERE id = $1`, [tournament.id]);
+
+  const light = await runMaintenance(harness.ctx, { scope: 'light' });
+  assert.equal(light.skipped, false);
+  assert.equal(light.tournamentsFinished, 1, 'the event that ended closes without waiting for a scheduler');
+  assert.equal(light.payments, null, 'no provider conversation is started by a page view');
+  assert.equal(light.settlements, null);
+  assert.equal(light.kyc, null);
+  assert.ok(light.adminAlerts, 'the alert queue is drained too');
+});

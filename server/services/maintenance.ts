@@ -1,4 +1,7 @@
 import type { AppContext } from './context.js';
+import { drainAdminAlerts } from './admin-alerts.js';
+
+export type MaintenanceScope = 'full' | 'light';
 
 export interface MaintenanceRun {
   skipped: boolean;
@@ -12,6 +15,8 @@ export interface MaintenanceRun {
   settlements: Awaited<ReturnType<AppContext['settlement']['settlePending']>> | null;
   payments: Awaited<ReturnType<AppContext['payments']['reconcilePending']>> | null;
   kyc: Awaited<ReturnType<AppContext['kyc']['reconcilePending']>> | null;
+  /** Alerts the request path could not finish, retried here. */
+  adminAlerts: { sent: number; failed: number; remaining: number } | null;
 }
 
 /**
@@ -22,8 +27,27 @@ export interface MaintenanceRun {
 const skippedRun = (): MaintenanceRun => ({
   skipped: true, timedOutGames: 0, abandonedGames: 0, challengesExpired: 0,
   ticketsExpired: 0, cashItemsExpired: 0, tournamentsFinished: 0, tournamentsCancelled: 0,
-  settlements: null, payments: null, kyc: null,
+  settlements: null, payments: null, kyc: null, adminAlerts: null,
 });
+
+/**
+ * The light pass is everything that must happen on traffic rather than on a
+ * schedule: events that have ended, and alerts that never left the building. It
+ * is DB-only and cheap enough to run after a request on a host with no scheduler
+ * at all; the full pass adds the provider reconciliation that wants a clock.
+ */
+async function executeLightMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
+  const tournaments = await ctx.tournaments.sweep();
+  if (tournaments.finished.length || tournaments.cancelled.length) ctx.realtime?.emitTournamentsChanged?.();
+  const adminAlerts = await drainAdminAlerts();
+  return {
+    skipped: false, timedOutGames: 0, abandonedGames: 0, challengesExpired: 0,
+    ticketsExpired: 0, cashItemsExpired: 0,
+    tournamentsFinished: tournaments.finished.length,
+    tournamentsCancelled: tournaments.cancelled.length,
+    settlements: null, payments: null, kyc: null, adminAlerts,
+  };
+}
 
 async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
     const timedOut = await ctx.games.checkTimeouts();
@@ -41,6 +65,9 @@ async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
     // The lifecycle guard is the only thing that closes a tournament on a
     // deployment without a long-running server loop.
     const tournaments = await ctx.tournaments.sweep();
+    // An operator alert written by a request that was frozen mid-SMTP is still
+    // in the queue; this is the pass that gets it out.
+    const adminAlerts = await drainAdminAlerts();
     if (tournaments.finished.length || tournaments.cancelled.length) ctx.realtime?.emitTournamentsChanged();
     return {
       skipped: false,
@@ -54,17 +81,22 @@ async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
       settlements,
       payments,
       kyc,
+      adminAlerts,
     };
 }
 
-export async function runMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
+export async function runMaintenance(
+  ctx: AppContext,
+  options: { scope?: MaintenanceScope } = {},
+): Promise<MaintenanceRun> {
+  const run = options.scope === 'light' ? executeLightMaintenance : executeMaintenance;
   // PGlite integration tests have no concurrent serverless invocations and its
   // transaction wrapper is not re-entrant; production PostgreSQL uses the lock.
-  if (ctx.db.driver !== 'postgres') return executeMaintenance(ctx);
+  if (ctx.db.driver !== 'postgres') return run(ctx);
   return ctx.db.transaction(async (tx) => {
     const lock = await tx.query<{ acquired: boolean }>(
       'SELECT pg_try_advisory_xact_lock(727002) AS acquired',
     );
-    return lock.rows[0]?.acquired ? executeMaintenance(ctx) : skippedRun();
+    return lock.rows[0]?.acquired ? run(ctx) : skippedRun();
   });
 }

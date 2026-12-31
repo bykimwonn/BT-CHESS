@@ -40,6 +40,18 @@ function ensureSocket(): Socket | null {
     connecting?.emit('challenge:subscribe', {}, () => undefined);
   });
   connecting.on('tournaments:changed', () => emit());
+  // A socket that cannot connect must not be remembered as "the" socket. A
+  // serverless host offers no realtime endpoint at all, and a dead object left
+  // here would stop every later mount from trying. The list polls on its own, so
+  // letting go quietly is safe.
+  const drop = () => {
+    socket = null;
+    connecting = null;
+  };
+  connecting.on('reconnect_failed', drop);
+  connecting.on('disconnect', (reason) => {
+    if (reason === 'io server disconnect') drop();
+  });
   socket = connecting;
   return socket;
 }

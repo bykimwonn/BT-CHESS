@@ -134,7 +134,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="toast-region" role="status" aria-live="polite">
+      {/*
+        One region, polite by default: a confirmation should not interrupt what a
+        screen reader is already saying. An error is the exception — it is the one
+        message that has to be heard — so the region turns assertive while one is
+        on screen. The item carries no role of its own, because a second "alert"
+        node on the page makes every other alert announcement ambiguous.
+      */}
+      <div
+        className="toast-region"
+        role="status"
+        aria-live={items.some((item) => item.kind === 'error') ? 'assertive' : 'polite'}
+      >
         {items.map((item) => (
           <div
             key={item.id}

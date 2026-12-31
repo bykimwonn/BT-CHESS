@@ -2,7 +2,10 @@
 :root {
   color-scheme: dark;
   --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-display: "Iowan Old Style", "Palatino Linotype", Georgia, "Times New Roman", serif;
+  /* System sans, bold and tight: a game interface, not a magazine. Nothing is
+     downloaded, so the first paint never waits on a font request. */
+  --font-display: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --tracking-display: -.025em;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   /* UniChess palette: midnight indigo surfaces, electric royal blue for
      interaction, warm amber-gold for money and reward, sunset coral for
@@ -143,21 +146,32 @@ img, svg { max-width: 100%; }
 .accent { color: var(--accent-text); }
 .divider { height: 1px; background: var(--border); border: 0; margin: 1rem 0; }
 
-h1, h2, h3, h4 { line-height: 1.2; margin: 0 0 .6rem; letter-spacing: -.02em; }
-h1 { font-family: var(--font-display); font-size: clamp(2.4rem, 6vw, 4.8rem); font-weight: 600; }
-h2 { font-family: var(--font-display); font-size: clamp(1.8rem, 3vw, 2.7rem); font-weight: 600; }
-h3 { font-size: 1.2rem; font-weight: 700; }
+h1, h2, h3, h4 { line-height: 1.15; margin: 0 0 .6rem; letter-spacing: var(--tracking-display); }
+h1 { font-family: var(--font-display); font-size: clamp(2rem, 5.2vw, 3.6rem); font-weight: 800; }
+h2 { font-family: var(--font-display); font-size: clamp(1.5rem, 2.6vw, 2.1rem); font-weight: 750; }
+h3 { font-size: 1.2rem; font-weight: 700; letter-spacing: -.015em; }
 p { margin: 0 0 1rem; }
 .eyebrow {
   display: inline-flex; align-items: center; gap: .5rem; text-transform: uppercase;
   letter-spacing: .16em; font-size: .72rem; font-weight: 800; color: var(--teal);
 }
 
+/* Digits that tick must not reflow: clocks, ratings, scores and money all get
+   tabular figures, so a clock counts down without the row shuffling sideways. */
+.tabular,
+.clock, .stat-value, .match-contract-amount, .stake-option, .pill strong,
+.wallet-balance, .eval-value, .tournament-score, .rating-value,
+[data-numeric] { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+
 /* ------------------------------------------------------------- layout */
+/* Elevation instead of border-on-border: hairline rules keep nested surfaces
+   readable without the box-inside-a-box look. */
+:root { --hairline: rgba(148, 163, 255, .12); }
+html[data-theme='light'] { --hairline: rgba(37, 99, 235, .14); }
 .app-shell { min-height: 100vh; display: flex; flex-direction: column; }
 .site-header {
   position: sticky; top: 0; z-index: 60; min-height: var(--header-height);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--hairline);
   background: color-mix(in srgb, var(--bg-2) 88%, transparent);
   backdrop-filter: blur(16px);
 }
@@ -300,10 +314,16 @@ html[data-theme='light'] .brand-mark { box-shadow: 0 6px 16px rgba(15, 23, 52, .
 .pill-warning { border-color: var(--warning); color: var(--warning); }
 
 .card {
-  border: 1px solid var(--border); border-radius: var(--radius);
+  border: 1px solid var(--hairline); border-radius: var(--radius);
   background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 92%, white 8%), var(--surface));
   box-shadow: var(--shadow-soft); padding: 1.25rem;
   min-width: 0;
+}
+/* A card inside a card is a second surface, not a second frame. */
+.card .card {
+  border-color: var(--hairline);
+  background: var(--surface-2);
+  box-shadow: none;
 }
 .checklist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .55rem; }
 .checklist > li { display: flex; gap: .7rem; padding: .7rem .85rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); align-items: flex-start; }
@@ -464,7 +484,9 @@ html[data-theme='light'] .brand-mark { box-shadow: 0 6px 16px rgba(15, 23, 52, .
 .key-square.legal::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: rgba(20, 80, 60, .5); }
 .promotion-overlay {
   position: absolute; inset: 0; z-index: 10; display: grid; place-items: center;
-  background: rgba(6, 10, 14, .48); border-radius: 6px; backdrop-filter: blur(1.5px);
+  /* No blur: this sits over a live board, and a blur on a scrolling board is
+     exactly the kind of compositing a budget phone cannot afford. */
+  background: rgba(6, 10, 14, .62); border-radius: 6px;
 }
 .promotion-dialog {
   background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px;
@@ -1599,4 +1621,181 @@ html[data-wallpaper='on'] .app-shell { position: relative; z-index: 1; }
   .history-table .cell-actions .row { display: flex; flex-wrap: wrap; }
   .history-table .cell-actions .btn { flex: 1 1 auto; justify-content: center; }
   .history-table .cell-opening, .history-table .cell-date, .history-table .cell-control { font-size: .78rem; }
+}
+
+/* ============================================================ 2026 refresh
+   Mobile-first lobby, bots and exhibitions. Everything below is additive: the
+   older screens keep their classes and keep working.
+   ------------------------------------------------------------------------- */
+
+/* Strict colour semantics, made explicit so no new screen invents a fourth. */
+:root {
+  --money: var(--gold);
+  --danger-strong: var(--danger);
+}
+.pill.gold { border-color: color-mix(in srgb, var(--gold) 55%, var(--hairline)); color: var(--gold-text); background: color-mix(in srgb, var(--gold) 12%, var(--surface-2)); }
+.pill.accent { border-color: color-mix(in srgb, var(--accent) 55%, var(--hairline)); color: var(--accent-text); background: color-mix(in srgb, var(--accent) 12%, var(--surface-2)); }
+.pill.live { border-color: color-mix(in srgb, var(--danger) 55%, var(--hairline)); color: var(--danger-text); }
+
+/* ------------------------------------------------------------ lobby hero */
+.play-page { padding-top: .25rem; }
+.play-layout { display: grid; gap: .85rem; align-items: start; }
+.play-layout > *, .play-layout > * > * { min-width: 0; }
+.lobby-hero { display: flex; align-items: flex-end; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.lobby-greeting { font-size: clamp(1.5rem, 5vw, 2rem); font-weight: 800; letter-spacing: var(--tracking-display); margin: .1rem 0 .15rem; }
+.lobby-sub { margin: 0; }
+.lobby-pills { display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; }
+.lobby-pills .pill { padding: .3rem .6rem; font-size: .78rem; }
+.lobby-pills .pill strong { font-weight: 800; }
+
+/* --------------------------------------------------------- quick actions */
+.quick-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.quick-action {
+  display: grid; justify-items: center; gap: .3rem; padding: .7rem .5rem;
+  border: 1px solid var(--hairline); border-radius: 14px; background: var(--surface);
+  color: var(--text); font-weight: 750; font-size: .82rem; text-align: center;
+  box-shadow: var(--shadow-soft); transition: transform .12s ease, border-color .12s ease;
+}
+.quick-action:hover { text-decoration: none; border-color: var(--accent); transform: translateY(-1px); }
+.quick-action svg { color: var(--accent-text); }
+.quick-action:first-child { border-color: color-mix(in srgb, var(--accent) 55%, var(--hairline)); background: color-mix(in srgb, var(--accent) 16%, var(--surface)); }
+.quick-action:first-child svg { color: #fff; }
+
+/* ------------------------------------------------------------ watch live */
+.watch-live { display: grid; gap: .55rem; }
+.section-head { display: flex; align-items: center; gap: .5rem; }
+.section-head h2 { margin: 0; font-size: 1.02rem; letter-spacing: -.015em; }
+.section-head a { margin-left: auto; }
+.watch-grid { display: grid; gap: .6rem; }
+.watch-grid.many { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.watch-empty { display: grid; justify-items: start; }
+
+/* ----------------------------------------------------- exhibition boards */
+.exhibition-card { display: grid; gap: .45rem; padding: .75rem; }
+.exhibition-head { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+.live-pill {
+  display: inline-flex; align-items: center; gap: .35rem; padding: .14rem .5rem;
+  border-radius: 999px; font-size: .66rem; font-weight: 850; letter-spacing: .08em;
+  color: var(--danger-text); background: color-mix(in srgb, var(--danger) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+}
+.live-dot {
+  width: 6px; height: 6px; border-radius: 999px; background: var(--danger);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 60%, transparent);
+  animation: live-pulse 1.8s ease-out infinite;
+}
+@keyframes live-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 55%, transparent); }
+  70% { box-shadow: 0 0 0 7px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+.exhibition-names { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.exhibition-name { display: inline-flex; align-items: center; gap: .3rem; font-size: .82rem; font-weight: 700; min-width: 0; }
+.exhibition-name .tiny { font-weight: 650; }
+.clock {
+  font-variant-numeric: tabular-nums; font-weight: 800; font-size: .88rem;
+  padding: .1rem .45rem; border-radius: 8px; background: var(--surface-2);
+  border: 1px solid var(--hairline); color: var(--text-soft); min-width: 62px; text-align: center;
+}
+.clock.clock-active { color: var(--text); border-color: color-mix(in srgb, var(--accent) 55%, var(--hairline)); background: color-mix(in srgb, var(--accent) 14%, var(--surface-2)); }
+.clock.clock-lg { font-size: 1.15rem; padding: .18rem .6rem; min-width: 78px; }
+.exhibition-board .board-shell, .exhibition-board > div { width: 100%; }
+.exhibition-board.is-compact { max-width: 340px; }
+.exhibition-moves { margin: 0; min-height: 1.2em; overflow-wrap: anywhere; }
+.exhibition-result { display: grid; gap: .1rem; padding: .45rem .6rem; border-radius: 10px; background: color-mix(in srgb, var(--gold) 14%, var(--surface-2)); border: 1px solid color-mix(in srgb, var(--gold) 38%, var(--hairline)); }
+.exhibition-result.big { padding: .7rem .9rem; }
+.exhibition-result.big strong { font-size: 1.15rem; }
+.exhibition-open { justify-self: start; }
+.exhibition-tabs { margin-bottom: .75rem; width: 100%; }
+.exhibition-tabs button { flex: 1 1 0; }
+.exhibition-focus { display: grid; gap: .7rem; }
+.exhibition-players { display: grid; gap: .4rem; }
+.exhibition-player { display: flex; align-items: center; gap: .6rem; }
+.exhibition-player .avatar { flex: 0 0 auto; }
+.exhibition-player .clock { margin-left: auto; }
+.exhibition-focus-board { max-width: 520px; }
+.exhibition-grid { display: grid; gap: .75rem; margin-top: .75rem; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+
+/* -------------------------------------------------------------- bot cards */
+.ladder-progress { display: grid; gap: .6rem; margin-bottom: .85rem; }
+.progress-track { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; border: 1px solid var(--hairline); }
+.progress-track > span { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--gold)); }
+.bot-grid { display: grid; gap: .6rem; grid-template-columns: minmax(0, 1fr); }
+.bot-card { display: flex; gap: .75rem; padding: .8rem; align-items: flex-start; }
+.bot-card.is-locked { opacity: .68; }
+.bot-card.is-crowned { border-color: color-mix(in srgb, var(--gold) 45%, var(--hairline)); }
+.bot-avatar {
+  flex: 0 0 auto; width: 46px; height: 46px; display: grid; place-items: center;
+  font-size: 1.5rem; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--hairline);
+}
+.bot-avatar.large { width: 64px; height: 64px; font-size: 2rem; margin: 0 auto .4rem; }
+.bot-body { min-width: 0; flex: 1 1 auto; display: grid; gap: .15rem; }
+.bot-body > .spread { gap: .5rem; align-items: center; }
+.bot-intro { display: grid; justify-items: center; text-align: center; max-width: 520px; margin: 0 auto; }
+.bot-intro .segmented { width: 100%; margin: .5rem 0 .75rem; }
+.bot-intro .segmented button { flex: 1 1 0; }
+@media (min-width: 720px) { .bot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1180px) { .bot-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* ------------------------------------------------------------ bot game UI */
+.bot-game-page { max-width: 1080px; }
+.bot-game-layout { display: grid; gap: .85rem; align-items: start; }
+.player-strip { display: flex; align-items: center; gap: .6rem; padding: .45rem .2rem; }
+.player-strip .avatar { flex: 0 0 auto; }
+.player-strip > div { min-width: 0; }
+.player-strip .pill { margin-left: auto; }
+.bot-game-side { display: grid; gap: .6rem; }
+.result-card { display: grid; gap: .35rem; border-color: color-mix(in srgb, var(--accent) 40%, var(--hairline)); }
+.result-card.is-win { border-color: color-mix(in srgb, var(--gold) 55%, var(--hairline)); background: color-mix(in srgb, var(--gold) 10%, var(--surface)); }
+.result-card.is-loss { border-color: color-mix(in srgb, var(--danger) 45%, var(--hairline)); }
+@media (min-width: 900px) {
+  .bot-game-layout { grid-template-columns: minmax(0, 1.5fr) minmax(240px, 1fr); }
+}
+
+/* ------------------------------------------------------- mobile create drawer */
+.create-toggle { margin-bottom: .5rem; }
+.create .is-collapsed { display: none; }
+
+/* ----------------------------------------------------------- desktop lobby */
+@media (min-width: 900px) {
+  .play-layout {
+    grid-template-columns: minmax(0, 1.55fr) minmax(290px, 1fr);
+    grid-template-areas:
+      "hero hero"
+      "actions actions"
+      "watch quick"
+      "challenges quick"
+      "create how";
+    gap: .9rem 1rem;
+  }
+  .lobby-hero { grid-area: hero; }
+  .quick-actions { grid-area: actions; }
+  .watch-live { grid-area: watch; }
+  .quick-play { grid-area: quick; }
+  .challenges { grid-area: challenges; }
+  .create { grid-area: create; }
+  .how { grid-area: how; }
+  .quick-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* ------------------------------------------------------------- in a game */
+/* The dock is hidden inside a live game, so the space it reserved goes back to
+   the board, and toasts drop to the safe area instead of floating over it. */
+.app-shell[data-in-game='true'] { padding-bottom: 0; }
+@media (max-width: 760px) {
+  .app-shell[data-in-game='true'] .toast-region { bottom: calc(env(safe-area-inset-bottom) + 12px); }
+  .app-shell[data-in-game='true'] .site-footer { padding-bottom: 1.25rem; }
+}
+
+/* ------------------------------------------------------------- mobile trim */
+@media (max-width: 767px) {
+  :root { --header-height: 56px; }
+  .site-main { padding: .85rem 0 3.25rem; }
+  .lobby-hero { align-items: flex-start; }
+  .exhibition-card { padding: .65rem; }
+  .exhibition-focus-board { max-width: 100%; }
+  .play-page .container, .play-page { padding-inline: 0; }
+  .card { padding: 1rem; }
+  .quick-action { padding: .6rem .35rem; font-size: .78rem; }
 }

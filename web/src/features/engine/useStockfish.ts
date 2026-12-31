@@ -29,6 +29,11 @@ export interface AnalyseInput {
   multipv?: number;
   /** UCI `Skill Level` (0 weakest, 20 full strength). Omit for full strength. */
   skillLevel?: number;
+  /**
+   * Stop after this many nodes. A node budget gives the same strength on a cheap
+   * phone and a laptop, which a think time never does; the bots rely on it.
+   */
+  nodes?: number;
 }
 
 type EngineStatus = 'loading' | 'ready' | 'analysing' | 'error';
@@ -221,7 +226,8 @@ export function useStockfish() {
       requestRef.current = { id, resolve, reject, lines: [], engine: engineName || 'Stockfish UCI', nodes: null, nps: null, timer };
       const depth = Math.min(Math.max(input.depth ?? 14, 1), 22);
       const timeMs = Math.min(Math.max(input.timeMs ?? 900, 100), 8000);
-      const multipv = Math.min(Math.max(input.multipv ?? 1, 1), 4);
+      // Bots above the beginner range ask for up to six candidate moves.
+      const multipv = Math.min(Math.max(input.multipv ?? 1, 1), 6);
       const moves = input.moves ?? [];
       const position = input.fen === START_FEN
         ? `position startpos${moves.length ? ` moves ${moves.join(' ')}` : ''}`
@@ -235,7 +241,10 @@ export function useStockfish() {
       worker.postMessage(`setoption name Skill Level value ${skillLevel}`);
       worker.postMessage('ucinewgame');
       worker.postMessage(position);
-      worker.postMessage(`go depth ${depth} movetime ${timeMs}`);
+      const nodes = input.nodes && input.nodes > 0 ? Math.min(Math.round(input.nodes), 5_000_000) : null;
+      worker.postMessage(nodes
+        ? `go depth ${depth} nodes ${nodes} movetime ${timeMs}`
+        : `go depth ${depth} movetime ${timeMs}`);
     });
   }, [engineName]);
 

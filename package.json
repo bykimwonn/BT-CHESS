@@ -34,7 +34,9 @@
     "brand:assets": "node scripts/build-brand-assets.mjs",
     "postinstall": "node scripts/vendor-engine.mjs && node scripts/build-if-needed.mjs",
     "test:browser": "npm run build:server && npm run build:web && node tests/browser.mjs",
-    "test:deploy": "npm run build:server && node tests/deploy-entrypoint.mjs"
+    "test:deploy": "npm run build:server && node tests/deploy-entrypoint.mjs",
+    "exhibitions:generate": "tsx scripts/generate-exhibitions.ts",
+    "bots:strength": "tsx scripts/bot-strength.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.5.11",

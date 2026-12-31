@@ -150,7 +150,10 @@ describe('puzzles page', () => {
     fireEvent.click(square('a1'));
     fireEvent.click(square('a2'));
 
-    await waitFor(() => expect(screen.getByText('Not this time')).toBeTruthy());
+    // The miss is painted after the attempt round-trip. A loaded CI runner can
+    // take a few seconds over that; the assertion is about the outcome, not the
+    // latency, so it waits rather than racing the one-second default.
+    await waitFor(() => expect(screen.getByText('Not this time')).toBeTruthy(), { timeout: 5_000 });
     expect(attempts[0]).toMatchObject({ id: 'p-mate1', body: { moves: ['a1a2'] } });
     expect(screen.getByText(/−9|-9/)).toBeTruthy();
     expect(screen.getByText('a1a8')).toBeTruthy();

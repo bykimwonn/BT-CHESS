@@ -1,29 +1,32 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ALLOWED_STAKES_CENTS, formatStakeCents,
+  ALLOWED_STAKES_CENTS, formatCents, formatStakeCents,
   type PlatformStatus, type TimeControl,
 } from '@shared/contracts';
 import { api, errorMessage } from '../lib/api';
 import { summarizeMode } from '../lib/platformMode';
+import { useMediaQuery } from '../lib/useMediaQuery';
 import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
 import { Icon } from '../components/Icon';
-import { PageHeader } from '../components/PageHeader';
 import { QuoteDisclosure, type CompetitionQuote } from '../components/Competition';
 import { CreateGameCard } from '../components/CreateGameCard';
 import { OpenChallenges } from '../components/OpenChallenges';
+import { ExhibitionBoard } from '../components/ExhibitionBoard';
+import { useExhibitions } from '../features/bots/useExhibitions';
 
 /**
- * The lobby: post a challenge, accept one from the live feed, or join
- * matchmaking. Stakes are picked in exactly two places — the shared
- * `CreateGameCard` (posting) and the compact quick-match panel (queueing) — and
- * both price themselves from the server quote, so no two numbers on this page
- * can disagree.
+ * The lobby.
+ *
+ * Order on a phone is deliberate: greeting, three buttons, what is live, what is
+ * open to accept, and only then the create form — because posting a challenge is
+ * the slowest path to a game and it used to sit at the top of the screen. On a
+ * laptop the create card keeps its old place, expanded, next to the feed.
  */
 
-/** Four stake chips plus Free: enough to choose, not a wall of buttons. */
+/** Three stakes plus Free: enough to choose, not a wall of buttons. */
 const QUICK_STAKES = [100, 500, 1000] as const;
 
 const TIME_CONTROLS: Array<{ key: string; label: string; timeControl: TimeControl }> = [
@@ -107,7 +110,7 @@ function QuickMatch() {
   };
 
   return (
-    <section className="card quick-match" data-testid="quick-match">
+    <section className="card quick-match" id="quick-match" data-testid="quick-match">
       <div className="card-header">
         <div>
           <h2 className="card-title">Quick match</h2>
@@ -133,6 +136,7 @@ function QuickMatch() {
           ))}
         </div>
         {stake > 0 && quote.data && <QuoteDisclosure quote={quote.data} showAccept accepted={termsAccepted} onAccept={setTermsAccepted} />}
+        {stake > 0 && <p className="tiny muted" style={{ margin: 0 }}>Real money · 18+ verified players only · authorised where we operate.</p>}
         {stake > 0 && quote.isLoading && <span className="loading" />}
         {queued ? (
           <div className="alert alert-warning">
@@ -155,14 +159,47 @@ function QuickMatch() {
   );
 }
 
+function greeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 18) return 'Good afternoon';
+  return 'Good evening';
+}
+
 export function PlayPage() {
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const isMobile = useMediaQuery('(max-width: 767px)');
+  const [createOpen, setCreateOpen] = useState(false);
+  const createRef = useRef<HTMLElement | null>(null);
+
   const status = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
   const mode = summarizeMode(status.data);
 
-  // `?mode=stakes` opens the staked ladder; `?mode=invite` opens the link flow.
+  // Rating and balance are one query each and share the cache with the pages
+  // that own them, so the pills never show a second, different number.
+  const me = useQuery({
+    queryKey: ['me-summary'],
+    queryFn: () => api<{ rating?: number | null }>('/me'),
+    enabled: Boolean(user),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const wallet = useQuery({
+    queryKey: ['wallet'],
+    queryFn: () => api<{ availableCents: number; currency: string }>('/wallet'),
+    enabled: Boolean(user),
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  // The lobby only needs to know the boards are running: five seconds is plenty
+  // there, two seconds is right on the exhibition page itself.
+  const exhibitions = useExhibitions(true, 5_000);
+  // One board on a phone, the whole hall on a laptop.
+  const liveBoards = isMobile ? exhibitions.boards.slice(0, 1) : exhibitions.boards;
+
   const requested = searchParams.get('mode');
   const defaultStake = useMemo(() => {
     if (requested !== 'stakes') return 0;
@@ -170,47 +207,114 @@ export function PlayPage() {
   }, [requested]);
 
   useEffect(() => {
-    // The lobby feed refreshes itself; a fresh page load should not show a
-    // challenge the server has already matched.
     void queryClient.invalidateQueries({ queryKey: ['challenges'] });
   }, [queryClient]);
 
+  // The drawer starts closed on a phone and is always expanded on a laptop.
+  useEffect(() => { if (!isMobile) setCreateOpen(true); }, [isMobile]);
+
+  const openCreate = () => {
+    setCreateOpen(true);
+    window.setTimeout(() => createRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40);
+  };
+
+  const rating = me.data?.rating ?? null;
+  const balance = wallet.data ? formatCents(wallet.data.availableCents) : null;
+
   return (
-    <div className="container">
-      <PageHeader
-        eyebrow="Live lobby"
-        title="Play chess"
-        description="Post a challenge, accept one from the live feed, or queue for a rating-aware match. Every opponent is a real signed-in account."
-        actions={user
-          ? <a className="btn btn-primary" href="#create-game"><Icon name="play" size={17} /> Create a game</a>
-          : <a className="btn btn-primary" href="#create-game"><Icon name="play" size={17} /> Sign in to play</a>}
-      />
-
-      {/* One line, one source: the same /status flags the banner and wallet read. */}
-      <section className="card play-mode-card" data-testid="play-mode">
-        <div className="spread" style={{ flexWrap: 'wrap', gap: '.4rem' }}>
-          <span className={`pill ${mode.tone}`} title={mode.message}>{mode.label}</span>
-          <span className="tiny muted">{mode.message}</span>
-        </div>
-      </section>
-
+    <div className="container play-page">
       <div className="play-layout">
-        <div className="stack">
-          <CreateGameCard
-            defaultStakeCents={defaultStake}
-            defaultVisibility={requested === 'invite' ? 'private' : 'open'}
-          />
+        <header className="lobby-hero">
+          <div className="lobby-hello">
+            <span className="eyebrow">Live lobby</span>
+            <h1 className="lobby-greeting">
+              {user ? `${greeting()}, ${user.displayName || user.username}` : 'Play chess'}
+            </h1>
+            <p className="tiny muted lobby-sub">
+              {user ? 'Free games, rated games, or a bot on the ladder.' : 'Every opponent is a real signed-in account.'}
+            </p>
+          </div>
+          <div className="lobby-pills">
+            {user && rating !== null && <span className="pill"><span className="tiny muted">Rating</span> <strong className="tabular">{rating}</strong></span>}
+            {user && balance && <span className="pill gold"><span className="tiny muted">Wallet</span> <strong className="tabular">{balance}</strong></span>}
+            {!user && <Link className="btn btn-sm btn-primary" to="/auth?next=/play">Sign in to play</Link>}
+          </div>
+        </header>
+
+        <nav className="quick-actions" aria-label="Quick actions">
+          <a className="quick-action" href="#quick-match">
+            <Icon name="play" size={18} />
+            <span>Quick Play</span>
+          </a>
+          <Link className="quick-action" to="/bots">
+            <Icon name="robot" size={18} />
+            <span>Play a Bot</span>
+          </Link>
+          <Link className="quick-action" to="/competitions">
+            <Icon name="trophy" size={18} />
+            <span>Tournaments</span>
+          </Link>
+        </nav>
+
+        <section className="watch-live" aria-label="Watch live">
+          <div className="section-head">
+            <h2>Watch live</h2>
+            <span className="live-pill"><span className="live-dot" /> LIVE</span>
+            <Link className="tiny" to="/exhibitions">All boards</Link>
+          </div>
+          {liveBoards.length ? (
+            <div className={`watch-grid ${liveBoards.length > 1 ? 'many' : ''}`}>
+              {liveBoards.map((board) => <ExhibitionBoard key={board.timeControl} board={board} compact />)}
+            </div>
+          ) : (
+            <div className="card watch-empty">
+              <strong>No live games right now.</strong>
+              <p className="tiny muted" style={{ margin: '.2rem 0 .5rem' }}>
+                The exhibition boards start themselves every few seconds — try again in a moment.
+              </p>
+              <button className="btn btn-sm" onClick={exhibitions.refresh}>Refresh</button>
+            </div>
+          )}
+        </section>
+
+        <div className="quick-play">
+          <QuickMatch />
+        </div>
+
+        <div className="challenges">
           <OpenChallenges showFilters heading="Open challenges" />
         </div>
-        <aside className="sidebar">
-          <QuickMatch />
+
+        <section className="create" ref={createRef} id="create-game">
+          {isMobile && (
+            <button
+              className="btn btn-primary btn-block create-toggle"
+              aria-expanded={createOpen}
+              onClick={() => (createOpen ? setCreateOpen(false) : openCreate())}
+            >
+              {createOpen ? 'Close' : '+ Create Game'}
+            </button>
+          )}
+          <div className={createOpen ? '' : 'is-collapsed'}>
+            <CreateGameCard
+              defaultStakeCents={defaultStake}
+              defaultVisibility={requested === 'invite' ? 'private' : 'open'}
+            />
+          </div>
+        </section>
+
+        <aside className="how">
           <section className="card">
-            <div className="card-header"><h2 className="card-title">How a game starts</h2></div>
+            <div className="card-header">
+              <h2 className="card-title">How a game starts</h2>
+              <span className={`pill ${mode.tone}`} title={mode.message}>{mode.label}</span>
+            </div>
             <ol className="small soft play-steps">
               <li>You post the terms — time control, rated or casual, and any stake.</li>
               <li>The server locks the terms hash; a staked challenge reserves both stakes only when it is accepted.</li>
               <li>The result is decided by the server, and settlement is exactly once.</li>
             </ol>
+            <p className="tiny muted" data-testid="play-mode" style={{ margin: 0 }}>{mode.message}</p>
           </section>
         </aside>
       </div>

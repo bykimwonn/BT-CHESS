@@ -18,17 +18,19 @@ const status = {
   ledgerBaseCurrency: 'USD', freePlayGlobal: true,
 };
 
-function renderLayout() {
+function renderLayout(path = '/play') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <ToastProvider>
         <ThemeProvider>
           <AuthProvider>
-            <MemoryRouter initialEntries={['/play']}>
+            <MemoryRouter initialEntries={[path]}>
               <Routes>
                 <Route element={<Layout />}>
-                  <Route path="/play" element={<div>Lobby</div>} />
+                  <Route path="/play" element={<div>Lobby page</div>} />
+                  <Route path="/wallet" element={<div>Wallet page</div>} />
+                  <Route path="/game/:id" element={<div>Board page</div>} />
                 </Route>
               </Routes>
             </MemoryRouter>
@@ -75,11 +77,31 @@ describe('site header', () => {
     expect(drawer.textContent).toMatch(/Install app/);
   });
 
-  it('lets a visitor dismiss the one-line compliance strip', async () => {
-    renderLayout();
+  it('shows the compliance strip on the wallet, where money actually moves', async () => {
+    renderLayout('/wallet');
     expect(await screen.findByText(/Free chess only/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Dismiss compliance notice/i }));
     await waitFor(() => expect(screen.queryByText(/Free chess only/i)).toBeNull());
     expect(window.localStorage.getItem('rs_status_banner_dismissed')).toBe('1');
+  });
+
+  it('keeps the strip off the lobby, where it only cost board space', async () => {
+    renderLayout('/play');
+    await screen.findByText('Lobby page');
+    await waitFor(() => expect(screen.queryByText(/Free chess only/i)).toBeNull());
+    expect(screen.queryByRole('button', { name: /Dismiss compliance notice/i })).toBeNull();
+  });
+
+  it('keeps the dock on an ordinary page, so home is still one thumb away', async () => {
+    renderLayout('/play');
+    await screen.findByText('Lobby page');
+    expect(document.querySelector('.dock-nav')).not.toBeNull();
+  });
+
+  it('gives a live game the whole screen: no dock under the board', async () => {
+    renderLayout('/game/9f2a');
+    await screen.findByText('Board page');
+    // The dock is the only fixed bottom bar; on a board it would cover a clock.
+    expect(document.querySelector('.dock-nav')).toBeNull();
   });
 });

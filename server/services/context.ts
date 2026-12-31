@@ -26,6 +26,9 @@ import { TournamentService } from '../tournament/service.js';
 import { TournamentMoneyService } from '../tournament/money.js';
 import { NationalIdService } from '../kyc/nationalId.js';
 import { FraudService } from '../fraud/service.js';
+import { BotService } from '../bots/service.js';
+import { ExhibitionService } from '../bots/exhibitions.js';
+import { ArchiveService } from '../bots/archive.js';
 import type { RealtimeService } from '../games/realtime.js';
 
 export interface AppContext {
@@ -54,6 +57,12 @@ export interface AppContext {
   fairPlay: FairPlayService;
   fairPlayAutomation: FairPlayAutomation;
   admin: AdminService;
+  /** The bot ladder. Browser-played games; no engine runs on this side. */
+  bots: BotService;
+  /** Bot exhibitions, served from a pre-generated pool on a shared schedule. */
+  exhibitions: ExhibitionService;
+  /** Anonymous opening book learned from finished human games. */
+  archive: ArchiveService;
   realtime: RealtimeService | null;
   /** Whether the database schema matches this build. Reported on /api/health. */
   schema?: SchemaStatus;
@@ -90,8 +99,12 @@ export function createContext(db: Database, log: AppLogger = createLogger()): Ap
   const manualMoney = new ManualMobileMoneyService(db, ledger, compliance, eligibility, auth, fairPlay);
   const cash = new CashVoucherService(db, ledger, compliance, log);
   const admin = new AdminService(db, compliance, config, auth, games, ledger, settlement, payments, engine, analysis, mailer, log, fairPlayAutomation);
+  const bots = new BotService(db, log);
+  const exhibitions = new ExhibitionService(db, log);
+  const archive = new ArchiveService(db, log);
   return {
     db, log, compliance, config, mailer, eligibility, kyc, support, auth, ledger, settlement, games,
-    competition, tournaments, tournamentMoney, nationalId, fraud, payments, manualMoney, cash, engine, analysis, fairPlay, fairPlayAutomation, admin, realtime: null,
+    competition, tournaments, tournamentMoney, nationalId, fraud, payments, manualMoney, cash, engine, analysis, fairPlay, fairPlayAutomation, admin,
+    bots, exhibitions, archive, realtime: null,
   };
 }

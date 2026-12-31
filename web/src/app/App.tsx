@@ -22,6 +22,9 @@ import { SupportPage } from '../pages/SupportPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 import { AppLoading } from '../components/AppLoading';
 import { ChooseUsernamePage } from '../pages/ChooseUsernamePage';
+import { BotsPage } from '../pages/BotsPage';
+import { BotGamePage } from '../pages/BotGamePage';
+import { ExhibitionsPage } from '../pages/ExhibitionsPage';
 import { useAuth } from './AuthProvider';
 
 /**
@@ -52,6 +55,21 @@ const WalletPage = lazy(() => import('../pages/WalletPage').then((module) => ({ 
 const AdminPage = lazy(() => import('../pages/AdminPage').then((module) => ({ default: module.AdminPage })));
 const AgentPage = lazy(() => import('../pages/AgentPage').then((module) => ({ default: module.AgentPage })));
 
+/**
+ * `/profile` with no name is the link every page used to build. Rather than a
+ * 404 it goes to the signed-in player's own profile, and to sign-in if nobody is
+ * signed in.
+ */
+function OwnProfileRedirect() {
+  const { user, loading } = useAuth();
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (loading) return;
+    navigate(user ? `/profile/${encodeURIComponent(user.username)}` : '/auth?next=/play', { replace: true });
+  }, [loading, user, navigate]);
+  return <AppLoading label="Opening your profile…" />;
+}
+
 export function App() {
   return (
     <Suspense fallback={<AppLoading label="Loading this screen…" />}>
@@ -80,7 +98,12 @@ export function App() {
         <Route path="train" element={<TrainPage />} />
         <Route path="boards" element={<BoardsPage />} />
         <Route path="leaderboard" element={<LeaderboardPage />} />
+        {/* `/profile` on its own has no username: send the player to their own. */}
+        <Route path="profile" element={<OwnProfileRedirect />} />
         <Route path="profile/:username" element={<ProfilePage />} />
+        <Route path="bots" element={<BotsPage />} />
+        <Route path="bots/:botId" element={<BotGamePage />} />
+        <Route path="exhibitions" element={<ExhibitionsPage />} />
         <Route path="help" element={<HelpPage />} />
         <Route path="legal" element={<LegalPage />} />
         <Route path="wallet" element={<RequireAuth><WalletPage /></RequireAuth>} />

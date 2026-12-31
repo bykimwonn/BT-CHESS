@@ -15,6 +15,7 @@ UniChess is a production-oriented online chess competition application built as 
 - Paynow, EcoCash and PesePay server adapters based on published documentation; signed/hash-verified callbacks, server-to-server status checks, sandbox/production separation, explicit disabled OneMoney adapter; no fake deposits or redirect-based success.
 - Secure auth: Argon2id, rotating sessions, CSRF, rate limits, optional player TOTP, RBAC, production WebAuthn passkey/confirmation for privileged admin actions, email verification, password recovery, session revocation, security/audit logs.
 - Genuine GPL-3.0 Stockfish 19 Lite WASM UCI engine in browser and Node, with health checks, cancellation, concurrency limits, move-quality summaries, and automated fair-play screening (rating-aware engine evidence, timing, focus, sandbagging and collusion signals) that settles the obvious cases itself and routes only the ambiguous ones to a person — see [docs/FAIR-PLAY.md](docs/FAIR-PLAY.md).
+- **Bot ladder, exhibitions and an opening book**: twenty bots at levels 1–20 (each beatable once for a crown, with no effect on rating, money, tournaments or prizes), three always-live bot exhibitions replayed on one shared server schedule with ticking clocks, and an anonymous opening book learned from finished human games with a one-switch opt-out — see [docs/BOTS.md](docs/BOTS.md).
 - **Practice board**: play the same Stockfish build at eight strengths (Skill Level, depth, think time and deliberate blunders at the lowest levels), with takeback, hints, a move review and PGN export. Practice is unrated, unstaked and never sent to the server.
 - **FIDE ratings**: every finished game is rated with the FIDE Rating Regulations (Handbook B.02) — K = 40 until 30 rated games, K = 20 below 2400, K = 10 once a published rating has reached 2400, K = 40 for juniors under 2300 until the year of their 18th birthday, a 400-point difference cap below 2650, a K × n ≤ 700 monthly ceiling, rounding to the nearest point with .5 away from zero, and a 1400 floor from a 1500 seed. The rating and its K-factor are recorded in `rating_history` for every game.
 - **Uncluttered board screen**: the live game is the board, two name plates (opponent above, you below) showing FIDE rating, clock, connection and captures, the score sheet and the result. No game-id, version counters, server-time strings or engine panel during play.
@@ -179,6 +180,7 @@ All adapters are unconfigured until credentials and merchant approval are suppli
 - [International architecture](docs/INTERNATIONAL.md)
 - [API](docs/API.md)
 - [Board, premoves and puzzle flow](docs/BOARD.md)
+- [Bots, exhibitions and the opening book](docs/BOTS.md)
 - [Deployment](docs/DEPLOYMENT.md)
 - [Operations](docs/OPERATIONS.md)
 - [Payments](docs/PAYMENTS.md)

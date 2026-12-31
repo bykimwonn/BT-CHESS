@@ -116,6 +116,19 @@ async function playMove(page, from, to) {
   await page.getByRole('button', { name: 'Move', exact: true }).click();
 }
 
+/**
+ * Below 768px the create form lives behind a "+ Create Game" drawer, so a phone
+ * test has to open it the way a player would. On a laptop there is no toggle and
+ * the card is already expanded.
+ */
+async function openCreateDrawer(page) {
+  const toggle = page.locator('.create-toggle');
+  if (await toggle.count()) {
+    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+  }
+  await page.getByTestId('create-game').waitFor({ timeout: 15_000 });
+}
+
 async function overflow(page) {
   return page.evaluate(() => {
     const innerWidth = window.innerWidth;
@@ -443,7 +456,7 @@ async function run() {
     check('board studio: chosen palette is still selected after reload', /Midnight gold/.test(studioPressed), studioPressed);
 
     await pageA.setViewportSize({ width: 390, height: 844 });
-    for (const route of ['/', '/play', '/competitions', '/tournaments', '/puzzles', '/learn', '/train', '/boards', '/analysis', '/leaderboard', '/wallet', '/settings', '/history', '/profile', '/about', '/help', '/legal']) {
+    for (const route of ['/', '/play', '/competitions', '/tournaments', '/puzzles', '/learn', '/train', '/boards', '/analysis', '/leaderboard', '/wallet', '/settings', '/history', '/profile', '/about', '/help', '/legal', '/bots', '/bots/bot-01', '/exhibitions']) {
       await pageA.goto(`${base}${route}`, { waitUntil: 'domcontentloaded' });
       const size = await overflow(pageA);
       check(`no horizontal overflow at 390px on ${route}`, size.scrollWidth <= size.innerWidth + 1, size);
@@ -452,6 +465,11 @@ async function run() {
     await pageA.goto(`${base}/game/${gameId}`, { waitUntil: 'domcontentloaded' });
     const gameSize = await overflow(pageA);
     check('no horizontal overflow at 390px on the live game screen', gameSize.scrollWidth <= gameSize.innerWidth + 1, gameSize);
+    // A live game owns the phone: no dock over the board, and the compliance
+    // strip belongs to the wallet, not to every page.
+    check('the dock is hidden on the board and the lobby has no compliance ribbon',
+      (await pageA.locator('.dock-nav').count()) === 0
+      && (await pageA.getByText(/Free chess only/i).count()) === 0);
 
     // Restart the API process against the same database and verify persistence
     // through the browser session without recreating any data.
@@ -525,6 +543,7 @@ async function run() {
 
     // ---- Own challenge: cancel it from the lobby and the reserved stake goes back.
     await whitePage.goto(`${base}/play`, { waitUntil: 'domcontentloaded' });
+    await openCreateDrawer(whitePage);
     await whitePage.getByTestId('create-game').getByRole('button', { name: /Public lobby/i }).click();
     await whitePage.getByTestId('create-game').getByRole('button', { name: 'Post challenge' }).click();
     await whitePage.getByTestId('create-game-posted').waitFor({ timeout: 15_000 });

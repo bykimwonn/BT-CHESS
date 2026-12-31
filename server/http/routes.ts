@@ -719,6 +719,59 @@ export function createApiRouter(ctx: AppContext): Router {
     ];
   }
 
+  // ------------------------------------------------- bots, exhibitions, book
+  // Bots are played entirely in the browser. These routes only hand out the
+  // configuration, record that a ladder game started, and check the finished
+  // move list — the server never starts an engine for any of this.
+  router.get('/bots', wrap(async (req, res) => {
+    const viewer = (req as AuthedRequest).auth?.id ?? null;
+    res.json(await ctx.bots.ladder(viewer));
+  }));
+
+  router.get('/bots/ladder', protectedRoute, wrap(async (req, res) => {
+    res.setHeader('cache-control', 'no-store');
+    res.json(await ctx.bots.ladder(user(req).id));
+  }));
+
+  router.post('/bots/games', protectedRoute, wrap(async (req, res) => {
+    const input = z.object({
+      botId: z.string().trim().min(3).max(20),
+      colour: z.enum(['white', 'black']).default('white'),
+    }).parse(req.body);
+    const game = await ctx.bots.start(user(req).id, input.botId, input.colour);
+    res.status(201).json({
+      gameId: game.gameId,
+      bot: { id: game.bot.id, name: game.bot.name, level: game.bot.level, avatar: game.bot.avatar },
+      playerColor: game.playerColor,
+    });
+  }));
+
+  // The browser sends the whole game; the server replays it. Illegal moves, an
+  // unfinished position, or a game that was never started for this player are
+  // all refused before a crown can exist.
+  router.post('/bots/games/:id/finish', protectedRoute, wrap(async (req, res) => {
+    const input = z.object({ moves: z.array(z.string().max(6)).max(600) }).parse(req.body);
+    const result = await ctx.bots.finish(user(req).id, req.params.id, input.moves);
+    res.json(result);
+  }));
+
+  // Before it studies the position, a bot may ask what humans played. A miss is
+  // normal and never an error: the browser falls back to the engine.
+  router.get('/bots/book', wrap(async (req, res) => {
+    const fen = String(req.query.fen ?? '').slice(0, 120);
+    const level = Math.min(20, Math.max(1, Number(req.query.level ?? 1) || 1));
+    if (!fen.includes('/')) { res.json({ move: null, games: 0, source: 'none' }); return; }
+    res.setHeader('cache-control', 'public, max-age=30');
+    res.json(await ctx.archive.bookMove(fen, level));
+  }));
+
+  // One shared schedule, so two browsers watching the same board see the same
+  // position and the same clocks. Nothing here is per-visitor.
+  router.get('/exhibitions/live', wrap(async (_req, res) => {
+    res.setHeader('cache-control', 'no-store');
+    res.json(await ctx.exhibitions.live());
+  }));
+
   // ------------------------------------------------------------- puzzles
   // Filters exist so the UI can offer a theme strip without downloading the set:
   // `?theme=mateIn2&minRating=1000&maxRating=1400&limit=12`.
@@ -971,6 +1024,16 @@ export function createApiRouter(ctx: AppContext): Router {
   // -------------------------------------------------------------- account
   router.get('/me', protectedRoute, wrap(async (req, res) => {
     res.json(await ctx.games.profileStats(user(req).id));
+  }));
+  // Finished games may be used anonymously to teach the bot opening book. The
+  // setting is the only place a player can say no, and the maintenance pass
+  // reads it before a game is ever copied.
+  router.get('/me/privacy', protectedRoute, wrap(async (req, res) => {
+    res.json(await ctx.archive.preference(user(req).id));
+  }));
+  router.patch('/me/privacy', protectedRoute, wrap(async (req, res) => {
+    const body = z.object({ archiveGames: z.boolean() }).parse(req.body ?? {});
+    res.json(await ctx.archive.setPreference(user(req).id, body.archiveGames));
   }));
   router.get('/me/mobile-money', protectedRoute, wrap(async (req, res) => {
     res.json(await ctx.manualMoney.profile(user(req).id));

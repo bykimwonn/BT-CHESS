@@ -30,7 +30,10 @@ describe('device status bar', () => {
     const nudge = await screen.findByText(/Weak connection/i, undefined, { timeout: 3000 });
     expect(nudge).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    await waitFor(() => expect(screen.queryByText(/Weak connection/i)).toBeNull());
+    // Dismissing removes the nudge immediately. Waiting here would also catch a
+    // *later* re-warning from the next latency sample, which is a different
+    // behaviour and a slower machine makes that window long enough to trip on.
+    expect(screen.queryByText(/Weak connection/i)).toBeNull();
   });
 
   it('switches to offline when the browser loses the network', async () => {

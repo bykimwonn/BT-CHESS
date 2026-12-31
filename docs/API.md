@@ -43,6 +43,9 @@ Validation failures (`400`, code `validation_error`) also include the problem pe
 | GET | `/users/:username/profile`, `/users/:username/games` | Public profile and game history |
 | GET | `/puzzles`, `/challenges`, `/invites/:token` | Public training and lobby data |
 | POST | `/competitions/quote`, `/competitions/fee-preview` | Server-generated hashed terms and fee math |
+| GET | `/bots`, `/bots/ladder` | The bot ladder; optional authentication adds your crowns |
+| GET | `/bots/book?fen=&level=` | Opening-book suggestion for a position (`{move:null}` on a miss, 30 s cache) |
+| GET | `/exhibitions/live` | The three live bot exhibition boards; one shared schedule, `no-store` |
 
 ## Authenticated
 
@@ -55,6 +58,8 @@ Validation failures (`400`, code `validation_error`) also include the problem pe
 | Games | `GET /games`, `GET /games/history`, `POST /games/:id/moves`, `/games/:id/resign`, `/games/:id/draw-offer`, `/games/:id/draw-answer`, `/games/:id/claim-draw`, `/games/:id/dispute` |
 | Competitions | `POST /challenges`, `/challenges/:id/accept`, `/challenges/:id/invite`, `DELETE /challenges/:id`, `POST /matchmaking`, `DELETE /matchmaking` |
 | Responsible play | `GET /responsible-play/restrictions`, `POST /responsible-play/limits`, `POST /responsible-play/self-exclude` |
+| Bots | `POST /bots/games` (`{botId, colour}` → `{gameId, bot, playerColor}`, 201), `POST /bots/games/:id/finish` (`{moves}` → `{result, crownAwarded, alreadyFinished, ladder}`); crowns touch no ledger, rating, tournament or prize |
+| Privacy | `GET/PATCH /me/privacy` (`{archiveGames}`) — the anonymous game-archive opt-out |
 
 ## Administrator
 

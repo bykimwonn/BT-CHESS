@@ -30,6 +30,50 @@ function SoundPreference() {
 }
 
 /**
+ * The anonymised game archive, as a switch the player owns.
+ *
+ * Finished games can teach the bots' opening book — counts only, no names, no
+ * ids, no timestamps. This is the one place to refuse, and refusing is
+ * honoured by the maintenance pass before a game is ever copied.
+ */
+function ArchivePreference() {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const preference = useQuery({ queryKey: ['privacy'], queryFn: () => api<{ archiveGames: boolean }>('/me/privacy') });
+  const [busy, setBusy] = useState(false);
+  const allowed = preference.data?.archiveGames ?? true;
+
+  const toggle = async (next: boolean) => {
+    setBusy(true);
+    try {
+      const saved = await api<{ archiveGames: boolean }>('/me/privacy', { method: 'PATCH', body: { archiveGames: next } });
+      queryClient.setQueryData(['privacy'], saved);
+      toast.success(next ? 'Archive sharing on' : 'Archive sharing off',
+        next ? 'Finished games may be used anonymously to improve the bots.' : 'Your finished games will not be used.');
+    } catch (error) {
+      toast.error('Could not save that preference', errorMessage(error));
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <section className="card">
+      <h2 className="card-title">Game archive</h2>
+      <p className="small soft" style={{ marginTop: '.2rem' }}>
+        Finished games can teach the bots a small opening book. Only the first sixteen moves and the
+        result are counted — never your name, account or the exact game.
+      </p>
+      <label className="checkbox">
+        <input type="checkbox" checked={allowed} disabled={busy || preference.isLoading}
+          onChange={(event) => void toggle(event.target.checked)} />
+        Allow my finished games to be used anonymously
+        <span className="tiny muted">{allowed ? 'on' : 'off'}</span>
+      </label>
+      {preference.isError && <p className="tiny muted">We could not read this setting. Try reloading.</p>}
+    </section>
+  );
+}
+
+/**
  * Four tabs, sized for a 390px phone. Every hash that older builds and shared
  * links used still lands on the tab that now owns that content.
  */
@@ -426,6 +470,9 @@ export function SettingsPage() {
         </div></aside>
         <div style={{ gridColumn: '1 / -1' }}>
           <WallpaperSettings />
+        </div>
+        <div style={{ gridColumn: '1 / -1' }}>
+          <ArchivePreference />
         </div>
       </div>}
 

@@ -17,6 +17,8 @@ export interface MaintenanceRun {
   kyc: Awaited<ReturnType<AppContext['kyc']['reconcilePending']>> | null;
   /** Alerts the request path could not finish, retried here. */
   adminAlerts: { sent: number; failed: number; remaining: number } | null;
+  /** Finished human games copied into the anonymous opening book. */
+  archive: Awaited<ReturnType<AppContext['archive']['ingestPending']>> | null;
 }
 
 /**
@@ -27,7 +29,7 @@ export interface MaintenanceRun {
 const skippedRun = (): MaintenanceRun => ({
   skipped: true, timedOutGames: 0, abandonedGames: 0, challengesExpired: 0,
   ticketsExpired: 0, cashItemsExpired: 0, tournamentsFinished: 0, tournamentsCancelled: 0,
-  settlements: null, payments: null, kyc: null, adminAlerts: null,
+  settlements: null, payments: null, kyc: null, adminAlerts: null, archive: null,
 });
 
 /**
@@ -45,7 +47,7 @@ async function executeLightMaintenance(ctx: AppContext): Promise<MaintenanceRun>
     ticketsExpired: 0, cashItemsExpired: 0,
     tournamentsFinished: tournaments.finished.length,
     tournamentsCancelled: tournaments.cancelled.length,
-    settlements: null, payments: null, kyc: null, adminAlerts,
+    settlements: null, payments: null, kyc: null, adminAlerts, archive: null,
   };
 }
 
@@ -68,6 +70,9 @@ async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
     // An operator alert written by a request that was frozen mid-SMTP is still
     // in the queue; this is the pass that gets it out.
     const adminAlerts = await drainAdminAlerts();
+    // Learning from human games happens on the clock, not on a page view: the
+    // batch is small, idempotent per game, and skips anything under review.
+    const archive = await ctx.archive.ingestPending(25);
     if (tournaments.finished.length || tournaments.cancelled.length) ctx.realtime?.emitTournamentsChanged();
     return {
       skipped: false,
@@ -82,6 +87,7 @@ async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
       payments,
       kyc,
       adminAlerts,
+      archive,
     };
 }
 

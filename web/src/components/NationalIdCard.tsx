@@ -68,7 +68,7 @@ export function NationalIdCard() {
   };
 
   return (
-    <section className="card" data-testid="national-id-card">
+    <section className="card" id="national-id" data-testid="national-id-card">
       <div className="card-header">
         <h2 className="card-title">National ID verification</h2>
         <span className={`pill${status === 'approved' ? ' pill-teal' : status === 'rejected' ? ' pill-warn' : ''}`}>{copy.title}</span>

@@ -24,12 +24,16 @@ export function createHttpApp(ctx: AppContext, log: AppLogger, options: { serveW
         // The hash authorizes only the static boot recovery script in web/index.html.
         // tests/unit/boot-recovery.test.ts recomputes it, because a stale hash
         // silently blocks the one script that can rescue a stuck splash.
-        scriptSrc: ["'self'", "'wasm-unsafe-eval'", "'sha256-RyRm6xBEiIE6+B9WLlmkO6JMnq1X0KpJsqHQvslgNJ0='"],
+        // Google Identity Services is the only third party that may run script
+        // here, and only its sign-in client. It is inert when GOOGLE_CLIENT_ID is
+        // unset because nothing loads it.
+        scriptSrc: ["'self'", "'wasm-unsafe-eval'", 'https://accounts.google.com/gsi/client', "'sha256-RyRm6xBEiIE6+B9WLlmkO6JMnq1X0KpJsqHQvslgNJ0='"],
         workerSrc: ["'self'", 'blob:'],
-        styleSrc: ["'self'", "'unsafe-inline'"],
-        imgSrc: ["'self'", 'data:', 'blob:'],
-        fontSrc: ["'self'", 'data:'],
-        connectSrc: ["'self'", 'ws:', 'wss:'],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://accounts.google.com'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https://*.gstatic.com', 'https://*.googleusercontent.com'],
+        fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+        frameSrc: ['https://accounts.google.com'],
+        connectSrc: ["'self'", 'ws:', 'wss:', 'https://accounts.google.com'],
         formAction: ["'self'"],
       },
     },

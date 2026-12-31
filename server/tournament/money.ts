@@ -12,9 +12,10 @@
 import type { Database, Queryable, Row } from '../db/client.js';
 import type { AppLogger } from '../services/logger.js';
 import { audit, notify } from '../services/audit.js';
+import { notifyAdminEmail } from '../services/admin-alerts.js';
 import { badRequest, conflict, notFound } from '../services/errors.js';
 import { uuid } from '../services/ids.js';
-import { LEDGER_BASE_CURRENCY } from '../../shared/contracts.js';
+import { formatMoney, LEDGER_BASE_CURRENCY } from '../../shared/contracts.js';
 import type { LedgerService } from '../finance/ledger.js';
 import { SYSTEM_ACCOUNTS } from '../finance/ledger.js';
 import { allocatePool, assertTransition, type AllocationInput, type PrizeState } from './prizes.js';
@@ -264,7 +265,20 @@ export class TournamentMoneyService {
   }
 
   async holdPrize(actorId: string, prizeId: string, reason: string): Promise<Row> {
-    return this.db.transaction(async (tx) => this.move(tx, await this.loadPrize(tx, prizeId), 'pending_fair_play', actorId, reason));
+    const prize = await this.db.transaction(async (tx) => this.move(tx, await this.loadPrize(tx, prizeId), 'pending_fair_play', actorId, reason));
+    // A held payout is money somebody is waiting for, so the operator is told
+    // once, with the amount and the event — never with a player's private data.
+    void notifyAdminEmail({
+      subject: 'A tournament payout is on hold',
+      fields: [
+        { label: 'Action', value: `Prize held — ${reason}` },
+        { label: 'Amount', value: formatMoney(Number(prize.cents)) },
+        { label: 'Place', value: String(prize.position) },
+        { label: 'Tournament', value: String(prize.tournament_id) },
+      ],
+      path: '/admin',
+    });
+    return prize;
   }
 
   /**
@@ -368,7 +382,7 @@ export class TournamentMoneyService {
    * opening a second transaction on the same connection would deadlock.
    */
   async returnSponsorFunds(
-    actorId: string,
+    actorId: string | null,
     tournamentId: string,
     reason: string,
     outer?: Queryable,
@@ -407,7 +421,7 @@ export class TournamentMoneyService {
       if (returned) {
         await tx.query(`UPDATE prize_pools SET status = 'returned' WHERE tournament_id = $1 AND status = 'draft'`, [tournamentId]);
         await audit(tx, 'tournament.sponsor_funds_returned', 'tournament', tournamentId, { returned, reason },
-          { type: 'user', id: actorId });
+          actorId ? { type: 'user', id: actorId } : { type: 'system', id: null });
       }
       return { returnedCents: returned };
     };

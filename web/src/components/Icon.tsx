@@ -29,6 +29,7 @@ const paths: Record<string, string> = {
   flag: 'M5 21V4m0 1h12l-2 4 2 4H5',
   clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zm0-15v5l3 2',
   check: 'M5 12l4 4L19 6',
+  alert: 'M12 4l9 16H3L12 4zm0 6v5m0 3h.01',
   info: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zm0-14h.01M11 12h1v5h1',
   external: 'M14 4h6v6m0-6-9 9M18 13v6H5V6h6',
   lock: 'M6 10h12v11H6zM9 10V7a3 3 0 0 1 6 0v3',
@@ -50,6 +51,8 @@ const paths: Record<string, string> = {
   filter: 'M3 5h18l-7 8v6l-4 2v-8L3 5z',
   receipt: 'M6 3h12v18l-3-2-3 2-3-2-3 2V3zM9 8h6M9 12h6M9 16h3',
 };
+
+export type IconName = string;
 
 export function Icon({ name, size = 20, ...props }: { name: keyof typeof paths | string; size?: number } & SVGProps<SVGSVGElement>) {
   const d = paths[name] ?? paths.info;

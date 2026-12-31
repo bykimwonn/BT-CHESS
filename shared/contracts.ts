@@ -17,6 +17,12 @@ export type FairPlayTelemetryEventType =
 export interface FairPlayTelemetryEvent {
   type: FairPlayTelemetryEventType;
   at?: string;
+  /**
+   * The half-move the event happened on, counted from the start of the game.
+   * An away span is stamped when it opens, so a batch delivered eight seconds
+   * later still attributes the switch to the turn it actually happened on.
+   */
+  atPly?: number;
   /** How long the player was away, measured on return. */
   durationMs?: number;
   detail?: {
@@ -149,6 +155,8 @@ export interface PublicUser {
   accountCurrency: CurrencyCode;
   createdAt: string;
   rating: number;
+  /** True while a Google sign-up still needs a player name. */
+  needsUsername?: boolean;
 }
 
 export interface WalletView {
@@ -431,9 +439,29 @@ export interface TournamentView {
   createdBy: string;
   creatorUsername: string;
   startsAt: string | null;
+  /** When an Arena ends. Swiss events end with their last round instead. */
+  endsAt: string | null;
   createdAt: string;
   entrants: number;
   prizes: TournamentPrizeView[];
+  /** Plain-language reason, present only on a cancelled event. */
+  cancelReason: string | null;
+}
+
+/** A player on a public tournament page. No email, phone or document, ever. */
+export interface TournamentParticipant {
+  userId: string;
+  username: string;
+  displayName: string;
+  rating: number;
+}
+
+/** What anyone — signed in or not — can see about one tournament. */
+export interface PublicTournamentView {
+  tournament: TournamentView;
+  standings: TournamentStanding[];
+  pairings: TournamentPairing[];
+  participants: TournamentParticipant[];
 }
 
 /** Whether this player may join, and why not when they may not. */
@@ -491,6 +519,7 @@ export const SOCKET_EVENTS = {
   challengeUpdated: 'challenge:updated',
   notification: 'notification:new',
   matchFound: 'matchmaking:found',
+  tournamentsChanged: 'tournaments:changed',
   error: 'server:error',
 } as const;
 

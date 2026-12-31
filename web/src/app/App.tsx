@@ -1,5 +1,5 @@
-import { lazy, Suspense } from 'react';
-import { Route, Routes } from 'react-router-dom';
+import { lazy, Suspense, useEffect } from 'react';
+import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Layout } from './Layout';
 import { RequireAuth } from '../components/RequireAuth';
 import { LandingPage } from '../pages/LandingPage';
@@ -21,6 +21,27 @@ import { AboutPage } from '../pages/AboutPage';
 import { SupportPage } from '../pages/SupportPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 import { AppLoading } from '../components/AppLoading';
+import { ChooseUsernamePage } from '../pages/ChooseUsernamePage';
+import { useAuth } from './AuthProvider';
+
+/**
+ * A Google sign-up has a session but no name yet. Until one is chosen, every
+ * other page would show a half-made account, so the player is held on the name
+ * picker — including after a reload, because the flag lives on the server.
+ */
+const NAME_PICKER_PATHS = ['/choose-username', '/legal', '/help', '/support'];
+
+function NameGate() {
+  const { user, loading } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (loading || !user?.needsUsername) return;
+    if (NAME_PICKER_PATHS.includes(location.pathname)) return;
+    navigate('/choose-username', { replace: true });
+  }, [loading, user, location.pathname, navigate]);
+  return null;
+}
 
 // Heavy, rarely-first routes are split so the board, lobby and dashboard never
 // pay for the analysis engine, the admin tables or the wallet ledger on load.
@@ -34,10 +55,12 @@ const AgentPage = lazy(() => import('../pages/AgentPage').then((module) => ({ de
 export function App() {
   return (
     <Suspense fallback={<AppLoading label="Loading this screen…" />}>
+    <NameGate />
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<LandingPage />} />
         <Route path="auth" element={<AuthPage />} />
+        <Route path="choose-username" element={<RequireAuth><ChooseUsernamePage /></RequireAuth>} />
         <Route path="verify-email" element={<AuthPage />} />
         <Route path="reset-password" element={<AuthPage />} />
         <Route path="play" element={<PlayPage />} />

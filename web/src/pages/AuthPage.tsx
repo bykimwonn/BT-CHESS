@@ -6,6 +6,7 @@ import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
 import { Icon } from '../components/Icon';
 import { BrandLogo } from '../components/BrandLogo';
+import { GoogleSignInButton } from '../components/GoogleSignInButton';
 import { browserTimeZone, countryOptions } from '@shared/countries';
 import { landingPath } from '../lib/safeNext';
 
@@ -58,7 +59,7 @@ export function AuthPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [devToken, setDevToken] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
-  const { login, register } = useAuth();
+  const { login, register, googleSignIn } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
   const score = useMemo(() => passwordScore(password), [password]);
@@ -179,6 +180,28 @@ export function AuthPage() {
     } finally { submittingRef.current = false; setBusy(false); }
   };
 
+  /**
+   * A Google credential is verified on the server; this only carries it there and
+   * then sends the player where they were going — or to the name picker when
+   * their account is still nameless.
+   */
+  const continueWithGoogle = async (credential: string) => {
+    setBusy(true); setNotice(null);
+    try {
+      const result = await googleSignIn(credential);
+      toast.clear();
+      if (result.needsUsername) {
+        toast.info('Just one more step', 'Choose the name other players will see.');
+        navigate('/choose-username', { replace: true });
+        return;
+      }
+      toast.success('Signed in with Google', 'Your secure session is active.');
+      navigate(landingPath(next, result.user), { replace: true });
+    } catch (error) {
+      toast.error('Google sign-in did not complete', errorMessage(error));
+    } finally { setBusy(false); }
+  };
+
   const requestMfaRecovery = async () => {
     if (!email.trim() || !password) { setNotice('Enter your account email and password first.'); return; }
     setBusy(true); setNotice(null);
@@ -212,6 +235,16 @@ export function AuthPage() {
           ))}
         </div>
         <h2 style={{ fontSize: '1.6rem' }}>{mode === 'login' ? 'Welcome back' : mode === 'register' ? 'Join UniChess' : mode === 'forgot' ? 'Reset your password' : mode === 'reset' ? 'Choose a new password' : mode === 'mfa-reset' ? 'Reset authenticator' : 'Verify your email'}</h2>
+
+        {(mode === 'login' || mode === 'register') && (
+          <div style={{ marginBottom: '1rem' }}>
+            <GoogleSignInButton
+              disabled={busy}
+              label={mode === 'register' ? 'signup_with' : 'continue_with'}
+              onCredential={(credential) => void continueWithGoogle(credential)}
+            />
+          </div>
+        )}
 
         <form className="stack" noValidate onSubmit={(e) => void submit(e)}>
           {(mode === 'login' || mode === 'register' || mode === 'forgot') && (

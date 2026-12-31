@@ -11,11 +11,13 @@ import {
   matchmakingSchema, moveSchema, quoteSchema, registerSchema, resetSchema,
   tournamentCreateSchema, withdrawalSchema, passwordSchema, nationalIdSchema,
   sponsorFundSchema, prizeDecisionSchema, nationalIdDecisionSchema, fraudDecisionSchema, prizeAllocationSchema,
+  usernameSchema,
 } from '../../shared/validation.js';
 import { env } from '../config/env.js';
 import type { AppContext } from '../services/context.js';
 import type { Row } from '../db/client.js';
 import { audit } from '../services/audit.js';
+import { notifyAdminEmail } from '../services/admin-alerts.js';
 import { AppError, badRequest, conflict, forbidden, isUniqueViolation, notFound, unauthorized } from '../services/errors.js';
 import { uuid } from '../services/ids.js';
 import { CSRF_COOKIE, attachSession, findSession, parseCookies, requireAdmin, requireAgent, requireAuth, requireCsrf, type AuthedRequest } from '../auth/session.js';
@@ -65,6 +67,9 @@ const fairPlayTelemetrySchema = z.object({
       'viewport_resize', 'copy_attempt', 'contextmenu',
     ]),
     at: z.string().datetime().optional(),
+    // The ply the event happened on. Bounded here; the service additionally
+    // refuses a value beyond the game's own move count.
+    atPly: z.number().int().min(0).max(10_000).optional(),
     durationMs: z.number().int().min(0).max(6 * 3_600_000).optional(),
     detail: z.object({
       significant: z.boolean().optional(),
@@ -343,6 +348,39 @@ export function createApiRouter(ctx: AppContext): Router {
   }));
   router.post('/auth/login', authLimiter, wrap(async (req, res) => {
     res.json(await ctx.auth.login(req.body, req, res));
+  }));
+  // The client id is public by design (it identifies the site, not the user), and
+  // the sign-in button only appears when it is set.
+  router.get('/auth/google/config', wrap(async (_req, res) => {
+    res.setHeader('cache-control', 'no-store');
+    res.json({ clientId: env.googleClientId || null, enabled: Boolean(env.googleClientId) });
+  }));
+  router.post('/auth/google', authLimiter, wrap(async (req, res) => {
+    const { credential } = z.object({ credential: z.string().min(20).max(8192) }).parse(req.body);
+    res.json(await ctx.auth.googleSignIn(credential, req, res));
+  }));
+  // Live availability for the name picker. It answers one question and reveals
+  // nothing else: whether a name is free.
+  router.get('/auth/username-available', wrap(async (req, res) => {
+    const username = String(req.query.username ?? '').trim();
+    const parsed = usernameSchema.safeParse(username);
+    if (!parsed.success) {
+      res.json({ username, available: false, reason: parsed.error.issues[0]?.message ?? 'Choose another name.' });
+      return;
+    }
+    const taken = await db.query(
+      'SELECT 1 FROM users WHERE lower(username) = lower($1) LIMIT 1', [parsed.data],
+    );
+    res.setHeader('cache-control', 'no-store');
+    res.json({
+      username: parsed.data,
+      available: taken.rows.length === 0,
+      reason: taken.rows.length ? 'That player name is already taken.' : null,
+    });
+  }));
+  router.post('/auth/choose-username', protectedRoute, wrap(async (req, res) => {
+    const updated = await ctx.auth.chooseUsername(user(req).id, req.body);
+    res.json({ user: updated, csrfToken: parseCookies(req.headers.cookie)[CSRF_COOKIE] ?? '' });
   }));
   router.post('/auth/mfa/recovery/request', authLimiter, wrap(async (req, res) => {
     const { email, password } = z.object({ email: emailSchema, password: z.string().min(1).max(256) }).parse(req.body);
@@ -1283,7 +1321,11 @@ export function createApiRouter(ctx: AppContext): Router {
     res.json(await ctx.tournaments.get(z.string().uuid().parse(req.params.id)));
   }));
   router.post('/tournaments', protectedRoute, wrap(async (req, res) => {
-    res.status(201).json(await ctx.tournaments.create(user(req).id, tournamentCreateSchema.parse(req.body)));
+    const created = await ctx.tournaments.create(user(req).id, tournamentCreateSchema.parse(req.body));
+    // Everyone watching the list hears about the new event without a refresh;
+    // the response is already complete so the host can open it immediately.
+    ctx.realtime?.emitTournamentsChanged(created.id);
+    res.status(201).json(created);
   }));
   router.get('/tournaments/:id/eligibility', protectedRoute, wrap(async (req, res) => {
     res.json(await ctx.tournaments.eligibilityFor(user(req).id, z.string().uuid().parse(req.params.id)));
@@ -1294,17 +1336,25 @@ export function createApiRouter(ctx: AppContext): Router {
       { berserkOptIn: Boolean(body.berserkOptIn) }));
   }));
   router.post('/tournaments/:id/start', protectedRoute, wrap(async (req, res) => {
-    res.json(await ctx.tournaments.start(user(req).id, z.string().uuid().parse(req.params.id)));
+    const started = await ctx.tournaments.start(user(req).id, z.string().uuid().parse(req.params.id));
+    ctx.realtime?.emitTournamentsChanged(z.string().uuid().parse(req.params.id));
+    res.json(started);
   }));
   router.post('/tournaments/:id/pair', protectedRoute, wrap(async (req, res) => {
-    res.json(await ctx.tournaments.pairNextRound(user(req).id, z.string().uuid().parse(req.params.id)));
+    const paired = await ctx.tournaments.pairNextRound(user(req).id, z.string().uuid().parse(req.params.id));
+    ctx.realtime?.emitTournamentsChanged(z.string().uuid().parse(req.params.id));
+    res.json(paired);
   }));
   router.post('/tournaments/:id/finish', protectedRoute, wrap(async (req, res) => {
-    res.json(await ctx.tournaments.finish(user(req).id, z.string().uuid().parse(req.params.id)));
+    const finished = await ctx.tournaments.finish(user(req).id, z.string().uuid().parse(req.params.id));
+    ctx.realtime?.emitTournamentsChanged(z.string().uuid().parse(req.params.id));
+    res.json(finished);
   }));
   router.post('/tournaments/:id/cancel', protectedRoute, wrap(async (req, res) => {
     const { reason } = z.object({ reason: z.string().trim().min(8).max(500) }).parse(req.body ?? {});
-    res.json(await ctx.tournaments.cancel(user(req).id, z.string().uuid().parse(req.params.id), reason));
+    const cancelled = await ctx.tournaments.cancel(user(req).id, z.string().uuid().parse(req.params.id), reason);
+    ctx.realtime?.emitTournamentsChanged(z.string().uuid().parse(req.params.id));
+    res.json(cancelled);
   }));
 
   // ------------------------------------------------------- Money Berserk
@@ -1391,6 +1441,58 @@ export function createApiRouter(ctx: AppContext): Router {
     else if (action === 'hold') res.json(await ctx.tournamentMoney.holdPrize(actor, id, reason ?? 'Held for review'));
     else if (action === 'release') res.json(await ctx.tournamentMoney.markEligible(actor, id, reason ?? 'Hold released'));
     else res.json(await ctx.tournamentMoney.disqualifyPrize(actor, id, reason ?? 'Disqualified'));
+  }));
+
+  // ------------------------------------------------- tournament lifecycle (admin)
+  // A director can cancel their own event; an administrator can stop any event,
+  // including one whose host has disappeared.
+  router.post('/admin/tournaments/:id/cancel', adminRoute, wrap(async (req, res) => {
+    const id = z.string().uuid().parse(req.params.id);
+    const { reason } = z.object({ reason: z.string().trim().min(8).max(500) }).parse(req.body ?? {});
+    const result = await ctx.tournaments.cancel(user(req).id, id, reason);
+    ctx.realtime?.emitTournamentsChanged(id);
+    res.json(result);
+  }));
+  /**
+   * Hard delete, and only when the event never handled real money. A settled
+   * board or a paid prize is a ledger fact; the 409 says so and offers the
+   * archive route instead, which hides the event without erasing its record.
+   */
+  router.delete('/admin/tournaments/:id', adminRoute, wrap(async (req, res) => {
+    const id = z.string().uuid().parse(req.params.id);
+    const result = await ctx.tournaments.deleteTournament(user(req).id, id);
+    ctx.realtime?.emitTournamentsChanged(id);
+    res.json(result);
+  }));
+  router.post('/admin/tournaments/:id/archive', adminRoute, wrap(async (req, res) => {
+    const id = z.string().uuid().parse(req.params.id);
+    const reason = z.object({ reason: z.string().trim().min(4).max(300).optional() }).parse(req.body ?? {}).reason;
+    const result = await ctx.tournaments.archive(user(req).id, id, reason ?? 'Archived by an administrator');
+    ctx.realtime?.emitTournamentsChanged(id);
+    res.json(result);
+  }));
+
+  // ------------------------------------------------------------ admin alerts
+  // A button that proves the alert transport works, without waiting for a real
+  // deposit to be the first test of it.
+  router.post('/admin/alerts/test', adminRoute, wrap(async (req, res) => {
+    const actor = await db.query<Row>('SELECT username FROM users WHERE id = $1', [user(req).id]);
+    const delivery = await notifyAdminEmail({
+      subject: 'Test alert from the admin panel',
+      fields: [
+        { label: 'Action', value: 'Test alert requested' },
+        { label: 'Requested by', value: String(actor.rows[0]?.username ?? 'an administrator') },
+      ],
+      path: '/admin',
+    });
+    res.json({
+      delivered: delivery.delivered,
+      reason: delivery.reason ?? null,
+      to: env.adminAlertEmail,
+      message: delivery.delivered
+        ? `A test alert was sent to ${env.adminAlertEmail}.`
+        : `The test alert could not be sent: ${delivery.reason ?? 'email delivery is not configured'}. The site keeps working; alerts are best-effort.`,
+    });
   }));
 
   // -------------------------------------------------------- fraud review (admin)

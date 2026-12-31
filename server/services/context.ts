@@ -4,6 +4,7 @@ import { evaluateCompliance, type ComplianceState } from '../config/compliance.j
 import { ConfigService } from './config-service.js';
 import { createLogger, type AppLogger } from './logger.js';
 import { Mailer } from './mailer.js';
+import { configureAdminAlerts } from './admin-alerts.js';
 import { EligibilityService } from '../eligibility/service.js';
 import { KycService } from '../kyc/service.js';
 import { SupportService } from '../support/service.js';
@@ -62,6 +63,9 @@ export function createContext(db: Database, log: AppLogger = createLogger()): Ap
   const compliance = evaluateCompliance();
   const config = new ConfigService(db);
   const mailer = new Mailer(log);
+  // Operator alerts go to the same transport, but their failures are only ever
+  // log lines: see server/services/admin-alerts.ts.
+  configureAdminAlerts({ mailer, log });
   const eligibility = new EligibilityService(db, compliance, log);
   const kyc = new KycService(db, eligibility, log);
   const support = new SupportService(db, log);
@@ -71,7 +75,7 @@ export function createContext(db: Database, log: AppLogger = createLogger()): Ap
   const auth = new AuthService(db, ledger, mailer, log, eligibility);
   const competition = new CompetitionService(db, ledger, games, auth, config, eligibility, compliance, log);
   const tournamentMoney = new TournamentMoneyService(db, ledger, log);
-  const tournaments = new TournamentService(db, games, eligibility, log, ledger, config, compliance, tournamentMoney);
+  const tournaments = new TournamentService(db, games, eligibility, log, ledger, config, compliance, tournamentMoney, settlement);
   const nationalId = new NationalIdService(db, log);
   const fraud = new FraudService(db, tournamentMoney, log);
   const engine = new EngineService(log);

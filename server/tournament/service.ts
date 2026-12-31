@@ -10,13 +10,15 @@ import {
   LEDGER_BASE_CURRENCY, quoteTerms, TERMS_VERSION,
   type CompetitionTerms, type OperatingMode, type TimeControl,
   type TournamentEligibility, type TournamentPairing, type TournamentPrizeView,
-  type TournamentStanding, type TournamentView,
+  type TournamentParticipant, type TournamentStanding, type TournamentView,
+  type PublicTournamentView,
 } from '../../shared/contracts.js';
 import type { GameService } from '../games/service.js';
 import type { EligibilityService } from '../eligibility/service.js';
 import type { ConfigService } from '../services/config-service.js';
 import type { LedgerService } from '../finance/ledger.js';
 import type { TournamentMoneyService } from './money.js';
+import type { SettlementService } from '../finance/settlement.js';
 import { allocatePool, percentOfPool } from './prizes.js';
 import { applyGameResult, awardBye } from './scoring.js';
 import { BERSERK_RESERVE_CENTS } from '../finance/berserk.js';
@@ -60,6 +62,7 @@ export class TournamentService {
     private readonly config: ConfigService,
     private readonly compliance: ComplianceState,
     private readonly money: TournamentMoneyService,
+    private readonly settlement: SettlementService,
   ) {}
 
   private modeFor(stakeCents: number): OperatingMode {
@@ -119,6 +122,8 @@ export class TournamentService {
       createdBy: String(row.created_by),
       creatorUsername: String(row.creator_username ?? 'Unknown'),
       startsAt: row.starts_at ? new Date(String(row.starts_at)).toISOString() : null,
+      endsAt: row.ends_at ? new Date(String(row.ends_at)).toISOString() : null,
+      cancelReason: row.cancel_reason ? String(row.cancel_reason) : null,
       createdAt: new Date(String(row.created_at)).toISOString(),
       entrants: Number(row.entrants ?? 0),
       prizes: await this.prizesFor(String(row.id)),
@@ -131,6 +136,7 @@ export class TournamentService {
              (SELECT COUNT(*)::int FROM tournament_entries te
               WHERE te.tournament_id = t.id AND te.status = 'active') AS entrants
       FROM tournaments t JOIN users cu ON cu.id = t.created_by
+      WHERE t.archived_at IS NULL
       ORDER BY t.created_at DESC LIMIT 100`);
     return Promise.all(result.rows.map((row) => this.viewFromRow(row)));
   }
@@ -165,18 +171,25 @@ export class TournamentService {
 
     const mode = this.modeFor(data.stakeCents);
     const timeControl = normalizeTimeControl(data.timeControl);
+    // An Arena is a fixed window: it plays until the clock runs out. If the host
+    // gave no end time, the window is the stated number of rounds at the stated
+    // round length, measured from the start (or from now for an event that opens
+    // immediately). Swiss has no window — it ends with its final round.
+    const endsAt = data.format === 'arena'
+      ? new Date(data.endsAt ?? new Date(data.startsAt ?? Date.now()).getTime() + data.totalRounds * data.roundSeconds * 1_000).toISOString()
+      : null;
     const id = uuid();
     await this.db.transaction(async (tx) => {
       await tx.query(
         `INSERT INTO tournaments
           (id, name, mode, status, time_control, max_players, rated, created_by, starts_at,
            format, is_sponsored, sponsor_total_cents, stake_cents, min_entry_cents,
-           total_rounds, round_seconds, bye_points, allow_berserk)
-         VALUES ($1,$2,$3,'registration',$4::jsonb,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+           total_rounds, round_seconds, bye_points, allow_berserk, ends_at)
+         VALUES ($1,$2,$3,'registration',$4::jsonb,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
         [id, data.name, mode, JSON.stringify(timeControl), data.maxPlayers, data.rated, userId,
           data.startsAt ?? null, data.format, data.isSponsored, data.sponsorTotalCents,
           data.stakeCents, data.minEntryCents, data.totalRounds, data.roundSeconds, data.byePoints,
-          data.allowBerserk],
+          data.allowBerserk, endsAt],
       );
       if (data.isSponsored && data.prizes.length) {
         await this.money.buildPool(userId, id, data.prizes, tx);
@@ -620,12 +633,13 @@ export class TournamentService {
     });
   }
 
-  private async finishInTx(tx: Queryable, tournament: Row, actorId: string): Promise<number> {
+  private async finishInTx(tx: Queryable, tournament: Row, actorId: string | null): Promise<number> {
     const tournamentId = String(tournament.id);
-    await tx.query(`UPDATE tournaments SET status = 'finished', updated_at = now() WHERE id = $1`, [tournamentId]);
+    await tx.query(`UPDATE tournaments SET status = 'finished', completed_at = COALESCE(completed_at, now()), updated_at = now() WHERE id = $1`, [tournamentId]);
     await tx.query(`UPDATE tournament_rounds SET status = 'complete', closed_at = now()
                      WHERE tournament_id = $1 AND status = 'open'`, [tournamentId]);
-    await audit(tx, 'tournament.finished', 'tournament', tournamentId, {}, { type: 'user', id: actorId });
+    await audit(tx, 'tournament.finished', 'tournament', tournamentId, {},
+      actorId ? { type: 'user', id: actorId } : { type: 'system', id: null });
     if (!tournament.is_sponsored) return 0;
     const standings = await this.standingsInTx(tx, tournamentId);
     const restricted = await tx.query<Row>(
@@ -639,20 +653,253 @@ export class TournamentService {
     return created;
   }
 
-  /** Cancel and return sponsor money. Nothing is confiscated from players. */
-  async cancel(userId: string, tournamentId: string, reason: string): Promise<{ returnedCents: number }> {
+  /**
+   * Cancel an event. Nothing is confiscated from players:
+   *
+   *   - boards that never started, or are still running, are voided and both
+   *     stakes go back to the two players who had them reserved;
+   *   - boards that already settled keep their result — a finished game is a
+   *     real game, and reversing it would take money off a winner;
+   *   - sponsor money goes back to the sponsor.
+   *
+   * The director's own cancel goes through `cancel()`; the sweeper calls the same
+   * code with no actor so an abandoned event still cleans itself up.
+   */
+  async cancel(userId: string | null, tournamentId: string, reason: string): Promise<{ returnedCents: number; voidedBoards: number }> {
     return this.db.transaction(async (tx) => {
       const tournament = await this.lockTournament(tx, tournamentId);
-      await this.assertDirector(tx, tournament, userId);
+      if (userId) await this.assertDirector(tx, tournament, userId);
       if (String(tournament.status) === 'finished') throw conflict('A finished tournament cannot be cancelled.');
-      const open = await tx.query<Row>(
+      if (String(tournament.status) === 'cancelled') throw conflict('This tournament is already cancelled.');
+      const voidedBoards = await this.voidUnplayedBoards(tx, tournamentId, reason, userId);
+      await tx.query(
+        `UPDATE tournaments SET status = 'cancelled', cancelled_at = COALESCE(cancelled_at, now()),
+           cancel_reason = $2, updated_at = now() WHERE id = $1`, [tournamentId, reason],
+      );
+      await audit(tx, 'tournament.cancelled', 'tournament', tournamentId, { reason, voidedBoards },
+        userId ? { type: 'user', id: userId } : { type: 'system', id: null });
+      await this.recordLifecycle(tx, tournamentId, userId ? 'cancelled' : 'auto_cancelled', {
+        reason, voidedBoards, automatic: !userId,
+      });
+      if (!tournament.is_sponsored) return { returnedCents: 0, voidedBoards };
+      const returned = await this.money.returnSponsorFunds(userId, tournamentId, reason, tx);
+      return { ...returned, voidedBoards };
+    });
+  }
+
+  /**
+   * Void every board that has not settled yet and refund both stakes.
+   *
+   * A settled board is left alone on purpose: its money has already moved, and
+   * silently reversing it would break the ledger's promise that a posted journal
+   * means a real result. `/api/admin/tournaments/:id` therefore refuses to delete
+   * an event with settled money rather than pretending it never happened.
+   */
+  private async voidUnplayedBoards(
+    tx: Queryable, tournamentId: string, reason: string, actorId: string | null,
+  ): Promise<number> {
+    const open = await tx.query<Row>(`
+      SELECT g.* FROM tournament_pairings tp JOIN games g ON g.id = tp.game_id
+       WHERE tp.tournament_id = $1 AND g.status IN ('waiting','active')
+       FOR UPDATE OF g`, [tournamentId]);
+    let voided = 0;
+    for (const game of open.rows) {
+      const gameId = String(game.id);
+      const posted = await tx.query<Row>(
+        `SELECT 1 FROM settlements WHERE game_id = $1 AND status = 'posted' LIMIT 1`, [gameId],
+      );
+      if (posted.rows.length) continue;
+      if (game.terms) {
+        await this.settlement.settleInTransaction(tx, {
+          id: gameId, white_id: String(game.white_id), black_id: String(game.black_id),
+          mode: String(game.mode), terms: game.terms as CompetitionTerms,
+        }, 'void', 'void', { actorId: actorId ?? undefined, reason, retryBlocked: true });
+      }
+      await tx.query(
+        `UPDATE games SET status = 'finished', result = 'void', termination = 'void',
+           ended_at = COALESCE(ended_at, now()), version = version + 1 WHERE id = $1`, [gameId],
+      );
+      await audit(tx, 'tournament.board_voided', 'game', gameId, { tournamentId, reason },
+        actorId ? { type: 'user', id: actorId } : { type: 'system', id: null });
+      voided += 1;
+    }
+    return voided;
+  }
+
+  private async recordLifecycle(
+    tx: Queryable, tournamentId: string,
+    kind: 'auto_finished' | 'auto_cancelled' | 'cancelled' | 'deleted' | 'archived',
+    detail: Record<string, unknown>,
+  ): Promise<void> {
+    await tx.query(
+      `INSERT INTO tournament_lifecycle_events (id, tournament_id, kind, detail)
+       VALUES ($1,$2,$3,$4::jsonb)`,
+      [uuid(), tournamentId, kind, JSON.stringify(detail)],
+    );
+  }
+
+  /** The grace window after the advertised start before an empty event closes. */
+  private static readonly START_GRACE_MS = 10 * 60_000;
+
+  /**
+   * Close what has plainly ended, without a scheduler.
+   *
+   * Called every 30 seconds by the server loop, by the maintenance endpoint for
+   * serverless deployments, and on a single tournament read. Each branch is a
+   * guard, so running it twice is harmless:
+   *
+   *   - an Arena ends at its end time; boards still running are voided and
+   *     refunded;
+   *   - a Swiss event ends when the last game of its final round is over;
+   *   - an event that never reached two players, ten minutes after its start,
+   *     cancels itself so nobody is left waiting in an empty lobby.
+   */
+  async sweep(options: { now?: Date; tournamentId?: string } = {}): Promise<{ finished: string[]; cancelled: string[]; boardsVoided: number }> {
+    const now = options.now ?? new Date();
+    const finished: string[] = [];
+    const cancelled: string[] = [];
+    let boardsVoided = 0;
+    const rows = await this.db.query<Row>(`
+      SELECT id, status, format, starts_at, ends_at, current_round, total_rounds
+        FROM tournaments WHERE status IN ('registration','active')
+          AND ($1::uuid IS NULL OR id = $1)
+       ORDER BY created_at LIMIT 200`, [options.tournamentId ?? null]);
+    for (const row of rows.rows) {
+      const tournamentId = String(row.id);
+      try {
+        if (String(row.status) === 'registration') {
+          const startsAt = row.starts_at ? new Date(String(row.starts_at)).getTime() : NaN;
+          if (!Number.isFinite(startsAt)) continue;
+          if (now.getTime() < startsAt + TournamentService.START_GRACE_MS) continue;
+          const count = await this.db.query<Row>(
+            `SELECT COUNT(*)::int AS n FROM tournament_entries WHERE tournament_id = $1 AND status = 'active'`,
+            [tournamentId],
+          );
+          const entrants = Number(count.rows[0]?.n ?? 0);
+          if (entrants >= 2) continue;
+          const result = await this.cancel(null, tournamentId, 'Cancelled — fewer than 2 players joined.');
+          cancelled.push(tournamentId);
+          boardsVoided += result.voidedBoards;
+          this.log.info({ tournamentId, entrants }, 'empty tournament cancelled automatically');
+          continue;
+        }
+
+        const isArena = String(row.format) === 'arena';
+        if (isArena) {
+          const endsAt = row.ends_at ? new Date(String(row.ends_at)).getTime() : NaN;
+          if (!Number.isFinite(endsAt) || now.getTime() < endsAt) continue;
+        } else {
+          const round = Number(row.current_round);
+          if (round < Number(row.total_rounds)) continue;
+          const pairings = await this.db.query<Row>(
+            `SELECT COUNT(*)::int AS n FROM tournament_pairings WHERE tournament_id = $1 AND round_no = $2`,
+            [tournamentId, round],
+          );
+          // A round with no boards is not a finished round: it is a round that
+          // was never paired, and finishing on it would close an event nobody played.
+          if (Number(pairings.rows[0]?.n ?? 0) === 0) continue;
+          if (!(await this.roundComplete(this.db, tournamentId, round))) continue;
+        }
+
+        const closed = await this.db.transaction(async (tx) => {
+          const tournament = await this.lockTournament(tx, tournamentId);
+          if (String(tournament.status) !== 'active') return { done: false, voided: 0 };
+          const voided = await this.voidUnplayedBoards(tx, tournamentId,
+            isArena ? 'The Arena reached its end time while this board was still running.' : 'The final round closed while this board was still running.',
+            null);
+          await this.finishInTx(tx, tournament, null);
+          await this.recordLifecycle(tx, tournamentId, 'auto_finished', {
+            format: tournament.format, round: Number(tournament.current_round),
+            endsAt: tournament.ends_at ?? null, voidedBoards: voided,
+          });
+          return { done: true, voided };
+        });
+        if (closed.done) {
+          finished.push(tournamentId);
+          boardsVoided += closed.voided;
+          this.log.info({ tournamentId, format: row.format, voided: closed.voided }, 'tournament finished automatically');
+        }
+      } catch (error) {
+        // One bad tournament must not stop the others from closing.
+        this.log.warn({ tournamentId, err: (error as Error).message }, 'tournament sweep skipped one event');
+      }
+    }
+    return { finished, cancelled, boardsVoided };
+  }
+
+  /** True when any settled money exists for this tournament. */
+  async hasSettledMoney(tournamentId: string): Promise<boolean> {
+    const row = await this.db.query<Row>(`
+      SELECT 1 FROM settlements s
+        JOIN games g ON g.id = s.game_id
+       WHERE g.tournament_id = $1 AND s.status = 'posted'
+       UNION ALL
+      SELECT 1 FROM tournament_prizes tp
+       WHERE tp.tournament_id = $1 AND tp.status = 'paid'
+      LIMIT 1`, [tournamentId]);
+    return row.rows.length > 0;
+  }
+
+  /**
+   * Hard-delete an event that never handled real money.
+   *
+   * The checks are the point of the method: settled board money or a paid prize
+   * means the event exists in the ledger, and a ledger row cannot be deleted. The
+   * route turns that into a 409 so the operator is offered Archive instead of a
+   * dead end.
+   */
+  async deleteTournament(actorId: string, tournamentId: string): Promise<{ deleted: true }> {
+    if (await this.hasSettledMoney(tournamentId)) {
+      throw conflict('This tournament has settled money in the ledger, so it cannot be deleted. Archive it instead — the record stays and it leaves the list.');
+    }
+    return this.db.transaction(async (tx) => {
+      const tournament = await this.lockTournament(tx, tournamentId);
+      if (String(tournament.status) === 'active') {
+        throw conflict('Stop the running boards before deleting this tournament.');
+      }
+      const openBoards = await tx.query<Row>(
         `SELECT 1 FROM tournament_pairings tp JOIN games g ON g.id = tp.game_id
-          WHERE tp.tournament_id = $1 AND g.status = 'active' LIMIT 1`, [tournamentId]);
-      if (open.rows.length) throw conflict('Finish or void the open boards before cancelling.');
-      await tx.query(`UPDATE tournaments SET status = 'cancelled', cancelled_at = now(), updated_at = now() WHERE id = $1`, [tournamentId]);
-      await audit(tx, 'tournament.cancelled', 'tournament', tournamentId, { reason }, { type: 'user', id: userId });
-      if (!tournament.is_sponsored) return { returnedCents: 0 };
-      return this.money.returnSponsorFunds(userId, tournamentId, reason, tx);
+          WHERE tp.tournament_id = $1 AND g.status IN ('waiting','active') LIMIT 1`, [tournamentId]);
+      if (openBoards.rows.length) throw conflict('Stop the running boards before deleting this tournament.');
+      const games = await tx.query<Row>('SELECT id FROM games WHERE tournament_id = $1', [tournamentId]);
+      await this.recordLifecycle(tx, tournamentId, 'deleted', {
+        name: String(tournament.name), status: String(tournament.status), games: games.rows.length,
+      });
+      // The event's own rows go first; the lifecycle trail keeps the fact that it
+      // existed even though the row is gone.
+      await tx.query(`UPDATE games SET tournament_id = NULL WHERE tournament_id = $1`, [tournamentId]);
+      await tx.query(`DELETE FROM tournament_pairings WHERE tournament_id = $1`, [tournamentId]);
+      await tx.query(`DELETE FROM tournament_byes WHERE tournament_id = $1`, [tournamentId]);
+      await tx.query(`DELETE FROM tournament_rounds WHERE tournament_id = $1`, [tournamentId]);
+      await tx.query(`DELETE FROM tournament_entries WHERE tournament_id = $1`, [tournamentId]);
+      await tx.query(`DELETE FROM prize_allocations WHERE pool_id IN (SELECT id FROM prize_pools WHERE tournament_id = $1)`, [tournamentId]);
+      await tx.query(`DELETE FROM tournament_prizes WHERE tournament_id = $1`, [tournamentId]);
+      await tx.query(`DELETE FROM prize_pools WHERE tournament_id = $1`, [tournamentId]);
+      await tx.query(`DELETE FROM sponsorship_funds WHERE tournament_id = $1`, [tournamentId]);
+      await tx.query(`DELETE FROM tournaments WHERE id = $1`, [tournamentId]);
+      await audit(tx, 'tournament.deleted', 'tournament', tournamentId, { name: String(tournament.name) },
+        { type: 'user', id: actorId });
+      return { deleted: true as const };
+    });
+  }
+
+  /**
+   * Hide an event from the public list without deleting anything. This is the
+   * answer for an event whose money is already in the ledger: it stays auditable
+   * and stops advertising itself.
+   */
+  async archive(actorId: string, tournamentId: string, reason: string): Promise<{ archived: true }> {
+    return this.db.transaction(async (tx) => {
+      const tournament = await this.lockTournament(tx, tournamentId);
+      if (tournament.archived_at) return { archived: true as const };
+      if (String(tournament.status) === 'active') {
+        throw conflict('Stop the running boards before archiving this tournament.');
+      }
+      await tx.query(`UPDATE tournaments SET archived_at = now(), updated_at = now() WHERE id = $1`, [tournamentId]);
+      const detail = { reason, status: String(tournament.status) };
+      await this.recordLifecycle(tx, tournamentId, 'archived', detail);
+      await audit(tx, 'tournament.archived', 'tournament', tournamentId, detail, { type: 'user', id: actorId });
+      return { archived: true as const };
     });
   }
 
@@ -678,12 +925,20 @@ export class TournamentService {
     return { openRound: complete ? null : roundNo, complete };
   }
 
-  async get(tournamentId: string): Promise<{
-    tournament: TournamentView;
-    standings: TournamentStanding[];
-    pairings: TournamentPairing[];
-    eligibility?: TournamentEligibility;
-  }> {
+  /**
+   * Everything the tournament page shows, for anybody.
+   *
+   * There is no account filter here on purpose: a shared link must open for a
+   * visitor who has never signed in. What it returns is public by nature — names,
+   * ratings, points and boards — and the private things a player handed us (email,
+   * phone, ID number, document) are never selected.
+   */
+  async get(tournamentId: string): Promise<PublicTournamentView> {
+    // A read is also a moment to notice the event has ended. This is the lazy
+    // half of the lifecycle guard: the sweeper does the same work on a timer.
+    await this.sweep({ tournamentId }).catch((error) => {
+      this.log.warn({ tournamentId, err: (error as Error).message }, 'lazy tournament lifecycle check failed');
+    });
     const result = await this.db.query<Row>(`
       SELECT t.*, cu.username AS creator_username,
              (SELECT COUNT(*)::int FROM tournament_entries te
@@ -695,6 +950,24 @@ export class TournamentService {
       tournament: await this.viewFromRow(result.rows[0]),
       standings: await this.standings(tournamentId),
       pairings: await this.pairingsFromTx(this.db, tournamentId),
+      participants: await this.participants(tournamentId),
     };
+  }
+
+  /** Who is playing, in the only three things a public page may show. */
+  private async participants(tournamentId: string): Promise<TournamentParticipant[]> {
+    const result = await this.db.query<Row>(`
+      SELECT te.user_id, u.username, p.display_name, p.rating
+        FROM tournament_entries te
+        JOIN users u ON u.id = te.user_id
+        JOIN profiles p ON p.user_id = te.user_id
+       WHERE te.tournament_id = $1 AND te.status = 'active'
+       ORDER BY te.joined_at ASC`, [tournamentId]);
+    return result.rows.map((row) => ({
+      userId: String(row.user_id),
+      username: String(row.username),
+      displayName: String(row.display_name),
+      rating: Number(row.rating),
+    }));
   }
 }

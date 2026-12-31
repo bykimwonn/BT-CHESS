@@ -11,6 +11,7 @@ import type { AppLogger } from '../services/logger.js';
 import { badRequest, conflict, forbidden, notFound } from '../services/errors.js';
 import { uuid } from '../services/ids.js';
 import { audit } from '../services/audit.js';
+import { notifyAdminEmail, playerName } from '../services/admin-alerts.js';
 import type { AnalysisService } from '../engine/analysis.js';
 import type { GameService } from '../games/service.js';
 import type { FairPlayReportReason, FairPlayTelemetryEvent } from '../../shared/contracts.js';
@@ -81,6 +82,17 @@ export class FairPlayService {
       'SELECT COUNT(*)::int AS n FROM moves WHERE game_id = $1', [String(row.id)],
     )).rows[0]?.n ?? 0);
     const myTurn = (ply % 2 === 0 ? 'w' : 'b') === color;
+    /**
+     * A batch is flushed every few seconds, so by the time it arrives the player
+     * may have moved. The client stamps each away span with the ply it started
+     * on; that stamp is what decides whether the switch happened on the player's
+     * own turn. A stamp outside the game's own move count is ignored rather than
+     * trusted — a browser cannot claim a turn that has not happened yet.
+     */
+    const turnAt = (atPly: number | undefined): boolean => {
+      if (atPly === undefined || !Number.isInteger(atPly) || atPly < 0 || atPly > ply) return myTurn;
+      return (atPly % 2 === 0 ? 'w' : 'b') === color;
+    };
 
     const delta: FocusDelta = {
       awayEvents: 0, awayMs: 0, turnSyncedSwitches: 0, splitScreenFlags: 0, copyAttempts: 0,
@@ -93,7 +105,7 @@ export class FairPlayService {
         case 'window_blur':
           // The start of an away span: the turn it began on is what matters.
           delta.awayEvents = (delta.awayEvents ?? 0) + 1;
-          if (myTurn) delta.turnSyncedSwitches = (delta.turnSyncedSwitches ?? 0) + 1;
+          if (turnAt(event.atPly)) delta.turnSyncedSwitches = (delta.turnSyncedSwitches ?? 0) + 1;
           accepted += 1;
           break;
         case 'visibility_visible':
@@ -170,6 +182,10 @@ export class FairPlayService {
     if (this.considered.has(gameId)) return;
     this.considered.add(gameId);
     void this.autoReview(gameId).catch((error) => {
+      // A review that could not run (an engine timeout, a cold worker) has not
+      // happened. Releasing the memo is what lets the next request try again
+      // instead of the game staying unreviewed for the life of the process.
+      this.considered.delete(gameId);
       this.log.warn({ gameId, err: (error as Error).message }, 'automatic fair-play review failed');
     });
   }
@@ -189,7 +205,7 @@ export class FairPlayService {
     }
     if (String(row.status) === 'active') throw badRequest('You can report a game once it has finished');
     const username = String((await this.db.query<Row>('SELECT username FROM users WHERE id = $1', [userId])).rows[0]?.username ?? 'player');
-    return this.db.transaction(async (tx) => {
+    const result = await this.db.transaction(async (tx) => {
       const inserted = await tx.query<Row>(
         `INSERT INTO fair_play_signals (game_id, user_id, kind, score, detail)
          VALUES ($1,$2,'player_report',0,$3::jsonb)
@@ -216,6 +232,18 @@ export class FairPlayService {
       await audit(tx, 'fair_play.player_report', 'game', gameId, { reason: input.reason, reviewId }, { type: 'user', id: userId });
       return { reviewId };
     });
+    // The player's own words are not forwarded: an operator reads the report in
+    // the admin queue, where it belongs, and the alert only says it exists.
+    void notifyAdminEmail({
+      subject: 'A player reported a game',
+      fields: [
+        { label: 'Player', value: username },
+        { label: 'Action', value: `Reported a game — ${REPORT_LABELS[input.reason]}` },
+        { label: 'Game', value: gameId },
+      ],
+      path: '/admin',
+    });
+    return result;
   }
 
   /** Whether the viewer can report this game, and whether they already have. */

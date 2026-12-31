@@ -30,6 +30,7 @@
 import type { Database, Queryable, Row } from '../db/client.js';
 import type { AppLogger } from '../services/logger.js';
 import { audit } from '../services/audit.js';
+import { notifyAdminEmail, playerName } from '../services/admin-alerts.js';
 import { uuid } from '../services/ids.js';
 import type { GameService } from '../games/service.js';
 import type { AnalysisService, GameAnalysis } from '../engine/analysis.js';
@@ -405,6 +406,17 @@ export class FairPlayAutomation {
     }
     if (verdict.tier === 'review' || verdict.tier === 'restrict') {
       await this.openAccountReview(userId, verdict);
+      // The operator needs to know a payout is now held, not discover it when a
+      // player complains. Fired without awaiting: screening must not wait on mail.
+      void notifyAdminEmail({
+        subject: verdict.tier === 'restrict' ? 'A player is restricted pending fair play review' : 'A player needs a fair play review',
+        fields: [
+          { label: 'Player', value: await playerName(this.db, userId) },
+          { label: 'Action', value: verdict.tier === 'restrict' ? 'Staked play paused automatically' : 'Automatic review opened' },
+          { label: 'Reason', value: verdict.reason },
+        ],
+        path: '/admin',
+      });
     }
   }
 
@@ -421,11 +433,22 @@ export class FairPlayAutomation {
    * account-level hold is expressed as a review on the most recent staked game.
    */
   private async openAccountReview(userId: string, verdict: Verdict): Promise<void> {
+    /**
+     * A hold has to land on a game whose money is still moving. A player on a
+     * losing run may have no staked win at all, in which case any recent staked
+     * game is used so the review still exists and the account state still gates
+     * the payout. Without the preference, a losing streak quietly produced no
+     * review and the hold only worked by luck.
+     */
     const latest = await this.db.query<Row>(
       `SELECT g.id FROM games g
         WHERE (g.white_id = $1 OR g.black_id = $1) AND g.status = 'finished'
           AND COALESCE((g.terms->>'stakeCents')::int, 0) > 0
-        ORDER BY g.ended_at DESC NULLS LAST, g.started_at DESC LIMIT 1`,
+        ORDER BY
+          CASE WHEN (g.white_id = $1 AND g.result = 'white') OR (g.black_id = $1 AND g.result = 'black')
+            THEN 0 ELSE 1 END,
+          g.ended_at DESC NULLS LAST, g.started_at DESC
+        LIMIT 1`,
       [userId],
     );
     const gameId = latest.rows[0]?.id;

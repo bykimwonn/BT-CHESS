@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import type { Database, Row } from '../db/client.js';
 import type { AppLogger } from '../services/logger.js';
 import { audit, notify } from '../services/audit.js';
+import { notifyAdminEmail, playerName } from '../services/admin-alerts.js';
 import { badRequest, conflict, forbidden, notFound } from '../services/errors.js';
 import { env } from '../config/env.js';
 import { uuid } from '../services/ids.js';
@@ -155,6 +156,16 @@ export class NationalIdService {
     }
     await audit(this.db, 'national_id.submitted', 'user', userId, { mime: sniffed.mime, size: bytes.length },
       { type: 'user', id: userId });
+    // Says a check is waiting, and nothing about the document: no image, no
+    // number, no address. The reviewer opens the queue for those.
+    void notifyAdminEmail({
+      subject: 'A National ID check is waiting',
+      fields: [
+        { label: 'Player', value: await playerName(this.db, userId) },
+        { label: 'Action', value: 'National ID submitted for review' },
+      ],
+      path: '/admin',
+    });
     return this.state(userId);
   }
 

@@ -13,6 +13,8 @@ interface RegisterInput {
   country?: string; countryShared?: boolean; timezone?: string; timezoneShared?: boolean;
   accountCurrency?: string;
 }
+interface GoogleResult { user: PublicUser; csrfToken: string; needsUsername: boolean }
+
 interface AuthValue {
   user: PublicUser | null;
   mfaEnabled: boolean;
@@ -20,6 +22,10 @@ interface AuthValue {
   csrfToken: string;
   refresh: () => Promise<void>;
   login: (email: string, password: string, mfaCode?: string) => Promise<PublicUser>;
+  /** Sign in with a Google ID token; true when a player name is still needed. */
+  googleSignIn: (credential: string) => Promise<{ user: PublicUser; needsUsername: boolean }>;
+  /** Finish a Google sign-up by choosing the name other players will see. */
+  chooseUsername: (username: string) => Promise<PublicUser>;
   register: (input: RegisterInput) => Promise<RegistrationResult>;
   logout: () => Promise<void>;
   setMfaEnabled: (value: boolean) => void;
@@ -86,6 +92,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return session.user;
   }, [refresh]);
 
+  const googleSignIn = useCallback(async (credential: string) => {
+    const result = await api<GoogleResult>('/auth/google', { method: 'POST', body: { credential } });
+    setUser(result.user);
+    setCsrfToken(result.csrfToken);
+    // The user object is authoritative for whether a name is still needed, so a
+    // reload lands on the same screen without trusting a URL parameter.
+    return { user: result.user, needsUsername: Boolean(result.needsUsername ?? result.user.needsUsername) };
+  }, []);
+
+  const chooseUsername = useCallback(async (username: string) => {
+    const result = await api<{ user: PublicUser; csrfToken: string }>('/auth/choose-username', {
+      method: 'POST', body: { username },
+    });
+    setUser(result.user);
+    if (result.csrfToken) setCsrfToken(result.csrfToken);
+    return result.user;
+  }, []);
+
   const register = useCallback(async (input: RegisterInput): Promise<RegistrationResult> => {
     const result = await api<RegistrationResult & { csrfToken: string }>('/auth/register', { method: 'POST', body: input });
     setUser(result.user); setCsrfToken(result.csrfToken);
@@ -108,8 +132,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   const value = useMemo<AuthValue>(() => ({
-    user, mfaEnabled, loading, csrfToken, refresh, login, register, logout, setMfaEnabled,
-  }), [user, mfaEnabled, loading, csrfToken, refresh, login, register, logout]);
+    user, mfaEnabled, loading, csrfToken, refresh, login, googleSignIn, chooseUsername,
+    register, logout, setMfaEnabled,
+  }), [user, mfaEnabled, loading, csrfToken, refresh, login, googleSignIn, chooseUsername, register, logout]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

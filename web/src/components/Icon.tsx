@@ -46,6 +46,7 @@ const paths: Record<string, string> = {
   battery: 'M3 8h14v8H3zM20 11v2',
   wifi: 'M5 12a10 10 0 0 1 14 0M8 15.5a5.5 5.5 0 0 1 8 0M12 19h.01',
   support: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 5v4m0 3h.01M4 20l3.2-3.2',
+  robot: 'M7 8h10a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zm5-5v3M9 13h.01M15 13h.01M9 17h6',
   mail: 'M3 6h18v12H3zM3 7l9 6 9-6',
   refresh: 'M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7',
   filter: 'M3 5h18l-7 8v6l-4 2v-8L3 5z',

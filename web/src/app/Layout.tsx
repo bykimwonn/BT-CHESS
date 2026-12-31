@@ -25,6 +25,8 @@ const NAV = [
 ];
 const NAV_MORE = [
   { to: '/tournaments', label: 'Tournaments', icon: 'leaderboard' },
+  { to: '/bots', label: 'Bot ladder', icon: 'robot' },
+  { to: '/exhibitions', label: 'Bot exhibitions', icon: 'eye' },
   { to: '/train', label: 'Practice the engine', icon: 'play' },
   { to: '/analysis', label: 'Analysis board', icon: 'analysis' },
   { to: '/boards', label: 'Board studio', icon: 'board' },
@@ -35,6 +37,12 @@ const NAV_MORE = [
 
 const BANNER_DISMISSED_KEY = 'rs_status_banner_dismissed';
 
+/**
+ * The compliance line, where compliance is actually being decided: the wallet,
+ * and the create-game form once a stake is chosen. Showing it above every page
+ * cost a phone about fifty pixels of board for information that only matters at
+ * the moment money is involved.
+ */
 function StatusBanner() {
   const { data } = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
   // The compliance strip is one slim line and can be dismissed: on a 900px-tall
@@ -147,13 +155,17 @@ export function Layout() {
     void pending.catch(() => toast.error('Sign out may not have completed', 'Reload the page and try again.'));
   };
   const adminRouteBlocked = user?.role === 'admin' && !location.pathname.startsWith('/admin');
+  // A live game owns the whole screen: the dock would sit on top of the board and
+  // the clocks. Money pages are where the compliance line earns its space.
+  const inActiveGame = /^\/game\/[^/]+/.test(location.pathname);
+  const moneyPage = /^\/(wallet|agent)/.test(location.pathname);
   useEffect(() => {
     setMobileOpen(false); setUserMenu(false); setMoreOpen(false); window.scrollTo({ top: 0, behavior: 'auto' });
     if (adminRouteBlocked) navigate('/admin', { replace: true });
   }, [location.pathname, location.hash, adminRouteBlocked, navigate]);
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-in-game={inActiveGame ? 'true' : 'false'}>
       {/* Decorative: the wallpaper is painted behind everything, dimmed so cards
           and the board stay legible in both themes. */}
       <div className="app-wallpaper" aria-hidden="true">
@@ -161,7 +173,7 @@ export function Layout() {
         <div className="app-wallpaper-dim" />
       </div>
       <a className="skip-link" href="#main-content">Skip to main content</a>
-      <StatusBanner />
+      {moneyPage && <StatusBanner />}
       <header className="site-header">
         <div className="container header-inner">
           <BrandLogo to="/" />
@@ -256,7 +268,7 @@ export function Layout() {
           {adminRouteBlocked ? <div className="container"><div className="card" role="status"><span className="loading" /> Opening Admin dashboard…</div></div> : <Outlet />}
         </AppErrorBoundary>
       </main>
-      {user?.role !== 'admin' && <MobileTabBar signedIn={Boolean(user)} username={user?.username} />}
+      {user?.role !== 'admin' && !inActiveGame && <MobileTabBar signedIn={Boolean(user)} username={user?.username} />}
       {user?.role !== 'admin' && <footer className="site-footer">
         <div className="container footer-grid">
           <div className="footer-brand">

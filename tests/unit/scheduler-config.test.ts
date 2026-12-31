@@ -37,3 +37,15 @@ test('the endpoint is documented as requiring a long secret', () => {
   assert.match(handler, /CRON_SECRET/, 'the handler reads CRON_SECRET');
   assert.match(handler, /length < 32/, 'a short secret is refused rather than accepted');
 });
+
+test('the app trusts the platform proxy without being told to', async () => {
+  const { resolveTrustProxy } = await import('../../server/config/env.js');
+  // Behind Vercel, the socket address is the platform's proxy: without this,
+  // every player shares one rate-limit bucket.
+  assert.equal(resolveTrustProxy({ VERCEL: '1' } as NodeJS.ProcessEnv), 1);
+  // A container that faces the internet directly trusts nothing.
+  assert.equal(resolveTrustProxy({} as NodeJS.ProcessEnv), 0);
+  // An explicit value always wins, including an explicit zero on Vercel.
+  assert.equal(resolveTrustProxy({ VERCEL: '1', TRUST_PROXY: '0' } as NodeJS.ProcessEnv), 0);
+  assert.equal(resolveTrustProxy({ TRUST_PROXY: '2' } as NodeJS.ProcessEnv), 2);
+});

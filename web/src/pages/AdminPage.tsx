@@ -11,7 +11,7 @@ import { AdminDevicesCard } from '../components/AdminDevices';
 import { AdminTournamentMoney } from '../components/AdminTournamentMoney';
 import { AdminIdentityReview } from '../components/AdminIdentityReview';
 import { PayoutInstruction, type PendingPayout } from '../components/AdminPayoutCard';
-import { CommissionCard, ReconciliationCard, SystemHealthCard } from '../components/AdminSystemCards';
+import { CommissionCard, IdentityStorageCard, ReconciliationCard, SystemHealthCard } from '../components/AdminSystemCards';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
 
@@ -734,6 +734,7 @@ export function AdminPage() {
               {Array.isArray(kycHealth.data.actions) && <ul className="small soft" style={{ margin: 0, paddingLeft: '1.1rem' }}>
                 {kycHealth.data.actions.map((action: string) => <li key={action}>{action}</li>)}
               </ul>}
+              <IdentityStorageCard data={kycHealth.data.identityStorage as Record<string, unknown> | undefined} />
               <div className="row" style={{ gap: '.4rem', flexWrap: 'wrap' }}>
                 <span className={`pill ${backlog.pending > 0 ? 'pill-warning' : ''}`}>open sessions: {String(backlog.pending ?? 0)}</span>
                 <span className={`pill ${backlog.stalePending > 0 ? 'pill-danger' : ''}`}>waiting &gt;5 min: {String(backlog.stalePending ?? 0)}</span>

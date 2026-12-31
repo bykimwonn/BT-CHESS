@@ -239,3 +239,73 @@ export function canPollProvider(settings: KycSettings): boolean {
     && Boolean(settings.apiKey && settings.sessionUrl)
     && decisionUrl(settings, 'probe') !== null;
 }
+
+/**
+ * Identity-document storage readiness.
+ *
+ * Uploading a National ID needs three variables that live in a different place
+ * from the verification keys: the Supabase project URL, a service-role key and
+ * the private bucket name. Plus `ID_HASH_SECRET`, which is what survives after
+ * the image is destroyed. A deployment that is missing any of them fails closed
+ * — every upload is refused — but the player only sees "not configured", so the
+ * operator needs the exact list. Values are never echoed here: only booleans and
+ * the bucket name, which is not a secret.
+ */
+export interface IdentityStorageReport {
+  /** True when an upload can be stored right now. */
+  configured: boolean;
+  /** Host of the storage project, e.g. `abc.supabase.co`. Null when unset. */
+  host: string | null;
+  bucket: string | null;
+  /** True when the HMAC key used to fingerprint a document is present. */
+  hashSecret: boolean;
+  /** Missing variable names, in the order they should be filled in. */
+  missing: string[];
+  actions: string[];
+  /**
+   * True once approvals may exist. Rotating the HMAC key afterwards changes
+   * every stored fingerprint, so an approved document stops matching its owner.
+   */
+  rotationLocked: boolean;
+}
+
+function hostOf(url: string): string | null {
+  if (!url) return null;
+  try {
+    return new URL(url).host;
+  } catch {
+    return 'invalid-url';
+  }
+}
+
+export function identityStorageReport(read: (key: string) => string | undefined = (key) => process.env[key]): IdentityStorageReport {
+  const url = (read('SUPABASE_URL') ?? '').trim();
+  const key = (read('SUPABASE_SERVICE_ROLE_KEY') ?? '').trim();
+  const bucket = (read('SUPABASE_ID_BUCKET') ?? '').trim();
+  const hashSecret = Boolean((read('ID_HASH_SECRET') ?? '').trim());
+
+  const missing: string[] = [];
+  if (!url) missing.push('SUPABASE_URL');
+  if (!key) missing.push('SUPABASE_SERVICE_ROLE_KEY');
+  if (!bucket) missing.push('SUPABASE_ID_BUCKET');
+  if (!hashSecret) missing.push('ID_HASH_SECRET');
+
+  const configured = missing.length === 0;
+  const actions: string[] = [];
+  if (missing.length) {
+    actions.push(`Add the missing variables, then redeploy: ${missing.join(', ')}.`);
+    actions.push('Until then every National ID upload is refused rather than written somewhere it would be lost.');
+  } else {
+    actions.push('Nothing to do: documents are written to the private bucket and the image is destroyed once a decision is recorded.');
+  }
+  if (hostOf(url) === 'invalid-url') {
+    actions.push('SUPABASE_URL is not a valid URL; use the project URL, e.g. https://<ref>.supabase.co.');
+  }
+  return {
+    configured, host: hostOf(url), bucket: bucket || null, hashSecret,
+    missing, actions,
+    // Rotating this changes every stored fingerprint, so an approved document
+    // would no longer match the account it was approved for.
+    rotationLocked: hashSecret,
+  };
+}

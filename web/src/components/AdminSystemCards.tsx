@@ -178,6 +178,47 @@ export function SystemHealthCard({ data, loading }: { data?: SystemHealth; loadi
   );
 }
 
+/**
+ * Where National ID images actually go.
+ *
+ * The verification provider and the document store are separate wiring: a
+ * deployment can have a healthy provider and still refuse every upload because
+ * the bucket variables or the fingerprint key are missing. The card answers
+ * that question directly, and never prints a secret.
+ */
+export function IdentityStorageCard({ data }: { data?: Record<string, unknown> }) {
+  if (!data) return null;
+  const configured = data.configured === true;
+  const host = text(data.host);
+  const bucket = text(data.bucket);
+  const missing = Array.isArray(data.missing) ? (data.missing as string[]) : [];
+  const actions = Array.isArray(data.actions) ? (data.actions as string[]) : [];
+  return (
+    <div className="stack" style={{ gap: '.3rem' }} data-testid="identity-storage">
+      <div className="row" style={{ flexWrap: 'wrap', gap: '.4rem' }}>
+        <span className={`pill ${configured ? 'pill-success' : 'pill-danger'}`} data-testid="identity-storage-verdict">
+          {configured ? 'ID document storage connected' : 'ID document storage not configured'}
+        </span>
+        {bucket && <span className="pill mono tiny">bucket {bucket}</span>}
+        {host && host !== 'invalid-url' && <span className="pill mono tiny">{host}</span>}
+        <span className={`pill ${data.hashSecret === true ? '' : 'pill-warning'}`}>
+          {data.hashSecret === true ? 'fingerprint key set' : 'fingerprint key missing'}
+        </span>
+      </div>
+      {missing.length > 0 && (
+        <p className="small soft" style={{ margin: 0 }}>
+          Missing: <span className="mono">{missing.join(', ')}</span>
+        </p>
+      )}
+      {actions.length > 0 && (
+        <ul className="small soft" style={{ margin: 0, paddingLeft: '1.1rem' }}>
+          {actions.map((action) => <li key={action}>{action}</li>)}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** Commission is a money figure, so it is stated in dollars, not raw cents. */
 export function CommissionCard({ data, loading }: { data?: CommissionReport; loading?: boolean }) {
   return (

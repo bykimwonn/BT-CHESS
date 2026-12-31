@@ -189,3 +189,50 @@ test('a token minted for another site, an unverified address and a broken signat
     );
   }, []);
 });
+
+test('Google into an unproven email clears the old password and signs every device out', async (t) => {
+  resetGoogleKeyCache();
+  const harness = await createHarness();
+  t.after(() => harness.close());
+
+  // Somebody registered the address without proving they own it.
+  const stranger = harness.client();
+  const registered = await stranger.register('FirstHolder', 'owner-inbox@example.com', 'Password123!');
+  assert.equal(registered.user.emailVerified, false, 'a plain registration proves nothing about the mailbox');
+
+  // A second device is signed in to the same account with that password.
+  const otherDevice = harness.client();
+  const signedIn = await otherDevice.post('/api/auth/login', { email: 'owner-inbox@example.com', password: 'Password123!' });
+  assert.equal(signedIn.status, 200, JSON.stringify(signedIn.body));
+
+  // The person who actually owns the mailbox arrives through Google.
+  const owner = harness.client();
+  await withJwks(async () => {
+    const result = await owner.post('/api/auth/google', {
+      credential: signToken(claims({ sub: 'google-owner-sub', email: 'owner-inbox@example.com' })),
+    });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(result.body.user.id, registered.user.id, 'one account, now proven');
+    assert.equal(result.body.user.emailVerified, true);
+  });
+
+  // The password the first holder set no longer opens the account…
+  const stale = await harness.client().post('/api/auth/login', {
+    email: 'owner-inbox@example.com', password: 'Password123!',
+  });
+  assert.equal(stale.status, 401, 'the unproven password must stop working');
+
+  // …and the device already signed in is signed out.
+  const revoked = await otherDevice.get('/api/auth/session');
+  assert.equal(revoked.status, 200);
+  assert.equal(revoked.body.user, null, 'an old session must not survive the hand-over');
+
+  // The new owner stays signed in, and the change is on the security record.
+  const session = await owner.get('/api/auth/session');
+  assert.equal(session.body.user.id, registered.user.id);
+  const events = await harness.db.query(
+    `SELECT kind FROM security_events WHERE user_id = $1 ORDER BY created_at`,
+    [registered.user.id],
+  );
+  assert.ok(events.rows.some((row: any) => row.kind === 'google_linked_password_reset'));
+});

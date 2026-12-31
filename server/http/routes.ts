@@ -17,7 +17,7 @@ import { env } from '../config/env.js';
 import type { AppContext } from '../services/context.js';
 import type { Row } from '../db/client.js';
 import { audit } from '../services/audit.js';
-import { notifyAdminEmail } from '../services/admin-alerts.js';
+import { notifyAdminEmail, adminAlertQueueStatus, drainAdminAlerts } from '../services/admin-alerts.js';
 import { AppError, badRequest, conflict, forbidden, isUniqueViolation, notFound, unauthorized } from '../services/errors.js';
 import { uuid } from '../services/ids.js';
 import { CSRF_COOKIE, attachSession, findSession, parseCookies, requireAdmin, requireAgent, requireAuth, requireCsrf, type AuthedRequest } from '../auth/session.js';
@@ -224,6 +224,12 @@ export function createApiRouter(ctx: AppContext): Router {
     const path = req.path;
     const protectedMutation = ['POST','PUT','PATCH','DELETE'].includes(req.method) && (/^\/(wallet|games|matches|competitions|tournaments|challenges|puzzles)/.test(path));
     if (auth?.mustChangePassword && protectedMutation) return next(new AppError(403, 'MUST_CHANGE_PASSWORD', 'Change your temporary password before using wallet or game actions.'));
+    // A Google sign-up lands here before it has a name. Naming the player is the
+    // first thing the page asks for, and the server says the same: play and money
+    // wait until the account has an identity other players can see.
+    if (auth?.needsUsername && protectedMutation) {
+      return next(new AppError(403, 'USERNAME_REQUIRED', 'Choose your player name before playing or moving money. It takes one step.'));
+    }
     next();
   });
   const csrfMiddleware = (req: Request, res: Response, next: NextFunction) => requireCsrf(db, req, res, next);
@@ -1475,7 +1481,7 @@ export function createApiRouter(ctx: AppContext): Router {
   // ------------------------------------------------------------ admin alerts
   // A button that proves the alert transport works, without waiting for a real
   // deposit to be the first test of it.
-  router.post('/admin/alerts/test', adminRoute, wrap(async (req, res) => {
+  router.post('/admin/alerts/test', adminRoute, emailTestLimiter, wrap(async (req, res) => {
     const actor = await db.query<Row>('SELECT username FROM users WHERE id = $1', [user(req).id]);
     const delivery = await notifyAdminEmail({
       subject: 'Test alert from the admin panel',
@@ -1493,6 +1499,16 @@ export function createApiRouter(ctx: AppContext): Router {
         ? `A test alert was sent to ${env.adminAlertEmail}.`
         : `The test alert could not be sent: ${delivery.reason ?? 'email delivery is not configured'}. The site keeps working; alerts are best-effort.`,
     });
+  }));
+  /**
+   * What is still waiting to leave the building. Opening this screen also nudges
+   * the queue along, so an operator who is looking at it is never looking at a
+   * stale count.
+   */
+  router.get('/admin/alerts/status', adminRoute, wrap(async (_req, res) => {
+    void drainAdminAlerts(5);
+    res.setHeader('cache-control', 'no-store');
+    res.json({ ...(await adminAlertQueueStatus()), to: env.adminAlertEmail });
   }));
 
   // -------------------------------------------------------- fraud review (admin)

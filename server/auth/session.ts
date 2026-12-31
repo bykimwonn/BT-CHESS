@@ -24,6 +24,8 @@ export interface AuthUser {
   ageVerified: boolean;
   mfaEnabled: boolean;
   mustChangePassword: boolean;
+  /** A Google sign-up that has not chosen a player name yet. */
+  needsUsername: boolean;
   csrfHash: string;
 }
 
@@ -82,7 +84,7 @@ export async function findSession(
   const token = cookies[SESSION_COOKIE];
   if (!token) return null;
   const result = await db.query<Row>(`
-    SELECT u.id, u.username, u.email, u.role, u.status, u.email_verified, u.age_verified, u.mfa_enabled, u.must_change_password,
+    SELECT u.id, u.username, u.email, u.role, u.status, u.email_verified, u.age_verified, u.mfa_enabled, u.must_change_password, u.needs_username,
            p.display_name, s.id AS session_id, s.csrf_hash, s.expires_at, s.revoked_at
     FROM auth_sessions s
     JOIN users u ON u.id = s.user_id
@@ -95,7 +97,8 @@ export async function findSession(
     id: String(row.id), sessionId: String(row.session_id), username: String(row.username),
     email: String(row.email), displayName: String(row.display_name), role: row.role as Role,
     status: String(row.status), emailVerified: Boolean(row.email_verified),
-    ageVerified: Boolean(row.age_verified), mfaEnabled: Boolean(row.mfa_enabled), mustChangePassword: Boolean(row.must_change_password), csrfHash: String(row.csrf_hash),
+    ageVerified: Boolean(row.age_verified), mfaEnabled: Boolean(row.mfa_enabled), mustChangePassword: Boolean(row.must_change_password),
+    needsUsername: Boolean(row.needs_username), csrfHash: String(row.csrf_hash),
   };
 }
 

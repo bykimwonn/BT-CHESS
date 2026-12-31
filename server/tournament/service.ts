@@ -763,7 +763,9 @@ export class TournamentService {
       SELECT id, status, format, starts_at, ends_at, current_round, total_rounds
         FROM tournaments WHERE status IN ('registration','active')
           AND ($1::uuid IS NULL OR id = $1)
-       ORDER BY created_at LIMIT 200`, [options.tournamentId ?? null]);
+       -- Oldest deadline first, so a full backlog cannot starve the event that
+       -- has been waiting longest.
+       ORDER BY COALESCE(ends_at, starts_at, created_at) ASC LIMIT 200`, [options.tournamentId ?? null]);
     for (const row of rows.rows) {
       const tournamentId = String(row.id);
       try {
@@ -787,7 +789,14 @@ export class TournamentService {
         const isArena = String(row.format) === 'arena';
         if (isArena) {
           const endsAt = row.ends_at ? new Date(String(row.ends_at)).getTime() : NaN;
-          if (!Number.isFinite(endsAt) || now.getTime() < endsAt) continue;
+          if (Number.isFinite(endsAt)) {
+            if (now.getTime() < endsAt) continue;
+          } else if (!(await this.arenaHasGoneQuiet(tournamentId, now))) {
+            // An Arena created before end times existed carries no alarm clock.
+            // It closes once it has genuinely stopped — no board running and no
+            // board finished in the last quarter of an hour — rather than never.
+            continue;
+          }
         } else {
           const round = Number(row.current_round);
           if (round < Number(row.total_rounds)) continue;
@@ -825,6 +834,33 @@ export class TournamentService {
       }
     }
     return { finished, cancelled, boardsVoided };
+  }
+
+  /** How long a legacy Arena may sit idle before it closes itself. */
+  private static readonly ARENA_IDLE_MS = 15 * 60_000;
+
+  /**
+   * Has an Arena with no end time stopped moving? True when nothing is running
+   * and nothing has finished for a quarter of an hour. An event that never had a
+   * board is not "quiet" — the fewer-than-two-players rule owns that case.
+   */
+  private async arenaHasGoneQuiet(tournamentId: string, now: Date): Promise<boolean> {
+    const open = await this.db.query<Row>(
+      `SELECT 1 FROM tournament_pairings tp JOIN games g ON g.id = tp.game_id
+        WHERE tp.tournament_id = $1 AND g.status IN ('waiting','active') LIMIT 1`,
+      [tournamentId],
+    );
+    if (open.rows.length) return false;
+    const last = await this.db.query<Row>(
+      `SELECT COUNT(*)::int AS n, MAX(g.ended_at) AS last_end
+         FROM tournament_pairings tp JOIN games g ON g.id = tp.game_id
+        WHERE tp.tournament_id = $1`,
+      [tournamentId],
+    );
+    if (Number(last.rows[0]?.n ?? 0) === 0) return false;
+    const lastEnd = last.rows[0]?.last_end ? new Date(String(last.rows[0].last_end)).getTime() : NaN;
+    if (!Number.isFinite(lastEnd)) return false;
+    return now.getTime() - lastEnd >= TournamentService.ARENA_IDLE_MS;
   }
 
   /** True when any settled money exists for this tournament. */
@@ -934,24 +970,56 @@ export class TournamentService {
    * phone, ID number, document) are never selected.
    */
   async get(tournamentId: string): Promise<PublicTournamentView> {
-    // A read is also a moment to notice the event has ended. This is the lazy
-    // half of the lifecycle guard: the sweeper does the same work on a timer.
-    await this.sweep({ tournamentId }).catch((error) => {
-      this.log.warn({ tournamentId, err: (error as Error).message }, 'lazy tournament lifecycle check failed');
-    });
+    let row = await this.loadView(tournamentId);
+    if (!row) throw notFound('Tournament not found');
+    // A read is also a moment to notice the event has ended — but only when the
+    // clock says it might have. An event with boards still running is not due,
+    // and serving it must not turn every page view into a write attempt.
+    if (this.mayBeDue(row)) {
+      await this.sweep({ tournamentId }).catch((error) => {
+        this.log.warn({ tournamentId, err: (error as Error).message }, 'lazy tournament lifecycle check failed');
+      });
+      row = (await this.loadView(tournamentId)) ?? row;
+    }
+    await this.resume(tournamentId);
+    return {
+      tournament: await this.viewFromRow(row),
+      standings: await this.standings(tournamentId),
+      pairings: await this.pairingsFromTx(this.db, tournamentId),
+      participants: await this.participants(tournamentId),
+    };
+  }
+
+  /** One event row plus the two derived columns the public view needs. */
+  private async loadView(tournamentId: string): Promise<Row | null> {
     const result = await this.db.query<Row>(`
       SELECT t.*, cu.username AS creator_username,
              (SELECT COUNT(*)::int FROM tournament_entries te
               WHERE te.tournament_id = t.id AND te.status = 'active') AS entrants
       FROM tournaments t JOIN users cu ON cu.id = t.created_by WHERE t.id = $1`, [tournamentId]);
-    if (!result.rows.length) throw notFound('Tournament not found');
-    await this.resume(tournamentId);
-    return {
-      tournament: await this.viewFromRow(result.rows[0]),
-      standings: await this.standings(tournamentId),
-      pairings: await this.pairingsFromTx(this.db, tournamentId),
-      participants: await this.participants(tournamentId),
-    };
+    return result.rows[0] ?? null;
+  }
+
+  /**
+   * A cheap "could this be over?" test. It never decides anything — the sweep is
+   * still the only thing that closes an event — it just avoids asking on every
+   * page view of a board that is happily mid-game.
+   */
+  private mayBeDue(row: Row): boolean {
+    const status = String(row.status);
+    const now = Date.now();
+    if (status === 'registration') {
+      const startsAt = row.starts_at ? new Date(String(row.starts_at)).getTime() : NaN;
+      return Number.isFinite(startsAt) && now >= startsAt + TournamentService.START_GRACE_MS;
+    }
+    if (status !== 'active') return false;
+    if (String(row.format) === 'arena') {
+      // An Arena with no end time is a legacy row: let the sweep decide whether
+      // it has gone quiet.
+      const endsAt = row.ends_at ? new Date(String(row.ends_at)).getTime() : NaN;
+      return !Number.isFinite(endsAt) || now >= endsAt;
+    }
+    return Number(row.current_round) >= Number(row.total_rounds);
   }
 
   /** Who is playing, in the only three things a public page may show. */

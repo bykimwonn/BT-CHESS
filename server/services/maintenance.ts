@@ -1,4 +1,5 @@
 import type { AppContext } from './context.js';
+import { drainAdminAlerts } from './admin-alerts.js';
 
 export interface MaintenanceRun {
   skipped: boolean;
@@ -12,6 +13,8 @@ export interface MaintenanceRun {
   settlements: Awaited<ReturnType<AppContext['settlement']['settlePending']>> | null;
   payments: Awaited<ReturnType<AppContext['payments']['reconcilePending']>> | null;
   kyc: Awaited<ReturnType<AppContext['kyc']['reconcilePending']>> | null;
+  /** Alerts the request path could not finish, retried here. */
+  adminAlerts: { sent: number; failed: number; remaining: number } | null;
 }
 
 /**
@@ -22,7 +25,7 @@ export interface MaintenanceRun {
 const skippedRun = (): MaintenanceRun => ({
   skipped: true, timedOutGames: 0, abandonedGames: 0, challengesExpired: 0,
   ticketsExpired: 0, cashItemsExpired: 0, tournamentsFinished: 0, tournamentsCancelled: 0,
-  settlements: null, payments: null, kyc: null,
+  settlements: null, payments: null, kyc: null, adminAlerts: null,
 });
 
 async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
@@ -41,6 +44,9 @@ async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
     // The lifecycle guard is the only thing that closes a tournament on a
     // deployment without a long-running server loop.
     const tournaments = await ctx.tournaments.sweep();
+    // An operator alert written by a request that was frozen mid-SMTP is still
+    // in the queue; this is the pass that gets it out.
+    const adminAlerts = await drainAdminAlerts();
     if (tournaments.finished.length || tournaments.cancelled.length) ctx.realtime?.emitTournamentsChanged();
     return {
       skipped: false,
@@ -54,6 +60,7 @@ async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
       settlements,
       payments,
       kyc,
+      adminAlerts,
     };
 }
 

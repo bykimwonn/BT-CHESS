@@ -1,0 +1,38 @@
+name: Maintenance
+# The hosting plan only allows daily cron entries, and a tournament that ends at
+# 14:00 must not wait until 03:00 to close itself and release its prizes. This
+# calls the same protected endpoint Vercel's own cron calls, every ten minutes.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: maintenance
+  cancel-in-progress: false
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Run one maintenance pass
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          TARGET: ${{ vars.MAINTENANCE_URL || 'https://btchess.vercel.app' }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "CRON_SECRET is not configured for this repository; skipping."
+            exit 0
+          fi
+          code=$(curl -sS -o /tmp/out.json -w '%{http_code}' -m 90 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "$TARGET/api/cron/maintenance")
+          echo "HTTP $code"
+          cat /tmp/out.json || true
+          # 503 means the scheduler is not configured on the deployment; that is a
+          # deployment problem worth failing on. A 401 means the secret differs.
+          case "$code" in
+            200) exit 0 ;;
+            *) exit 1 ;;
+          esac

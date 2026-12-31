@@ -228,7 +228,8 @@ export class AuthService {
       await this.db.query('UPDATE users SET last_login_at = now(), email_verified = true WHERE id = $1', [userId]);
     } else {
       const byEmail = await this.db.query<Row>(
-        'SELECT id, status, google_sub FROM users WHERE lower(email) = lower($1) LIMIT 1', [claims.email],
+        'SELECT id, status, google_sub, email_verified FROM users WHERE lower(email) = lower($1) LIMIT 1',
+        [claims.email],
       );
       if (byEmail.rows.length) {
         const row = byEmail.rows[0];
@@ -237,11 +238,29 @@ export class AuthService {
           throw conflict('That email is already signed in with a different Google account.');
         }
         userId = String(row.id);
-        await this.db.query(
-          'UPDATE users SET google_sub = $2, email_verified = true, last_login_at = now() WHERE id = $1',
-          [userId, claims.sub],
-        );
-        await this.securityEvent(userId, 'google_linked', req, { emailVerified: claims.emailVerified });
+        // An account whose address was never proven may belong to whoever typed
+        // it, not to whoever owns the mailbox. Google has now proved the mailbox,
+        // so the person in front of us is the rightful owner — and any password
+        // the old holder set must stop working, or they keep a key to an account
+        // that is about to hold somebody else's wins and deposits.
+        const unproven = row.email_verified !== true;
+        const replacement = unproven ? await hashPassword(randomToken(48)) : null;
+        await this.db.transaction(async (tx) => {
+          await tx.query(
+            'UPDATE users SET google_sub = $2, email_verified = true, last_login_at = now() WHERE id = $1',
+            [userId, claims.sub],
+          );
+          if (replacement) {
+            await tx.query('UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1', [userId, replacement]);
+            // Every session minted before the proof is treated as the old
+            // holder's, including the ones they would use to watch this account.
+            await tx.query('UPDATE auth_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL', [userId]);
+          }
+        });
+        await this.securityEvent(userId, unproven ? 'google_linked_password_reset' : 'google_linked', req, {
+          emailVerified: claims.emailVerified, revokedPreviousSessions: Boolean(replacement),
+        });
+        if (unproven) await this.announceGoogleTakeover(claims.email);
       } else {
         const username = await this.temporaryUsername();
         // A Google-only account still needs a password column value. It is a
@@ -345,6 +364,35 @@ export class AuthService {
   async needsUsername(userId: string): Promise<boolean> {
     const result = await this.db.query<Row>('SELECT needs_username FROM users WHERE id = $1', [userId]);
     return Boolean(result.rows[0]?.needs_username);
+  }
+
+  /**
+   * Tell the owner of an address that the account is now entered with Google.
+   *
+   * This is the one moment an account can change hands, so it is also the one
+   * moment worth an email: if the message is unexpected, the person reading it
+   * knows to use "forgot password" and take the account back.
+   */
+  private async announceGoogleTakeover(email: string): Promise<void> {
+    try {
+      await this.mailer.send(
+        email,
+        'Your UniChess account now uses Google to sign in',
+        [
+          'Hello,',
+          '',
+          'Somebody just signed in to the UniChess account registered with this address using "Continue with Google".',
+          '',
+          'Because that account had never confirmed this address by email, its old password was cleared and every device that was signed in was signed out. Google is now the way in.',
+          '',
+          'If this was you, nothing else is needed. If it was not, reply to this message or use the support form and we will help you get the account back.',
+          '',
+          `Open UniChess: ${env.publicOrigin.replace(/\/+$/, '')}/auth`,
+        ].join('\n'),
+      );
+    } catch {
+      // A mailbox problem must never fail a sign-in that has already succeeded.
+    }
   }
 
   private async securityEvent(userId: string | null, kind: string, req: Request, detail: Record<string, unknown>): Promise<void> {

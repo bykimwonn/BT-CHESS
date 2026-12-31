@@ -10,6 +10,7 @@ import { uuid, sha256 } from '../services/ids.js';
 import type { AppLogger } from '../services/logger.js';
 import { LedgerService } from '../finance/ledger.js';
 import type { EligibilityService } from '../eligibility/service.js';
+import { fairPlayHoldFor } from '../fairplay/holds.js';
 import { ProviderError, type PaymentAdapter, type ProviderId, type ProviderStatus } from './types.js';
 
 export interface PaymentSummary {
@@ -446,7 +447,10 @@ export class PaymentService {
     catch (error) { return { status: String(row.status), changed: false, reason: (error as Error).message }; }
     if (!status.authoritative) return { status: String(row.status), changed: false, reason: 'Provider response was not verified' };
     if (status.state === 'completed') {
-      await this.completeWithdrawal(withdrawalId, status);
+      const done = await this.completeWithdrawal(withdrawalId, status);
+      if (!done.completed) {
+        return { status: String(row.status), changed: false, reason: done.heldReason ?? 'Payout is waiting for a fair-play decision' };
+      }
       return { status: 'completed', changed: true };
     }
     if (['failed', 'cancelled', 'reversed'].includes(status.state)) {
@@ -456,11 +460,26 @@ export class PaymentService {
     return { status: String(row.status), changed: false, reason: `Provider status: ${status.state}` };
   }
 
-  private async completeWithdrawal(withdrawalId: string, providerStatus: ProviderStatus): Promise<void> {
-    await this.db.transaction(async (tx) => {
+  /**
+   * Finish a provider-confirmed payout — unless fair play is still asking a
+   * question about this player. The manual queue refuses the same payout, and a
+   * second door into the same wallet must not be the one nobody watches.
+   */
+  private async completeWithdrawal(
+    withdrawalId: string,
+    providerStatus: ProviderStatus,
+  ): Promise<{ completed: boolean; heldReason?: string }> {
+    return this.db.transaction(async (tx) => {
       const result = await tx.query<Row>('SELECT * FROM withdrawals WHERE id = $1 FOR UPDATE', [withdrawalId]);
       const row = result.rows[0];
-      if (!row || row.status === 'completed') return;
+      if (!row || row.status === 'completed') return { completed: false };
+      const hold = await fairPlayHoldFor(tx, String(row.user_id));
+      if (hold) {
+        await audit(tx, 'withdrawal.held_for_fair_play', 'withdrawal', withdrawalId, {
+          reason: hold.reason, openWinReviews: hold.openWinReviews, accountHold: hold.accountHold,
+        }, { type: 'system', id: null });
+        return { completed: false, heldReason: hold.reason };
+      }
       const amount = Number(row.amount_cents);
       const currency = String(row.currency ?? LEDGER_BASE_CURRENCY).toUpperCase();
       const accounts = await this.ledger.ensureUserAccounts(tx, String(row.user_id), currency);
@@ -488,6 +507,7 @@ export class PaymentService {
         body: `${formatMoney(amount, currency)} was sent to ${row.destination}.`, link: '/wallet',
       });
       await audit(tx, 'withdrawal.completed', 'withdrawal', withdrawalId, { amount }, { type: 'provider', id: String(row.provider) });
+      return { completed: true };
     });
   }
 

@@ -64,8 +64,10 @@ export function createContext(db: Database, log: AppLogger = createLogger()): Ap
   const config = new ConfigService(db);
   const mailer = new Mailer(log);
   // Operator alerts go to the same transport, but their failures are only ever
-  // log lines: see server/services/admin-alerts.ts.
-  configureAdminAlerts({ mailer, log });
+  // log lines: see server/services/admin-alerts.ts. The database gives them a
+  // durable queue, so an alert survives a serverless process being frozen
+  // between the request and the SMTP conversation.
+  configureAdminAlerts({ mailer, log, db });
   const eligibility = new EligibilityService(db, compliance, log);
   const kyc = new KycService(db, eligibility, log);
   const support = new SupportService(db, log);

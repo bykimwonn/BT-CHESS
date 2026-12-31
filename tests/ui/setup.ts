@@ -1,11 +1,6 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, configure } from '@testing-library/react';
+import { cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, vi } from 'vitest';
-
-// A shared CI runner paints slower than a laptop, and the default one-second
-// waiting window turns a slow paint into what looks like a logic failure. Three
-// seconds is still a real bound: a broken assertion still fails.
-configure({ asyncUtilTimeout: 3_000 });
 
 beforeEach(() => { localStorage.clear(); document.documentElement.dataset.theme = 'dark'; });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });

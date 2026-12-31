@@ -1,6 +1,8 @@
 import type { AppContext } from './context.js';
 import { drainAdminAlerts } from './admin-alerts.js';
 
+export type MaintenanceScope = 'full' | 'light';
+
 export interface MaintenanceRun {
   skipped: boolean;
   timedOutGames: number;
@@ -27,6 +29,25 @@ const skippedRun = (): MaintenanceRun => ({
   ticketsExpired: 0, cashItemsExpired: 0, tournamentsFinished: 0, tournamentsCancelled: 0,
   settlements: null, payments: null, kyc: null, adminAlerts: null,
 });
+
+/**
+ * The light pass is everything that must happen on traffic rather than on a
+ * schedule: events that have ended, and alerts that never left the building. It
+ * is DB-only and cheap enough to run after a request on a host with no scheduler
+ * at all; the full pass adds the provider reconciliation that wants a clock.
+ */
+async function executeLightMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
+  const tournaments = await ctx.tournaments.sweep();
+  if (tournaments.finished.length || tournaments.cancelled.length) ctx.realtime?.emitTournamentsChanged?.();
+  const adminAlerts = await drainAdminAlerts();
+  return {
+    skipped: false, timedOutGames: 0, abandonedGames: 0, challengesExpired: 0,
+    ticketsExpired: 0, cashItemsExpired: 0,
+    tournamentsFinished: tournaments.finished.length,
+    tournamentsCancelled: tournaments.cancelled.length,
+    settlements: null, payments: null, kyc: null, adminAlerts,
+  };
+}
 
 async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
     const timedOut = await ctx.games.checkTimeouts();
@@ -64,14 +85,18 @@ async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
     };
 }
 
-export async function runMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
+export async function runMaintenance(
+  ctx: AppContext,
+  options: { scope?: MaintenanceScope } = {},
+): Promise<MaintenanceRun> {
+  const run = options.scope === 'light' ? executeLightMaintenance : executeMaintenance;
   // PGlite integration tests have no concurrent serverless invocations and its
   // transaction wrapper is not re-entrant; production PostgreSQL uses the lock.
-  if (ctx.db.driver !== 'postgres') return executeMaintenance(ctx);
+  if (ctx.db.driver !== 'postgres') return run(ctx);
   return ctx.db.transaction(async (tx) => {
     const lock = await tx.query<{ acquired: boolean }>(
       'SELECT pg_try_advisory_xact_lock(727002) AS acquired',
     );
-    return lock.rows[0]?.acquired ? executeMaintenance(ctx) : skippedRun();
+    return lock.rows[0]?.acquired ? run(ctx) : skippedRun();
   });
 }

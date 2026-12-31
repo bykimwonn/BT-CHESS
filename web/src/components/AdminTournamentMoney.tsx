@@ -57,6 +57,11 @@ export function AdminTournamentMoney({ adminApi, action, busy }: Props) {
     sponsorName: '', fundingSource: 'bank_transfer', amount: '', reference: '', notes: '',
   });
   const [loaded, setLoaded] = useState<string | null>(null);
+  const [alertResult, setAlertResult] = useState<string | null>(null);
+  const [alertBusy, setAlertBusy] = useState(false);
+  const [deleteMessage, setDeleteMessage] = useState<string | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteReason, setDeleteReason] = useState('');
 
   const panel = useQuery({
     queryKey: ['admin-tournament-money', loaded],
@@ -68,6 +73,48 @@ export function AdminTournamentMoney({ adminApi, action, busy }: Props) {
     queryFn: () => adminApi<{ items: Array<Record<string, unknown>> }>('/admin/fraud?status=open'),
     refetchInterval: 30_000,
   });
+
+  /**
+   * Deleting an event is permanent, so it asks first and states what will be
+   * lost. When the ledger already holds money for the event the server refuses
+   * and offers Archive instead — the button below becomes the archive action in
+   * the same breath, so there is no dead end.
+   */
+  const removeOrArchive = async () => {
+    if (!loaded) return;
+    const target = loaded;
+    setDeleteOpen(false);
+    try {
+      await adminApi(`/admin/tournaments/${target}`, { method: 'DELETE' });
+      setDeleteMessage('Deleted. Nothing was owed to anybody, so no record is left behind.');
+      setLoaded(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setDeleteMessage(`${message} Archiving instead…`);
+      try {
+        await adminApi(`/admin/tournaments/${target}/archive`, {
+          method: 'POST',
+          body: { reason: deleteReason.trim() || 'Archived instead of deleted: settled money exists' },
+        });
+        setDeleteMessage('Archived. It is hidden from the list and the record is kept.');
+        setLoaded(null);
+      } catch (archiveError) {
+        setDeleteMessage(archiveError instanceof Error ? archiveError.message : String(archiveError));
+      }
+    }
+    setDeleteReason('');
+    void panel.refetch();
+  };
+
+  const sendTestAlert = async () => {
+    setAlertBusy(true);
+    try {
+      const result = await adminApi<{ message: string }>('/admin/alerts/test', { method: 'POST', body: {} });
+      setAlertResult(result.message);
+    } catch (error) {
+      setAlertResult(error instanceof Error ? error.message : String(error));
+    } finally { setAlertBusy(false); }
+  };
 
   const record = async () => {
     const amountCents = Math.round(Number(fund.amount) * 100);
@@ -244,6 +291,65 @@ export function AdminTournamentMoney({ adminApi, action, busy }: Props) {
             )}
           </section>
         </>
+      )}
+
+      <section className="card" data-testid="admin-alerts">
+        <div className="card-header"><h2 className="card-title">Operator alerts</h2><span className="pill">Best effort</span></div>
+        <p className="card-subtitle">
+          Alerts for new deposits, withdrawals, ID checks, player reports and fair-play holds are sent in the
+          background. They never carry an ID number, a document image, a password or a session token, and a failed
+          email never blocks the player&apos;s action.
+        </p>
+        <div className="row-wrap">
+          <button className="btn btn-sm" disabled={alertBusy} onClick={() => void sendTestAlert()} data-testid="admin-test-alert">
+            {alertBusy ? <span className="loading" /> : null} Send test admin alert
+          </button>
+        </div>
+        {alertResult && <p className="small" style={{ marginTop: '.5rem' }} data-testid="admin-alert-result">{alertResult}</p>}
+      </section>
+
+      {loaded && (
+        <section className="card" data-testid="admin-tournament-lifecycle">
+          <div className="card-header"><h2 className="card-title">Stop, archive or delete</h2><span className="pill">{loaded.slice(0, 8)}…</span></div>
+          <p className="card-subtitle">
+            Deleting removes an event that never handled money. If any board settled money or any prize was paid, the
+            event is archived instead: the ledger keeps its history and the event leaves the list.
+          </p>
+          <div className="row-wrap">
+            <button className="btn btn-sm" disabled={busy} onClick={() => {
+              const reason = deleteReason.trim();
+              if (reason.length < 8) { setDeleteMessage('Write at least 8 characters saying why.'); return; }
+              void action(`/admin/tournaments/${loaded}/cancel`, { reason });
+            }}>Stop and refund open boards</button>
+            <button className="btn btn-sm" disabled={busy} onClick={() => setDeleteOpen(true)} data-testid="admin-tournament-delete">Delete tournament</button>
+          </div>
+          <label className="field" style={{ marginTop: '.6rem' }}>
+            <span className="field-label">Reason (shown to players when an event is stopped)</span>
+            <input className="input" value={deleteReason} maxLength={300}
+              onChange={(e) => setDeleteReason(e.target.value)}
+              placeholder="Host did not appear" />
+          </label>
+          {deleteMessage && <p className="small" data-testid="admin-tournament-delete-result">{deleteMessage}</p>}
+        </section>
+      )}
+
+      {deleteOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="delete-tournament-title">
+          <div className="modal">
+            <div className="modal-header">
+              <h2 className="card-title" id="delete-tournament-title">Delete this tournament?</h2>
+              <button className="btn btn-ghost btn-icon" aria-label="Close" onClick={() => setDeleteOpen(false)}>×</button>
+            </div>
+            <p className="small">
+              This removes the event and its pairings. It is refused if any board settled money or any prize was paid —
+              in that case the event is archived instead, so the ledger stays honest.
+            </p>
+            <div className="row-wrap" style={{ marginTop: '1rem' }}>
+              <button className="btn btn-danger btn-sm" onClick={() => void removeOrArchive()} data-testid="admin-tournament-delete-confirm">Delete</button>
+              <button className="btn btn-sm" onClick={() => setDeleteOpen(false)}>Keep it</button>
+            </div>
+          </div>
+        </div>
       )}
 
       <section className="card">

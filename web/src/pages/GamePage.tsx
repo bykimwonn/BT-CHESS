@@ -141,7 +141,11 @@ export function GamePage() {
   // nothing to do with the result, and a finished game has nothing left to watch.
   const liveGame = !!game.snapshot && game.snapshot.status === 'active' && !game.isSpectator;
   const stakedGame = (game.snapshot?.competition?.stakeCents ?? 0) > 0;
-  const focusTelemetry = useFocusTelemetry({ gameId: id, active: liveGame, staked: stakedGame, ownTurn: !!game.isMyTurn });
+  const focusTelemetry = useFocusTelemetry({
+    gameId: id, active: liveGame, staked: stakedGame, ownTurn: !!game.isMyTurn,
+    // The server is authoritative for the move count; this is only a stamp.
+    ply: game.snapshot?.moves.length ?? 0,
+  });
 
   // Ping presence immediately on arrival: useGame then keeps the 5s heartbeat
   // running, but the opponent's board must not read "offline" for the first

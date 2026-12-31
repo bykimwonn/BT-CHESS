@@ -13,7 +13,8 @@ import { mfaRecoveryEmail, newSignInEmail, passwordResetEmail, verificationEmail
 import { hashPassword, verifyPassword } from './password.js';
 import { generateTotpSecret, verifyTotp, encryptTotpSecret, decryptTotpSecret, otpauthUrl } from './totp.js';
 import { createSession, findSession, ipHashFromRequest, parseCookies, revokeSession, type AuthUser } from './session.js';
-import { loginSchema, registerSchema, passwordSchema, emailSchema, internationalProfileSchema } from '../../shared/validation.js';
+import { loginSchema, registerSchema, passwordSchema, emailSchema, internationalProfileSchema, chooseUsernameSchema } from '../../shared/validation.js';
+import { verifyGoogleIdToken, type GoogleClaims, type GoogleVerifyOptions } from './google.js';
 import type { PublicUser } from '../../shared/contracts.js';
 import type { EligibilityService } from '../eligibility/service.js';
 
@@ -33,7 +34,7 @@ export class AuthService {
     const result = await this.db.query<Row>(`
       SELECT u.id, u.username, u.role, u.status, u.email_verified, u.age_verified,
              u.country, u.country_shared, u.timezone, u.timezone_shared, u.must_change_password,
-             u.account_currency, u.created_at, p.display_name, p.rating
+             u.account_currency, u.created_at, p.display_name, p.rating, u.needs_username
       FROM users u JOIN profiles p ON p.user_id = u.id WHERE u.id = $1`, [userId]);
     const row = result.rows[0];
     if (!row) throw notFound('Account not found');
@@ -47,6 +48,7 @@ export class AuthService {
       timezoneShared: Boolean(row.timezone_shared),
       accountCurrency: String(row.account_currency ?? 'USD').trim() || 'USD',
       createdAt: new Date(String(row.created_at)).toISOString(), rating: Number(row.rating),
+      needsUsername: Boolean(row.needs_username),
     };
   }
 
@@ -185,6 +187,164 @@ export class AuthService {
       await this.mailer.sendContent(data.email, newSignInEmail(new Date().toISOString()));
     }
     return { user: await this.publicUser(String(row.id)), csrfToken: session.csrfToken };
+  }
+
+  /** A username nobody has to keep: only used until the player picks a name. */
+  private async temporaryUsername(): Promise<string> {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const candidate = `player_${randomToken(6).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10)}`;
+      const taken = await this.db.query('SELECT 1 FROM users WHERE lower(username) = lower($1) LIMIT 1', [candidate]);
+      if (!taken.rows.length) return candidate;
+    }
+    return `player_${uuid().replaceAll('-', '').slice(0, 12)}`;
+  }
+
+  /**
+   * Sign in with a Google ID token.
+   *
+   * Three arrivals, three answers:
+   *   - the Google account is already linked: a normal session;
+   *   - the email already has a password account: link it, then a normal session;
+   *   - nobody here: create an account with a temporary name and ask the player
+   *     to choose one before they reach the dashboard.
+   *
+   * The token is verified locally against Google's published keys, so the
+   * browser is never trusted to say who it is.
+   */
+  async googleSignIn(credential: string, req: Request, res: Response, verifyOptions?: Partial<GoogleVerifyOptions>) {
+    const claims: GoogleClaims = await verifyGoogleIdToken(credential, {
+      clientId: env.googleClientId, ...verifyOptions,
+    });
+
+    const linked = await this.db.query<Row>(
+      'SELECT id, status FROM users WHERE google_sub = $1 LIMIT 1', [claims.sub],
+    );
+    let userId: string;
+    let created = false;
+    if (linked.rows.length) {
+      const row = linked.rows[0];
+      if (String(row.status) !== 'active') throw forbidden('This account is suspended or self-excluded');
+      userId = String(row.id);
+      await this.db.query('UPDATE users SET last_login_at = now(), email_verified = true WHERE id = $1', [userId]);
+    } else {
+      const byEmail = await this.db.query<Row>(
+        'SELECT id, status, google_sub FROM users WHERE lower(email) = lower($1) LIMIT 1', [claims.email],
+      );
+      if (byEmail.rows.length) {
+        const row = byEmail.rows[0];
+        if (String(row.status) !== 'active') throw forbidden('This account is suspended or self-excluded');
+        if (row.google_sub && String(row.google_sub) !== claims.sub) {
+          throw conflict('That email is already signed in with a different Google account.');
+        }
+        userId = String(row.id);
+        await this.db.query(
+          'UPDATE users SET google_sub = $2, email_verified = true, last_login_at = now() WHERE id = $1',
+          [userId, claims.sub],
+        );
+        await this.securityEvent(userId, 'google_linked', req, { emailVerified: claims.emailVerified });
+      } else {
+        const username = await this.temporaryUsername();
+        // A Google-only account still needs a password column value. It is a
+        // random string nobody knows, so password sign-in cannot succeed and
+        // the player sets a real one through "forgot password" if they want it.
+        const placeholder = await hashPassword(randomToken(48));
+        const displayName = (claims.name ?? username).trim().slice(0, 48) || username;
+        userId = uuid();
+        created = true;
+        try {
+          await this.db.transaction(async (tx) => {
+            await tx.query(
+              `INSERT INTO users
+                (id, email, username, password_hash, google_sub, needs_username, email_verified)
+               VALUES ($1,$2,$3,$4,$5,true,true)`,
+              [userId, claims.email, username, placeholder, claims.sub],
+            );
+            // A Google display name may already belong to somebody. Falling back
+            // to the temporary username keeps sign-up one click instead of an
+            // error the player cannot act on.
+            const clash = await tx.query(
+              'SELECT 1 FROM profiles WHERE lower(display_name) = lower($1) LIMIT 1', [displayName],
+            );
+            await tx.query(
+              'INSERT INTO profiles (user_id, display_name) VALUES ($1,$2)',
+              [userId, clash.rows.length ? username : displayName],
+            );
+            await this.ledger.ensureUserAccounts(tx, userId, 'USD');
+            await audit(tx, 'auth.google_register', 'user', userId, {}, { type: 'user', id: userId });
+            await notify(tx, userId, {
+              type: 'welcome', title: 'Welcome to UniChess',
+              body: 'Choose your player name to finish setting up your account.', link: '/settings',
+            });
+          });
+        } catch (error) {
+          if (isUniqueViolation(error, 'users_google_sub_key')) {
+            throw conflict('That Google account is already registered. Please try signing in again.');
+          }
+          if (isUniqueViolation(error, 'users_email_key')) {
+            throw conflict('That email is already registered. Please try signing in again.');
+          }
+          throw error;
+        }
+      }
+    }
+
+    const session = await createSession(this.db, userId, req, res);
+    await this.securityEvent(userId, created ? 'google_registration' : 'google_login', req, {});
+    const user = await this.publicUser(userId);
+    return {
+      user,
+      csrfToken: session.csrfToken,
+      // Read back from the row rather than inferred from `created`: the flag is
+      // the single source of truth, so a reload and this response agree.
+      needsUsername: await this.needsUsername(userId),
+    };
+  }
+
+  /**
+   * Finish a Google sign-up by naming the player. The name is unique
+   * case-insensitively and becomes the display name unless the player already
+   * has one of their own; the unique index is the backstop for a race.
+   */
+  async chooseUsername(userId: string, input: unknown): Promise<PublicUser> {
+    const data = chooseUsernameSchema.parse(input);
+    const current = await this.db.query<Row>(
+      'SELECT id, username, needs_username FROM users WHERE id = $1', [userId],
+    );
+    const row = current.rows[0];
+    if (!row) throw notFound('Account not found');
+    const taken = await this.db.query(
+      'SELECT 1 FROM users WHERE lower(username) = lower($1) AND id <> $2 LIMIT 1', [data.username, userId],
+    );
+    if (taken.rows.length) throw conflict('That player name is already taken. Try another.', { field: 'username' });
+    const displayName = (data.displayName ?? data.username).trim();
+    await this.assertDisplayNameFree(displayName, userId);
+    try {
+      await this.db.transaction(async (tx) => {
+        await tx.query(
+          'UPDATE users SET username = $2, needs_username = false, updated_at = now() WHERE id = $1',
+          [userId, data.username],
+        );
+        await tx.query(
+          'UPDATE profiles SET display_name = $2, updated_at = now() WHERE user_id = $1', [userId, displayName],
+        );
+        await audit(tx, 'auth.username_chosen', 'user', userId, { username: data.username }, { type: 'user', id: userId });
+      });
+    } catch (error) {
+      if (isUniqueViolation(error, 'users_username_key')) {
+        throw conflict('That player name is already taken. Try another.', { field: 'username' });
+      }
+      if (isUniqueViolation(error, 'profiles_display_name_key')) {
+        throw conflict('That display name is already taken. Please choose another.', { field: 'displayName' });
+      }
+      throw error;
+    }
+    return this.publicUser(userId);
+  }
+
+  /** Whether the player still has to choose a name before using the site. */
+  async needsUsername(userId: string): Promise<boolean> {
+    const result = await this.db.query<Row>('SELECT needs_username FROM users WHERE id = $1', [userId]);
+    return Boolean(result.rows[0]?.needs_username);
   }
 
   private async securityEvent(userId: string | null, kind: string, req: Request, detail: Record<string, unknown>): Promise<void> {

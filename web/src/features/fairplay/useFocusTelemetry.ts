@@ -36,15 +36,25 @@ export function useFocusTelemetry(options: {
   staked: boolean;
   /** True while it is this player's move: the moment a second phone would be picked up. */
   ownTurn: boolean;
+  /**
+   * How many half-moves the game has. Stamped onto the start of an away span so
+   * the server can attribute it to the turn it happened on, even though the
+   * batch is only delivered a few seconds later.
+   */
+  ply: number;
 }): FocusTelemetry {
-  const { gameId, active, staked, ownTurn } = options;
+  const { gameId, active, staked, ownTurn, ply } = options;
   // Read inside event handlers, which outlive any single render.
   const ownTurnRef = useRef(ownTurn);
   ownTurnRef.current = ownTurn;
+  const plyRef = useRef(ply);
+  plyRef.current = Math.max(0, Math.trunc(ply) || 0);
   const toast = useToast();
   const queue = useRef<FairPlayTelemetryEvent[]>([]);
   /** The away span currently open, if any, and which signal opened it. */
-  const awaySpan = useRef<{ startedAt: number; type: 'visibility_hidden' | 'window_blur'; ownTurn: boolean } | null>(null);
+  const awaySpan = useRef<{
+    startedAt: number; type: 'visibility_hidden' | 'window_blur'; ownTurn: boolean; atPly: number;
+  } | null>(null);
   const awayCount = useRef(0);
   const nudged = useRef(false);
   const viewport = useRef({ width: 0, height: 0 });
@@ -98,6 +108,8 @@ export function useFocusTelemetry(options: {
             startedAt: Date.now(),
             type: hidden ? 'visibility_hidden' : 'window_blur',
             ownTurn: ownTurnRef.current,
+            // The turn the player left on, not the turn they came back to.
+            atPly: plyRef.current,
           };
         }
         return;
@@ -107,7 +119,7 @@ export function useFocusTelemetry(options: {
       if (!span) return;
       const duration = Date.now() - span.startedAt;
       if (duration < MIN_AWAY_MS) return;
-      record({ type: span.type });
+      record({ type: span.type, atPly: span.atPly });
       record({ type: span.type === 'visibility_hidden' ? 'visibility_visible' : 'window_focus', durationMs: duration });
       noteAway(span.ownTurn);
     };

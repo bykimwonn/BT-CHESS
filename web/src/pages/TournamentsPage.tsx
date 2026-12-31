@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   TIME_PRESETS, formatMoney,
   type TimeControl, type TournamentEligibility, type TournamentPairing,
-  type TournamentPrizeView, type TournamentStanding, type TournamentView,
+  type TournamentParticipant, type TournamentPrizeView, type TournamentStanding, type TournamentView,
 } from '@shared/contracts';
 import { countryFlag, formatLocalDateTime } from '@shared/countries';
 import { api, errorMessage } from '../lib/api';
@@ -12,11 +12,43 @@ import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
+import { onTournamentsChanged } from '../lib/tournament-events';
 
 interface TournamentDetail {
   tournament: TournamentView;
   standings: TournamentStanding[];
   pairings: TournamentPairing[];
+  /** Present on the public endpoint; older cached payloads may not have it. */
+  participants?: TournamentParticipant[];
+}
+
+/** Status in ordinary words. "registration" is not a word players use. */
+const STATUS_COPY: Record<TournamentView['status'], string> = {
+  registration: 'Open for players',
+  active: 'Playing now',
+  finished: 'Finished',
+  cancelled: 'Cancelled',
+};
+
+const FILTERS = [
+  { id: 'live', label: 'Live' },
+  { id: 'upcoming', label: 'Upcoming' },
+  { id: 'mine', label: 'My tournaments' },
+  { id: 'finished', label: 'Finished' },
+] as const;
+type FilterId = (typeof FILTERS)[number]['id'];
+
+function whatsappMessage(tournament: TournamentView, url: string): string {
+  const when = tournament.startsAt ? formatLocalDateTime(tournament.startsAt) : 'Starts when the host opens it';
+  const lines = [
+    `Join me in ${tournament.name} on UniChess.`,
+    `Start: ${when}`,
+  ];
+  if (tournament.money === 'sponsored' && tournament.sponsorTotalCents > 0) {
+    lines.push(`Prize pool: ${formatMoney(tournament.sponsorTotalCents)}`);
+  }
+  lines.push(url);
+  return lines.join('\n');
 }
 
 interface TournamentListResponse {
@@ -90,6 +122,7 @@ export function TournamentsPage() {
   });
   const [berserkOptIn, setBerserkOptIn] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [filter, setFilter] = useState<FilterId>('live');
 
   useEffect(() => {
     if (routeId && routeId !== selectedId) setSelectedId(routeId);
@@ -100,12 +133,32 @@ export function TournamentsPage() {
     navigate(`/tournaments/${id}`);
   };
 
-  const list = useQuery({ queryKey: ['tournaments'], queryFn: () => api<TournamentListResponse>('/tournaments'), refetchInterval: 20_000 });
+  // A shared link or an open list is public: the query runs whether or not
+  // anybody is signed in.
+  const list = useQuery({
+    queryKey: ['tournaments'],
+    queryFn: () => api<TournamentListResponse>('/tournaments'),
+    // A background tab does not need a new list every ten seconds; a visible one
+    // does, because someone is reading it.
+    refetchInterval: 10_000,
+    refetchIntervalInBackground: false,
+    staleTime: 0,
+  });
   const detail = useQuery({
     queryKey: ['tournament', selectedId],
     queryFn: () => api<TournamentDetail>(`/tournaments/${selectedId}`),
     enabled: !!selectedId,
+    refetchInterval: 10_000,
+    refetchIntervalInBackground: false,
+    staleTime: 0,
   });
+
+  // Announcements arrive on the lobby socket when the deployment has one; the
+  // ten-second poll above is the floor, so nothing depends on the socket.
+  useEffect(() => onTournamentsChanged(() => {
+    void queryClient.invalidateQueries({ queryKey: ['tournaments'] });
+    if (selectedId) void queryClient.invalidateQueries({ queryKey: ['tournament', selectedId] });
+  }), [queryClient, selectedId]);
   const eligibility = useQuery({
     queryKey: ['tournament-eligibility', selectedId, user?.id],
     queryFn: () => api<TournamentEligibility>(`/tournaments/${selectedId}/eligibility`),
@@ -161,11 +214,16 @@ export function TournamentsPage() {
           prizes,
         },
       });
-      selectTournament(created.id);
+      // Seed the page the host is about to open, then navigate to its real URL.
+      // The URL is the whole point: a refresh, a bookmark and a shared link all
+      // land on the same working page because the detail endpoint is public.
+      queryClient.setQueryData(['tournament', created.id], {
+        tournament: created, standings: [], pairings: [], participants: [],
+      } satisfies TournamentDetail);
+      setSelectedId(created.id);
+      navigate(`/tournaments/${created.id}`);
       setForm((f) => ({ ...f, name: '', startsDate: '', startsTime: '' }));
-      toast.success('Tournament created', created.money === 'free'
-        ? 'Share the page with international players. No payment is required.'
-        : 'Sponsor funds must be confirmed by the finance team before this event can start.');
+      toast.success('Tournament created — ready for players.', 'Share the link, or send it on WhatsApp.');
       invalidate();
     } catch (error) { toast.error('Could not create tournament', errorMessage(error)); }
     finally { setBusy(false); }
@@ -188,14 +246,37 @@ export function TournamentsPage() {
   const activeRoundGames = detail.data?.pairings.filter((p) => p.roundNo === selected?.currentRound) ?? [];
   const roundFinished = activeRoundGames.length > 0 && activeRoundGames.every((p) => p.result !== null);
   const gate = eligibility.data;
+  // The invitation uses the site's public address, not whatever host the host
+  // happens to be on, so a copied link opens for a player anywhere.
   const shareUrl = selectedId ? `${window.location.origin}/tournaments/${selectedId}` : '';
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(shareUrl);
-      toast.success('Link copied', 'Send it to the players you want in this event.');
+      toast.success('Copied!', 'Paste the link wherever your players are.');
     } catch {
-      toast.error('Copy the link manually', shareUrl);
+      toast.error('Copy this link', shareUrl);
     }
+  };
+  const shareOnWhatsApp = () => {
+    if (!selected) return;
+    const text = encodeURIComponent(whatsappMessage(selected, shareUrl));
+    window.open(`https://wa.me/?text=${text}`, '_blank', 'noopener,noreferrer');
+  };
+
+  // The four tabs people actually ask for: what is happening now, what is
+  // coming, their own events, and the record of what happened.
+  const items = list.data?.items ?? [];
+  const visible = items.filter((item) => {
+    if (filter === 'live') return item.status === 'active' || item.status === 'registration';
+    if (filter === 'upcoming') return item.status === 'registration';
+    if (filter === 'mine') return !!user && item.createdBy === user.id;
+    return item.status === 'finished' || item.status === 'cancelled';
+  });
+  const countFor = (id: FilterId) => {
+    if (id === 'live') return items.filter((i) => i.status === 'active' || i.status === 'registration').length;
+    if (id === 'upcoming') return items.filter((i) => i.status === 'registration').length;
+    if (id === 'mine') return user ? items.filter((i) => i.createdBy === user.id).length : 0;
+    return items.filter((i) => i.status === 'finished' || i.status === 'cancelled').length;
   };
 
   return (
@@ -207,18 +288,33 @@ export function TournamentsPage() {
       <div className="split">
         <div className="stack">
           <section className="card">
-            <div className="card-header"><h2 className="card-title">Open tournaments</h2><span className="pill">{list.data?.items.length ?? 0} real events</span></div>
+            <div className="card-header"><h2 className="card-title">Tournaments</h2><span className="pill">{items.length} events</span></div>
+            <div className="row-wrap" role="tablist" aria-label="Filter tournaments" style={{ marginBottom: '.8rem' }}>
+              {FILTERS.map((tab) => (
+                <button key={tab.id} type="button" role="tab" aria-selected={filter === tab.id}
+                  className={`btn btn-sm${filter === tab.id ? ' btn-primary' : ''}`}
+                  data-testid={`tournament-filter-${tab.id}`}
+                  onClick={() => setFilter(tab.id)}>
+                  {tab.label} <span className="tiny muted">{countFor(tab.id)}</span>
+                </button>
+              ))}
+            </div>
             {list.isLoading && <div className="empty-state"><span className="loading" /> Loading tournaments…</div>}
             {list.error && <ErrorState message={errorMessage(list.error)} retry={() => void list.refetch()} />}
-            {list.data?.items.length === 0 && <EmptyState title="No tournaments yet">Create one and invite real players. The server will pair actual entrants only.</EmptyState>}
+            {!list.isLoading && visible.length === 0 && <EmptyState title={filter === 'mine' ? 'Nothing of yours yet' : 'Nothing here yet'}>
+              {filter === 'mine'
+                ? 'Create a tournament and it will appear here, with its link ready to share.'
+                : 'Create one and invite real players. The server pairs real entrants only.'}
+            </EmptyState>}
             <div className="stack">
-              {list.data?.items.map((item) => (
+              {visible.map((item) => (
                 <button key={item.id} className={`btn tournament-row ${selectedId === item.id ? 'btn-primary' : ''}`} onClick={() => selectTournament(item.id)}>
                   <span className="grow" style={{ textAlign: 'left' }}>
                     <strong>{item.name}</strong>
+                    {user && item.createdBy === user.id && <span className="pill pill-teal" style={{ marginLeft: '.5rem' }}>Created by you</span>}
                     <span className="tiny muted" style={{ display: 'block' }}>
-                      {item.status} · {item.format} · {item.timeControl.category} · {item.entrants}/{item.maxPlayers} entrants · {item.rated ? 'rated' : 'casual'} · {tournamentMoneyLabel(item)}
-                      {' · '}{item.startsAt ? `starts ${formatLocalDateTime(item.startsAt)}` : 'open start (director begins it)'}
+                      {STATUS_COPY[item.status]} · {item.format === 'arena' ? 'Arena' : 'Swiss'} · {item.timeControl.category} · {item.entrants}/{item.maxPlayers} players · {item.rated ? 'rated' : 'casual'} · {tournamentMoneyLabel(item)}
+                      {' · '}{item.startsAt ? `starts ${formatLocalDateTime(item.startsAt)}` : 'opens when the host starts it'}
                     </span>
                   </span>
                   <Icon name="arrowRight" size={16} />
@@ -228,21 +324,36 @@ export function TournamentsPage() {
           </section>
 
           {selectedId && detail.data && <section className="card" data-testid="tournament-detail">
-            <div className="card-header"><div><h2 className="card-title">{detail.data.tournament.name}</h2><p className="card-subtitle">Round {detail.data.tournament.currentRound} of {detail.data.tournament.format === 'swiss' ? detail.data.tournament.totalRounds : '∞'} · started {formatLocalDateTime(detail.data.tournament.createdAt)} in your timezone</p></div>
-              <span className="pill">{detail.data.tournament.status}</span></div>
+            <div className="card-header"><div><h2 className="card-title">{detail.data.tournament.name}</h2><p className="card-subtitle">
+              {detail.data.tournament.status === 'registration' && 'Open for players'}
+              {detail.data.tournament.status === 'active' && `Round ${detail.data.tournament.currentRound}${detail.data.tournament.format === 'swiss' ? ` of ${detail.data.tournament.totalRounds}` : ''}`}
+              {detail.data.tournament.status === 'finished' && 'Finished'}
+              {detail.data.tournament.status === 'cancelled' && 'Cancelled'}
+              {' · '}{detail.data.tournament.format === 'arena' ? 'Arena' : 'Swiss'} · hosted by {detail.data.tournament.creatorUsername}
+            </p></div>
+              <span className="pill">{STATUS_COPY[detail.data.tournament.status]}</span></div>
+
+            {detail.data.tournament.status === 'cancelled' && (
+              <div className="alert alert-warn" style={{ marginBottom: '1rem' }} data-testid="tournament-cancelled">
+                <strong>{detail.data.tournament.cancelReason ?? 'This tournament was cancelled.'}</strong>
+                <div className="tiny muted">Any game that had not finished was voided and both stakes went back to the players.</div>
+              </div>
+            )}
 
             <div className="alert" data-testid="tournament-share" style={{ marginBottom: '1rem' }}>
               <strong>Share this tournament</strong>
               <div className="row-wrap" style={{ marginTop: '.4rem' }}>
                 <input className="input" readOnly value={shareUrl} aria-label="Tournament link"
                   onFocus={(event) => event.currentTarget.select()} style={{ minWidth: 260, flex: 1 }} />
-                <button className="btn btn-sm" onClick={() => void copyLink()}>Copy link</button>
+                <button className="btn btn-sm" onClick={() => void copyLink()} data-testid="tournament-copy">Copy link</button>
+                <button className="btn btn-sm" onClick={shareOnWhatsApp} data-testid="tournament-whatsapp">Share on WhatsApp</button>
               </div>
               <div className="tiny muted">
                 {detail.data.tournament.startsAt
-                  ? `Scheduled to start ${formatLocalDateTime(detail.data.tournament.startsAt)} in your timezone.`
-                  : 'No time set: the director starts it once enough players have joined.'}
-                {' '}Anyone with the link can read the standings and pairings; joining still needs an account.
+                  ? `Starts ${formatLocalDateTime(detail.data.tournament.startsAt)} in your timezone.`
+                  : 'No time set: the host starts it once enough players have joined.'}
+                {detail.data.tournament.endsAt && ` Ends ${formatLocalDateTime(detail.data.tournament.endsAt)}.`}
+                {' '}Anyone with the link can watch the standings and pairings. Joining needs an account.
               </div>
             </div>
 
@@ -260,9 +371,16 @@ export function TournamentsPage() {
             {detail.data.tournament.prizes.length > 0 && <PrizeTable prizes={detail.data.tournament.prizes} />}
 
             {gate && !gate.eligible && (
-              <div className="alert alert-warn" style={{ marginBottom: '1rem' }}>
-                <strong>Not eligible yet.</strong> <span className="small">{gate.reason}</span>
-                {gate.identityRequired && !gate.identityVerified && <div className="tiny"><Link to="/profile">Verify your National ID</Link></div>}
+              <div className="alert" style={{ marginBottom: '1rem' }} data-testid="tournament-identity-check">
+                <strong>One quick check before you can join</strong>
+                <div className="small" style={{ marginTop: '.3rem' }}>
+                  {gate.identityRequired && !gate.identityVerified
+                    ? 'This event has prizes, so we confirm who is playing. It takes about a minute and nothing is charged.'
+                    : gate.reason}
+                </div>
+                {gate.identityRequired && !gate.identityVerified && (
+                  <div style={{ marginTop: '.5rem' }}><Link className="btn btn-sm" to="/profile">Confirm my identity</Link></div>
+                )}
               </div>
             )}
 
@@ -275,9 +393,16 @@ export function TournamentsPage() {
                       I agree to Money Berserk ({formatMoney(30)} reserve per board, released after the game)
                     </label>
                   )}
-                  <button className="btn btn-primary btn-sm" disabled={busy || (!!gate && !gate.eligible)}
-                    onClick={() => void act(`/tournaments/${selectedId}/join`, 'Joined tournament', { berserkOptIn })}>
-                    Join tournament
+                  <button className="btn btn-primary btn-sm"
+                    disabled={busy || (!!user && !!gate && !gate.eligible)}
+                    data-testid="tournament-join"
+                    onClick={() => {
+                      // Signed-out visitors can read everything; joining is the
+                      // one thing that needs an account, so it says so plainly.
+                      if (!user) { navigate(`/auth?next=${encodeURIComponent(`/tournaments/${selectedId}`)}`); return; }
+                      void act(`/tournaments/${selectedId}/join`, 'You are in', { berserkOptIn });
+                    }}>
+                    {user ? 'Join tournament' : 'Sign in to join'}
                   </button>
                 </>
               )}
@@ -287,7 +412,7 @@ export function TournamentsPage() {
               {isDirector && detail.data.tournament.status === 'active' && <button className="btn btn-sm" disabled={busy || !roundFinished} onClick={() => void act(`/tournaments/${selectedId}/finish`, 'Tournament finished')}>Finish tournament</button>}
               {isDirector && detail.data.tournament.status !== 'finished' && detail.data.tournament.status !== 'cancelled' && (
                 <button className="btn btn-sm" disabled={busy}
-                  onClick={() => void act(`/tournaments/${selectedId}/cancel`, 'Tournament cancelled', { reason: 'Cancelled by the tournament director before completion' })}>
+                  onClick={() => void act(`/tournaments/${selectedId}/cancel`, 'Tournament cancelled', { reason: 'Cancelled by the host before the event finished' })}>
                   Cancel
                 </button>
               )}
@@ -307,6 +432,21 @@ export function TournamentsPage() {
                     <td>{standing.rating}</td><td><strong>{standing.points}</strong></td>
                   </tr>)}</tbody></table></div>
               </div>
+              <div>
+                <h3>Players</h3>
+                {(detail.data.participants ?? []).length === 0 && <p className="small muted">Nobody has joined yet.</p>}
+                <div className="stack" style={{ gap: '.3rem' }} data-testid="tournament-participants">
+                  {(detail.data.participants ?? []).map((player) => (
+                    <div className="spread" key={player.userId}>
+                      <Link to={`/profile/${player.username}`}>{player.displayName}</Link>
+                      <span className="tiny muted">{player.rating}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid-2">
               <div>
                 <h3>Pairings</h3>
                 {detail.data.pairings.length === 0 && <p className="small muted">No games have been paired yet.</p>}

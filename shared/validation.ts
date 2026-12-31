@@ -52,6 +52,10 @@ export const registerSchema = z.object({
   accountCurrency: currencySchema.default('USD'),
 }).refine((data) => data.country !== UNDISCLOSED_COUNTRY || !data.countryShared,
   'Choose a country before sharing it');
+export const chooseUsernameSchema = z.object({
+  username: usernameSchema,
+  displayName: z.string().trim().min(1).max(48).optional(),
+});
 export const loginSchema = z.object({
   email: emailSchema,
   password: z.string().min(1).max(128),
@@ -138,6 +142,8 @@ export const tournamentCreateSchema = z.object({
   maxPlayers: z.number().int().min(2).max(128).default(32),
   rated: z.boolean().default(true),
   startsAt: z.string().datetime().nullable().optional(),
+  /** Arena only: the fixed end of the event. Defaults to rounds × round length. */
+  endsAt: z.string().datetime().nullable().optional(),
   format: z.enum(['arena', 'swiss']).default('swiss'),
   stakeCents: z.number().int().min(0).max(50000).default(0),
   isSponsored: z.boolean().default(false),

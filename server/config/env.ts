@@ -132,6 +132,16 @@ export const env = {
   tournamentStakedEnabled: bool(process.env.TOURNAMENT_STAKED_ENABLED),
   tournamentSponsoredEnabled: bool(process.env.TOURNAMENT_SPONSORED_ENABLED),
   idHashSecret: process.env.ID_HASH_SECRET ?? '',
+  // Google sign-in is optional. With no client id the button is simply not
+  // offered; the server never accepts a Google credential it cannot check
+  // against this audience, so a half-configured deployment cannot be spoofed.
+  googleClientId: (process.env.GOOGLE_CLIENT_ID ?? '').trim(),
+  googleClientSecret: (process.env.GOOGLE_CLIENT_SECRET ?? '').trim(),
+  // Where the operator is told about money waiting on a person. Falls back to
+  // the support address, then to the address this deployment has always used.
+  adminAlertEmail: (process.env.ADMIN_ALERT_EMAIL
+    || process.env.MOBILE_MONEY_SUPPORT_EMAIL
+    || 'bykimtann@gmail.com').trim(),
   mobileMoneyManualEnabled: bool(process.env.MOBILE_MONEY_MANUAL_ENABLED, true),
   mobileMoneyOperatorNumber: (process.env.MOBILE_MONEY_OPERATOR_NUMBER ?? '+263776544035').trim(),
   // One operator identity per provider: EcoCash and InnBucks are different
@@ -232,4 +242,20 @@ export function assertProductionSafety(): void {
     problems.push('PUBLIC_ORIGIN must use https:// in production so session cookies and WebSocket origins are trustworthy.');
   }
   if (problems.length) throw new ConfigurationError(problems);
+}
+
+/**
+ * Google sign-in is optional, so a mistake here must not stop the site. A client
+ * id that is present but malformed is a real problem though: the button would
+ * appear and every press would fail, so it is reported instead of guessed at.
+ */
+export function googleConfigurationProblems(): string[] {
+  if (!env.googleClientId) return [];
+  if (!env.googleClientId.endsWith('.apps.googleusercontent.com')) {
+    return ['GOOGLE_CLIENT_ID does not look like a Google OAuth client id (it should end with .apps.googleusercontent.com).'];
+  }
+  if (env.googleClientSecret && env.publicOrigin && !/^https:\/\//i.test(env.publicOrigin) && env.isProduction) {
+    return ['GOOGLE_CLIENT_SECRET is set but PUBLIC_ORIGIN is not https://, so Google will reject the sign-in origin.'];
+  }
+  return [];
 }

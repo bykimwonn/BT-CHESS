@@ -1,7 +1,7 @@
 import http from 'node:http';
 import type { Express } from 'express';
 import { Server as SocketServer } from 'socket.io';
-import { env, assertProductionSafety, ConfigurationError } from './config/env.js';
+import { env, assertProductionSafety, ConfigurationError, googleConfigurationProblems } from './config/env.js';
 import { openDatabase, type Database } from './db/client.js';
 import {
   describeDatabaseTarget,
@@ -144,6 +144,10 @@ async function main(): Promise<void> {
 
   try {
     assertProductionSafety();
+    // Optional, so a mistake is a loud warning rather than a refusal to boot:
+    // the button would appear and every press would fail, which is worse than
+    // saying so once at startup.
+    for (const problem of googleConfigurationProblems()) log.warn({ problem }, 'Google sign-in is misconfigured');
 
     // A connection string that cannot possibly authenticate is a configuration
     // error, not an infrastructure one: refuse it here, before the first TCP
@@ -224,6 +228,15 @@ async function main(): Promise<void> {
           ctx!.competition.cleanupTickets(),
           ctx!.cash.expireStale(),
         ]).catch((error) => log.warn({ err: (error as Error).message }, 'lobby cleanup failed'));
+        // Tournaments close themselves: an Arena at its end time, a Swiss event
+        // when its final round is over, or an event nobody joined. Every watcher
+        // is told, so an open list never shows a stale state.
+        void ctx!.tournaments.sweep().then((result) => {
+          if (result.finished.length || result.cancelled.length) {
+            log.info(result, 'tournament lifecycle sweep');
+            realtime.emitTournamentsChanged();
+          }
+        }).catch((error) => log.warn({ err: (error as Error).message }, 'tournament sweep failed'));
       }, 30_000),
       setInterval(() => {
         void ctx!.settlement.settlePending().then((result) => {

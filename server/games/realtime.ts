@@ -226,4 +226,13 @@ export class RealtimeService {
   emitNotification(userId: string, payload: { type: string; title: string; body: string; link?: string | null }): void {
     this.io.to(`user:${userId}`).emit(SOCKET_EVENTS.notification, payload);
   }
+
+  /**
+   * The tournament list changed. Sent to the lobby room rather than to each
+   * player, because the list is public: a visitor who has not signed in still
+   * sees a new event appear without reloading.
+   */
+  emitTournamentsChanged(tournamentId?: string): void {
+    this.io.to('lobby').emit(SOCKET_EVENTS.tournamentsChanged, { tournamentId: tournamentId ?? null });
+  }
 }

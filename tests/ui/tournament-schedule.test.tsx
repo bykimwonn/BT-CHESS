@@ -133,7 +133,7 @@ describe('tournament schedule and share link', () => {
     detailStartsAt = '2026-12-31T16:30:00.000Z';
     renderPage(`/tournaments/${TOURNAMENT_ID}`);
     await waitFor(() => expect(screen.getByTestId('tournament-share')).toBeTruthy());
-    expect(screen.getByTestId('tournament-share').textContent).toMatch(/Scheduled to start/i);
+    expect(screen.getByTestId('tournament-share').textContent).toMatch(/Starts /i);
     expect(screen.getByTestId('tournament-share').textContent).toMatch(/in your timezone/i);
     // The stored value is UTC; the page renders it in the viewer's zone.
     expect(screen.getByTestId('tournament-share').textContent).toContain(

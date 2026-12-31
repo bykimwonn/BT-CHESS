@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Database, Row } from '../db/client.js';
 import type { AppLogger } from '../services/logger.js';
 import { audit, notify } from '../services/audit.js';
+import { notifyAdminEmail, playerName } from '../services/admin-alerts.js';
 import { uuid } from '../services/ids.js';
 
 const CATEGORIES = ['account', 'game', 'feature', 'fair-play', 'other'] as const;
@@ -74,6 +75,18 @@ export class SupportService {
       }
     });
     this.log.info({ reference, category: data.category, authenticated: Boolean(userId) }, 'support ticket created');
+    // The player's message is read in the admin queue. The alert carries the
+    // ticket reference and the category only: a message can contain anything.
+    void notifyAdminEmail({
+      subject: 'A support message arrived',
+      fields: [
+        { label: 'Player', value: await playerName(this.db, userId) },
+        { label: 'Action', value: 'Sent a support message' },
+        { label: 'Category', value: data.category },
+        { label: 'Ticket', value: reference },
+      ],
+      path: '/admin',
+    });
     const created = await this.db.query<Row>('SELECT created_at FROM support_tickets WHERE id = $1', [id]);
     return { reference, createdAt: created.rows[0]?.created_at ? String(created.rows[0].created_at) : new Date().toISOString() };
   }

@@ -80,6 +80,74 @@ export function HistoryPage() {
             <tbody>{rows.map((game) => <tr key={game.id}><GameHistoryCells game={game} canReport /></tr>)}</tbody></table>
         </div>
       </section>}
+
+      {/* Bot games are kept apart on purpose: they have no rating, no stake and no
+          ladder effect, so folding them into the table above would imply they do.
+          The opponent is always labelled `[BOT]`, here as everywhere else. */}
+      <BotGameHistory />
     </div>
+  );
+}
+
+interface BotGameRow {
+  id: string;
+  botId: string;
+  opponent: string;
+  botLevel: number;
+  source: 'ladder' | 'quick_fallback' | 'practice';
+  status: string;
+  result: 'win' | 'draw' | 'loss' | null;
+  plies: number | null;
+  playerColor: 'white' | 'black';
+  timeControl: { baseMs?: number; incrementMs?: number } | null;
+  startedAt: string;
+}
+
+function sourceLabel(source: BotGameRow['source']): string {
+  if (source === 'quick_fallback') return 'Quick match fallback';
+  if (source === 'practice') return 'Practice';
+  return 'Ladder';
+}
+
+function BotGameHistory() {
+  const games = useQuery({
+    queryKey: ['bot-game-history'],
+    queryFn: () => api<{ items: BotGameRow[] }>('/bots/games?limit=25'),
+    retry: false,
+  });
+  // A history table is never the reason the page fails: anything unexpected from
+  // this optional section is treated as "no bot games yet".
+  const items = Array.isArray(games.data?.items) ? games.data.items : [];
+  if (!items.length) return null;
+  return (
+    <section className="card" style={{ marginTop: '1.5rem' }}>
+      <div className="card-header">
+        <h2 className="card-title">Bot games</h2>
+        <span className="pill">unrated</span>
+      </div>
+      <p className="tiny muted" style={{ margin: '0 0 .6rem' }}>
+        These never touch your rating, your ladder crowns or your balance.
+      </p>
+      <div className="table-wrap">
+        <table className="table history-table">
+          <thead>
+            <tr><th>Opponent</th><th>Result</th><th>Mode</th><th>Moves</th><th>Date</th></tr>
+          </thead>
+          <tbody>
+            {items.map((game) => (
+              <tr key={game.id}>
+                <td><strong>{game.opponent}</strong> <span className="tiny muted">Level {game.botLevel}</span></td>
+                <td><span className={`pill ${game.result === 'win' ? 'pill-success' : game.result === 'loss' ? 'pill-danger' : ''}`}>
+                  {game.result ? game.result[0].toUpperCase() + game.result.slice(1) : 'Ongoing'}
+                </span></td>
+                <td className="small">{sourceLabel(game.source)}</td>
+                <td className="small muted">{game.plies ?? '—'}</td>
+                <td className="small muted">{new Date(game.startedAt).toLocaleDateString()}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }

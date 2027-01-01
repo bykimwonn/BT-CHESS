@@ -13,6 +13,8 @@ import { InstallAppButton } from '../components/InstallAppButton';
 import { AppErrorBoundary } from '../components/AppErrorBoundary';
 import { DeviceStatusBar } from '../components/DeviceStatusBar';
 import { prefetchRoute } from '../lib/prefetch';
+import { PlayerSearch } from '../features/match/PlayerSearch';
+import { ChallengeInboxBadge } from '../features/match/IncomingChallenges';
 import { useQueryClient } from '@tanstack/react-query';
 
 // Four destinations stay on the bar; the rest live behind "More" so the header
@@ -207,6 +209,10 @@ export function Layout() {
           <div className="header-actions">
             {user?.role !== 'admin' && <><span className="header-status"><DeviceStatusBar showReminders={false} /></span>
             <span className="header-install"><InstallAppButton /></span></>}
+            {/* Finding a player and answering an invitation are both one tap from
+                anywhere: an invitation only lasts five minutes. */}
+            {user && user.role !== 'admin' && <span className="header-search-slot"><PlayerSearch variant="header" /></span>}
+            {user?.role !== 'admin' && <ChallengeInboxBadge />}
             <button className="btn btn-icon btn-ghost" onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
               <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={19} />
             </button>
@@ -253,6 +259,7 @@ export function Layout() {
             {user?.role === 'agent' && <Link className="nav-link" to="/agent"><Icon name="wallet" size={16} />Agent</Link>}</>}
             {/* Signed-out and install actions live here on phones so the header
                 stays a single 56px row instead of wrapping into two. */}
+            {user && user.role !== 'admin' && <div className="mobile-nav-search"><PlayerSearch /></div>}
             <div className="mobile-nav-extras">
               {!user && <>
                 <Link className="btn btn-ghost btn-sm" to="/auth">Sign in</Link>

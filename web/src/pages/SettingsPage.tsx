@@ -36,37 +36,69 @@ function SoundPreference() {
  * ids, no timestamps. This is the one place to refuse, and refusing is
  * honoured by the maintenance pass before a game is ever copied.
  */
-function ArchivePreference() {
+type PrivacyView = { archiveGames: boolean; hideOnlineStatus: boolean; allowDirectChallenges: boolean };
+
+/**
+ * What other players may learn about you, and who may ask you for a game.
+ *
+ * Three separate choices, deliberately not one "private mode": a player may want
+ * their finished games kept out of the bots' opening book while still being
+ * happy to be found and challenged, and the reverse.
+ */
+function PrivacyPreferences() {
   const toast = useToast();
   const queryClient = useQueryClient();
-  const preference = useQuery({ queryKey: ['privacy'], queryFn: () => api<{ archiveGames: boolean }>('/me/privacy') });
+  const preference = useQuery({ queryKey: ['privacy'], queryFn: () => api<PrivacyView>('/me/privacy') });
   const [busy, setBusy] = useState(false);
-  const allowed = preference.data?.archiveGames ?? true;
+  const settings = preference.data ?? { archiveGames: true, hideOnlineStatus: false, allowDirectChallenges: true };
 
-  const toggle = async (next: boolean) => {
+  const toggle = async (patch: Partial<PrivacyView>, messages: { on: string; off: string; body: string }, enabled: boolean) => {
     setBusy(true);
     try {
-      const saved = await api<{ archiveGames: boolean }>('/me/privacy', { method: 'PATCH', body: { archiveGames: next } });
+      const saved = await api<PrivacyView>('/me/privacy', { method: 'PATCH', body: patch });
       queryClient.setQueryData(['privacy'], saved);
-      toast.success(next ? 'Archive sharing on' : 'Archive sharing off',
-        next ? 'Finished games may be used anonymously to improve the bots.' : 'Your finished games will not be used.');
+      toast.success(enabled ? messages.on : messages.off, messages.body);
     } catch (error) {
       toast.error('Could not save that preference', errorMessage(error));
     } finally { setBusy(false); }
   };
 
   return (
-    <section className="card">
-      <h2 className="card-title">Game archive</h2>
+    <section className="card" id="privacy">
+      <h2 className="card-title">Privacy &amp; invitations</h2>
       <p className="small soft" style={{ marginTop: '.2rem' }}>
-        Finished games can teach the bots a small opening book. Only the first sixteen moves and the
-        result are counted — never your name, account or the exact game.
+        These choices are enforced on the server: a player who hides their status shows as hidden to
+        everybody, and a player who turns invitations off cannot be challenged at all.
       </p>
       <label className="checkbox">
-        <input type="checkbox" checked={allowed} disabled={busy || preference.isLoading}
-          onChange={(event) => void toggle(event.target.checked)} />
+        <input type="checkbox" checked={settings.archiveGames} disabled={busy || preference.isLoading}
+          onChange={(event) => void toggle(
+            { archiveGames: event.target.checked },
+            { on: 'Archive sharing on', off: 'Archive sharing off', body: event.target.checked ? 'Finished games may be used anonymously to improve the bots.' : 'Your finished games will not be used.' },
+            event.target.checked,
+          )} />
         Allow my finished games to be used anonymously
-        <span className="tiny muted">{allowed ? 'on' : 'off'}</span>
+        <span className="tiny muted">{settings.archiveGames ? 'on' : 'off'}</span>
+      </label>
+      <label className="checkbox">
+        <input type="checkbox" checked={!settings.hideOnlineStatus} disabled={busy || preference.isLoading}
+          onChange={(event) => void toggle(
+            { hideOnlineStatus: !event.target.checked },
+            { on: 'Online status shown', off: 'Online status hidden', body: event.target.checked ? 'Other players can see that you are online.' : 'Other players see "Hidden" instead of your activity.' },
+            event.target.checked,
+          )} />
+        Let other players see when I am online
+        <span className="tiny muted">{settings.hideOnlineStatus ? 'hidden' : 'shown'}</span>
+      </label>
+      <label className="checkbox">
+        <input type="checkbox" checked={settings.allowDirectChallenges} disabled={busy || preference.isLoading}
+          onChange={(event) => void toggle(
+            { allowDirectChallenges: event.target.checked },
+            { on: 'Invitations open', off: 'Invitations off', body: event.target.checked ? 'Any player who finds you may invite you to a game.' : 'You will not be challenged directly. Open challenges still work.' },
+            event.target.checked,
+          )} />
+        Allow other players to challenge me directly
+        <span className="tiny muted">{settings.allowDirectChallenges ? 'on' : 'off'}</span>
       </label>
       {preference.isError && <p className="tiny muted">We could not read this setting. Try reloading.</p>}
     </section>
@@ -472,7 +504,7 @@ export function SettingsPage() {
           <WallpaperSettings />
         </div>
         <div style={{ gridColumn: '1 / -1' }}>
-          <ArchivePreference />
+          <PrivacyPreferences />
         </div>
       </div>}
 

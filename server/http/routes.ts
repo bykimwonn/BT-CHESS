@@ -11,7 +11,7 @@ import {
   matchmakingSchema, moveSchema, quoteSchema, registerSchema, resetSchema,
   tournamentCreateSchema, withdrawalSchema, passwordSchema, nationalIdSchema,
   sponsorFundSchema, prizeDecisionSchema, nationalIdDecisionSchema, fraudDecisionSchema, prizeAllocationSchema,
-  usernameSchema,
+  usernameSchema, timeControlSchema,
 } from '../../shared/validation.js';
 import { env } from '../config/env.js';
 import type { AppContext } from '../services/context.js';
@@ -204,6 +204,13 @@ export function createApiRouter(ctx: AppContext): Router {
   const analysisLimiter = rateLimit({
     windowMs: 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false,
   });
+  // Player search is the one endpoint that can enumerate accounts, so the
+  // allowance is per minute and small: enough to type a name, not enough to walk
+  // the alphabet for the whole user list.
+  const searchLimiter = rateLimit({
+    windowMs: 60_000, limit: 30, standardHeaders: 'draft-7', legacyHeaders: false,
+    message: { error: { code: 'rate_limited', message: 'Too many searches. Wait a moment.' } },
+  });
   // Telemetry is batched by the browser (a few events per batch), so this only
   // bounds a client that is behaving badly.
   const fairPlayTelemetryLimiter = rateLimit({
@@ -222,7 +229,7 @@ export function createApiRouter(ctx: AppContext): Router {
     if (error) return next(error);
     const auth = (req as AuthedRequest).auth;
     const path = req.path;
-    const protectedMutation = ['POST','PUT','PATCH','DELETE'].includes(req.method) && (/^\/(wallet|games|matches|competitions|tournaments|challenges|puzzles)/.test(path));
+    const protectedMutation = ['POST','PUT','PATCH','DELETE'].includes(req.method) && (/^\/(wallet|games|matches|competitions|tournaments|challenges|puzzles|matchmaking|blocks)/.test(path));
     if (auth?.mustChangePassword && protectedMutation) return next(new AppError(403, 'MUST_CHANGE_PASSWORD', 'Change your temporary password before using wallet or game actions.'));
     // A Google sign-up lands here before it has a name. Naming the player is the
     // first thing the page asks for, and the server says the same: play and money
@@ -691,6 +698,28 @@ export function createApiRouter(ctx: AppContext): Router {
       recentGames: games, achievements,
     });
   }));
+  // Signed-in only: the user list is not something an anonymous visitor may walk.
+  router.get('/users/search', protectedRoute, searchLimiter, wrap(async (req, res) => {
+    const query = z.object({
+      q: z.string().trim().min(2).max(24),
+      limit: z.coerce.number().int().min(1).max(10).default(10),
+    }).parse(req.query);
+    res.setHeader('cache-control', 'no-store');
+    res.json({ query: query.q, items: await ctx.directory.search(user(req).id, query.q, query.limit) });
+  }));
+
+  router.get('/blocks', protectedRoute, wrap(async (req, res) => {
+    res.setHeader('cache-control', 'no-store');
+    res.json({ items: await ctx.directory.blocked(user(req).id) });
+  }));
+  router.post('/blocks', protectedRoute, wrap(async (req, res) => {
+    const input = z.object({ username: z.string().trim().min(3).max(24) }).parse(req.body);
+    res.status(201).json(await ctx.directory.block(user(req).id, input.username));
+  }));
+  router.delete('/blocks/:username', protectedRoute, wrap(async (req, res) => {
+    res.json(await ctx.directory.unblock(user(req).id, z.string().trim().min(3).max(24).parse(req.params.username)));
+  }));
+
   router.get('/users/:username/games', wrap(async (req, res) => {
     const found = await db.query<{ id: string }>('SELECT id FROM users WHERE lower(username) = lower($1)', [req.params.username]);
     if (!found.rows.length) throw notFound('Player not found');
@@ -737,13 +766,37 @@ export function createApiRouter(ctx: AppContext): Router {
     const input = z.object({
       botId: z.string().trim().min(3).max(20),
       colour: z.enum(['white', 'black']).default('white'),
+      // `quick_fallback` is the lobby's "no human answered" game. It can never
+      // earn a crown, and the server says so in the data, not in the UI.
+      source: z.enum(['ladder', 'quick_fallback', 'practice']).default('ladder'),
+      timeControl: timeControlSchema.nullable().optional(),
     }).parse(req.body);
-    const game = await ctx.bots.start(user(req).id, input.botId, input.colour);
+    const game = await ctx.bots.start(user(req).id, input.botId, input.colour, {
+      source: input.source, timeControl: input.timeControl ?? null,
+    });
     res.status(201).json({
       gameId: game.gameId,
       bot: { id: game.bot.id, name: game.bot.name, level: game.bot.level, avatar: game.bot.avatar },
       playerColor: game.playerColor,
+      source: game.source,
+      timeControl: game.timeControl,
     });
+  }));
+
+  // Bot games live outside `/games` on purpose (no rating, no ledger, no
+  // leaderboard), but a player still wants to see them — labelled `[BOT]`.
+  router.get('/bots/games', protectedRoute, wrap(async (req, res) => {
+    res.setHeader('cache-control', 'no-store');
+    res.json({ items: await ctx.bots.history(user(req).id, {
+      limit: intParam(req.query.limit, 25, 100), offset: intParam(req.query.offset, 0, 10_000),
+    }) });
+  }));
+
+  // A game the lobby already created (the quick-match fallback) is opened here
+  // rather than created a second time.
+  router.get('/bots/games/:id', protectedRoute, wrap(async (req, res) => {
+    res.setHeader('cache-control', 'no-store');
+    res.json(await ctx.bots.open(user(req).id, z.string().uuid().parse(req.params.id)));
   }));
 
   // The browser sends the whole game; the server replays it. Illegal moves, an
@@ -1028,12 +1081,28 @@ export function createApiRouter(ctx: AppContext): Router {
   // Finished games may be used anonymously to teach the bot opening book. The
   // setting is the only place a player can say no, and the maintenance pass
   // reads it before a game is ever copied.
+  // Three separate choices, one endpoint: what may be learned from your finished
+  // games, whether other players may see that you are here, and whether they may
+  // invite you to a game.
   router.get('/me/privacy', protectedRoute, wrap(async (req, res) => {
-    res.json(await ctx.archive.preference(user(req).id));
+    const archive = await ctx.archive.preference(user(req).id);
+    res.json({ ...archive, ...await ctx.directory.privacy(user(req).id) });
   }));
   router.patch('/me/privacy', protectedRoute, wrap(async (req, res) => {
-    const body = z.object({ archiveGames: z.boolean() }).parse(req.body ?? {});
-    res.json(await ctx.archive.setPreference(user(req).id, body.archiveGames));
+    const body = z.object({
+      archiveGames: z.boolean().optional(),
+      hideOnlineStatus: z.boolean().optional(),
+      allowDirectChallenges: z.boolean().optional(),
+    }).refine((value) => Object.keys(value).length > 0, 'Nothing to change').parse(req.body ?? {});
+    const next = { ...body } as { archiveGames?: boolean; hideOnlineStatus?: boolean; allowDirectChallenges?: boolean };
+    const archive = next.archiveGames === undefined
+      ? await ctx.archive.preference(user(req).id)
+      : await ctx.archive.setPreference(user(req).id, next.archiveGames);
+    const privacy = await ctx.directory.setPrivacy(user(req).id, {
+      hideOnlineStatus: next.hideOnlineStatus,
+      allowDirectChallenges: next.allowDirectChallenges,
+    });
+    res.json({ ...archive, ...privacy });
   }));
   router.get('/me/mobile-money', protectedRoute, wrap(async (req, res) => {
     res.json(await ctx.manualMoney.profile(user(req).id));
@@ -1271,8 +1340,14 @@ export function createApiRouter(ctx: AppContext): Router {
       limit: intParam(req.query.limit, 20, 100), offset: intParam(req.query.offset, 0, 10_000),
     }));
   }));
+  // The inbox comes before the id route so `incoming` is never parsed as a uuid.
+  router.get('/challenges/incoming', protectedRoute, wrap(async (req, res) => {
+    res.setHeader('cache-control', 'no-store');
+    res.json(await ctx.competition.incomingChallenges(user(req).id));
+  }));
   router.get('/challenges/:id', wrap(async (req, res) => {
-    res.json(await ctx.competition.getChallenge(z.string().uuid().parse(req.params.id)));
+    const viewer = await findSession(db, req.headers).catch(() => null);
+    res.json(await ctx.competition.getChallenge(z.string().uuid().parse(req.params.id), viewer?.id ?? ''));
   }));
   router.get('/invites/:token', wrap(async (req, res) => {
     res.json(await ctx.competition.getChallengeByInvite(z.string().min(20).parse(req.params.token)));
@@ -1285,6 +1360,12 @@ export function createApiRouter(ctx: AppContext): Router {
   router.post('/challenges/:id/invite', protectedRoute, wrap(async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
     res.json({ inviteUrl: await ctx.competition.createInvite(user(req).id, id) });
+  }));
+  router.post('/challenges/:id/decline', protectedRoute, wrap(async (req, res) => {
+    const id = z.string().uuid().parse(req.params.id);
+    await ctx.competition.declineChallenge(user(req).id, id);
+    await ctx.realtime?.emitChallenge(id, 'updated');
+    res.json({ ok: true, status: 'declined' });
   }));
   router.post('/challenges/:id/accept', protectedRoute, wrap(async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
@@ -1317,9 +1398,13 @@ export function createApiRouter(ctx: AppContext): Router {
       res.status(202).json(result);
     }
   }));
+  // Leaving the queue answers one question atomically: was a human matched with
+  // me in the moment before I tapped? The client must open that game instead of
+  // starting the bot it was about to start.
   router.delete('/matchmaking', protectedRoute, wrap(async (req, res) => {
-    await ctx.competition.cancelMatchTicket(user(req).id);
-    res.json({ ok: true });
+    const result = await ctx.competition.cancelOrMatchTicket(user(req).id);
+    if (result.status === 'matched') await ctx.realtime?.publishGameState(result.gameId);
+    res.json(result);
   }));
 
   // -------------------------------------------------------------- game API

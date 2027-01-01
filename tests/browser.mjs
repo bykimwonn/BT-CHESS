@@ -198,7 +198,9 @@ async function run() {
 
     await pageA.goto(base, { waitUntil: 'domcontentloaded' });
     await pageA.getByRole('heading', { name: /Every move/i }).waitFor();
-    check('landing page rendered hero and real board', await pageA.locator('.board-container').isVisible());
+    // Scoped to the hero: the live strip below can carry exhibition boards too,
+    // and whether they have arrived yet is a race, not a property of the page.
+    check('landing page rendered hero and real board', await pageA.locator('.hero-board .board-container').isVisible());
     check('landing page has no horizontal overflow at 1440px', (await overflow(pageA)).scrollWidth <= 1441);
 
     const initialTheme = await pageA.evaluate(() => document.documentElement.dataset.theme);
@@ -264,8 +266,15 @@ async function run() {
     check('real-money play stays refused by the server, not by the button', providerStatus.realMoneyEnabled === false);
     check('free chess is independent of configured payment providers',
       providerStatus.providerHealth.every((provider) => provider.configured === false));
-    await pageA.getByRole('button', { name: /Find a game/i }).waitFor({ timeout: 10_000 });
-    await pageB.getByRole('button', { name: /Find a game/i }).waitFor({ timeout: 10_000 });
+    // One tap is the queue now, so the controls must be ready *without* being
+    // pressed: waiting for them here is the readiness gate, and pressing them
+    // would put both browsers into a real queue.
+    for (const page of [pageA, pageB]) {
+      const controls = page.getByRole('group', { name: /Quick match time control/i });
+      await controls.waitFor({ timeout: 15_000 });
+      const names = await controls.getByRole('button').allInnerTexts();
+      if (names.length < 4) throw new Error(`quick match offers ${names.length} controls: ${names.join(', ')}`);
+    }
     check('both browsers are ready to use authenticated HTTP game and matchmaking APIs', true);
 
     // Private invitation must work in a different authenticated browser session.
@@ -702,6 +711,37 @@ async function run() {
     check('the puzzle you left is the one you come back to', reloadedPuzzle === thirdPuzzle, { thirdPuzzle, reloadedPuzzle });
     check('the page says it is continuing where you stopped',
       await whitePage.getByText('Continuing where you stopped').isVisible());
+
+    // ---- Quick match, end to end in two real browsers: the tap is the queue,
+    // and a second tap from another account pairs the two into one game.
+    for (const page of [pageA, pageB]) {
+      await page.goto(`${base}/play`, { waitUntil: 'domcontentloaded' });
+      await page.getByTestId('quick-match').waitFor({ timeout: 15_000 });
+    }
+    const control = (page, label) => page.getByTestId('quick-match').getByRole('button', { name: label, exact: true });
+    await control(pageA, '5+0').click();
+    const searching = pageA.getByTestId('quick-match-searching');
+    await searching.waitFor({ timeout: 20_000 });
+    const searchingText = await searching.innerText();
+    check('one tap on 5+0 starts the queue and shows the time control it is queued for',
+      /Looking for an opponent \(5\+0\)/.test(searchingText), searchingText);
+    check('the queue shows an elapsed timer and a way out',
+      /0:0\d/.test(searchingText) && await searching.getByRole('button', { name: 'Cancel' }).isVisible(), searchingText);
+
+    await control(pageB, '5+0').click();
+    await pageA.waitForURL(/\/game\//, { timeout: 25_000 });
+    await pageB.waitForURL(/\/game\//, { timeout: 25_000 });
+    const queueGameA = pageA.url().split('/game/')[1].split(/[?#]/)[0];
+    const queueGameB = pageB.url().split('/game/')[1].split(/[?#]/)[0];
+    check('the second tap pairs both browsers into exactly one game',
+      queueGameA === queueGameB && /^[0-9a-f-]{36}$/.test(queueGameA), { queueGameA, queueGameB });
+    for (const page of [pageA, pageB]) {
+      await page.locator('.board-container').first().waitFor({ state: 'visible', timeout: 25_000 });
+    }
+    check('the matched game opens a real board for both players', true);
+    await pageA.getByText(userB, { exact: false }).first().waitFor({ timeout: 20_000 });
+    await pageB.getByText(userA, { exact: false }).first().waitFor({ timeout: 20_000 });
+    check('each player sees the other across the matched board', true);
 
     check('no uncaught browser page errors during the journey', pageErrors.length === 0, pageErrors);
     console.log(JSON.stringify({ ok: true, checks, gameId, port, pageErrors, expectedRestartNoise, restartWindowOpen: restartInProgress }, null, 2));

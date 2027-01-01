@@ -107,9 +107,34 @@ export async function findSession(
  * snapshot carries your own rating change, for example). Never fails: a visitor
  * without a session, or with a stale one, is simply anonymous.
  */
+/**
+ * How often a session's `last_seen_at` is refreshed.
+ *
+ * Presence is the only reason this column exists, and it is written at most once
+ * a minute per session: a page that polls twice a second must not turn into a
+ * write per request. The throttle is per process, so several instances refresh
+ * more often than that — which only makes presence slightly fresher.
+ */
+const SESSION_TOUCH_INTERVAL_MS = 60_000;
+const touchedSessions = new Map<string, number>();
+
+async function rememberSeen(db: Database, user: AuthUser): Promise<void> {
+  const last = touchedSessions.get(user.sessionId) ?? 0;
+  if (Date.now() - last < SESSION_TOUCH_INTERVAL_MS) return;
+  if (touchedSessions.size > 5_000) touchedSessions.clear();
+  touchedSessions.set(user.sessionId, Date.now());
+  // Best effort: a failed presence write must never fail the request itself.
+  await db.query(
+    'UPDATE auth_sessions SET last_seen_at = now() WHERE id = $1 AND revoked_at IS NULL',
+    [user.sessionId],
+  ).catch(() => undefined);
+}
+
 export async function attachSession(db: Database, req: AuthedRequest, _res: Response, next: NextFunction): Promise<void> {
   try {
-    req.auth = (await findSession(db, req.headers)) ?? undefined;
+    const user = await findSession(db, req.headers);
+    if (user) void rememberSeen(db, user);
+    req.auth = user ?? undefined;
     next();
   } catch (error) { next(error); }
 }
@@ -118,6 +143,7 @@ export async function requireAuth(db: Database, req: AuthedRequest, _res: Respon
   try {
     const user = await findSession(db, req.headers);
     if (!user) throw unauthorized();
+    void rememberSeen(db, user);
     req.auth = user;
     next();
   } catch (error) { next(error); }

@@ -8,8 +8,10 @@ const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 describe('board appearance', () => {
   it('offers every shipped palette and piece set', () => {
-    expect(BOARD_THEMES.map((theme) => theme.id)).toEqual(['green', 'brown', 'blue', 'midnight', 'wood']);
-    expect(PIECE_THEMES.map((theme) => theme.id)).toEqual(['chesscom', 'merida', 'chessnut', 'celtic', 'meridian', 'staunton']);
+    expect(BOARD_THEMES.map((theme) => theme.id))
+      .toEqual(['pine', 'sage', 'linen', 'green', 'brown', 'blue', 'midnight', 'wood']);
+    expect(PIECE_THEMES.map((theme) => theme.id))
+      .toEqual(['flat', 'chesscom', 'merida', 'chessnut', 'celtic', 'meridian', 'staunton']);
   });
 
   it('keeps old stored preference ids working', () => {
@@ -17,12 +19,12 @@ describe('board appearance', () => {
     expect(resolveBoardTheme('walnut')).toBe('brown');
     expect(resolveBoardTheme('slate')).toBe('blue');
     expect(resolvePieceTheme('classic')).toBe('chesscom');
-    expect(resolveBoardTheme('nonsense')).toBe('green');
-    expect(resolvePieceTheme(undefined)).toBe('chesscom');
-    expect(resolvePieceTheme(42)).toBe('chesscom');
+    expect(resolveBoardTheme('nonsense')).toBe('pine');
+    expect(resolvePieceTheme(undefined)).toBe('flat');
+    expect(resolvePieceTheme(42)).toBe('flat');
   });
 
-  it('renders every piece from the vendored Staunton set by default', () => {
+  it('renders every piece from the flat project set by default', () => {
     render(
       <MemoryRouter>
         <ThemeProvider><ChessBoard fen={START_FEN} onMove={() => {}} /></ThemeProvider>
@@ -31,8 +33,8 @@ describe('board appearance', () => {
     const images = [...document.querySelectorAll('.board-container img')] as HTMLImageElement[];
     expect(images.length).toBeGreaterThanOrEqual(32);
     for (const image of images) {
-      expect(image.getAttribute('src')).toMatch(/^\/pieces\/[wb][KQRBNP]\.svg$/);
-      expect(image.className).toContain('chesscom');
+      expect(image.getAttribute('src')).toMatch(/^\/pieces\/flat\/[wb][KQRBNP]\.svg$/);
+      expect(image.className).toContain('flat');
     }
   });
 
@@ -63,7 +65,7 @@ describe('board appearance', () => {
     const dialog = screen.getByRole('dialog', { name: /Choose promotion/i });
     const images = [...dialog.querySelectorAll('img')] as HTMLImageElement[];
     expect(images.map((image) => image.getAttribute('src'))).toEqual([
-      '/pieces/wQ.svg', '/pieces/wR.svg', '/pieces/wB.svg', '/pieces/wN.svg',
+      '/pieces/flat/wQ.svg', '/pieces/flat/wR.svg', '/pieces/flat/wB.svg', '/pieces/flat/wN.svg',
     ]);
   });
 });

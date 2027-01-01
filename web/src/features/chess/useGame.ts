@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
 import type { GameSnapshot } from '@shared/contracts';
-import { api, errorMessage } from '../../lib/api';
+import { api, errorMessage, isNetworkError } from '../../lib/api';
 import { useAuth } from '../../app/AuthProvider';
 import { boardDelay, chatDelay, presenceDelay } from './polling';
 
@@ -49,8 +49,11 @@ export function useGame(gameId: string) {
       setApiReachable(true);
       return next;
     } catch (err) {
-      setError(errorMessage(err));
+      // A network blip is not news: the header's signal bars show it, the board
+      // keeps the last confirmed position, and the next poll fixes it. Only a
+      // server answer is worth a sentence on screen.
       setApiReachable(false);
+      if (!isNetworkError(err)) setError(errorMessage(err));
       throw err;
     } finally {
       setLoading(false);
@@ -174,7 +177,7 @@ export function useGame(gameId: string) {
     } catch (err) {
       await refresh().catch(() => undefined);
       const message = errorMessage(err);
-      setError(message);
+      if (!isNetworkError(err)) setError(message);
       throw new Error(message);
     } finally { setPendingMove(false); }
   }, [snapshot, gameId, refresh]);
@@ -201,7 +204,10 @@ export function useGame(gameId: string) {
     try {
       await api(`/games/${gameId}/${restPath}`, { method: 'POST', body: payload });
       await refresh();
-    } catch (err) { setError(errorMessage(err)); throw err; }
+    } catch (err) {
+      if (!isNetworkError(err)) setError(errorMessage(err));
+      throw err;
+    }
   }, [gameId, refresh]);
 
   const resign = useCallback(() => action('resign'), [action]);

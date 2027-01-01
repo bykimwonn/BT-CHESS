@@ -38,6 +38,9 @@ export function createHttpApp(ctx: AppContext, log: AppLogger, options: { serveW
       },
     },
     crossOriginEmbedderPolicy: false,
+    // Deliberately off. `same-origin` would isolate the Google popup from
+    // `window.opener`, and the credential could never come back through
+    // postMessage — the exact stall the redirect flow exists to avoid.
     crossOriginOpenerPolicy: false,
     crossOriginResourcePolicy: false,
     frameguard: false,
@@ -58,6 +61,10 @@ export function createHttpApp(ctx: AppContext, log: AppLogger, options: { serveW
   app.use('/api/payments/webhook', express.text({ type: '*/*', limit: '256kb' }));
   app.use('/api/auth/kyc/webhook', express.text({ type: '*/*', limit: '256kb' }));
   app.use(express.json({ limit: '256kb' }));
+  // Google Identity Services posts its credential to the redirect endpoint as a
+  // normal HTML form (the one thing every embedded browser can do), so that one
+  // `/api/auth/google/redirect` is the one route that takes a form body; it
+  // attaches its own urlencoded parser so the host does not need to know.
   app.use('/api', createApiRouter(ctx));
   app.use('/api', (_req, res) => res.status(404).json({ error: { code: 'not_found', message: 'API endpoint not found' } }));
 

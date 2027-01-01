@@ -15,12 +15,29 @@ function Probe() {
 }
 
 describe('ThemeProvider', () => {
-  it('toggles dark/light theme and persists a safe document attribute', () => {
+  it('cycles the three app themes and persists a safe document attribute', () => {
     render(<ThemeProvider><Probe /></ThemeProvider>);
-    expect(screen.getByTestId('theme')).toHaveTextContent('dark');
+    // Emerald & Gold is the default look: it is the one a new player sees.
+    expect(screen.getByTestId('theme')).toHaveTextContent('emerald');
+    expect(document.documentElement.dataset.theme).toBe('emerald');
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle' }));
+    expect(screen.getByTestId('theme')).toHaveTextContent('slate');
+    expect(document.documentElement.dataset.theme).toBe('slate');
     fireEvent.click(screen.getByRole('button', { name: 'Toggle' }));
     expect(screen.getByTestId('theme')).toHaveTextContent('light');
     expect(document.documentElement.dataset.theme).toBe('light');
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle' }));
+    expect(screen.getByTestId('theme')).toHaveTextContent('emerald');
+  });
+
+  it('treats the old two-theme preference as Dark Slate', () => {
+    localStorage.setItem('rookstone.preferences.v1', JSON.stringify({ theme: 'dark' }));
+    try {
+      render(<ThemeProvider><Probe /></ThemeProvider>);
+      expect(screen.getByTestId('theme')).toHaveTextContent('slate');
+    } finally {
+      localStorage.removeItem('rookstone.preferences.v1');
+    }
   });
 
   it('updates board preferences independently', () => {
@@ -33,15 +50,18 @@ describe('ThemeProvider', () => {
   it('keeps the mobile browser chrome colour in step with the theme', () => {
     const meta = document.createElement('meta');
     meta.name = 'theme-color';
-    meta.content = '#0f1024';
+    meta.content = '#081512';
     document.head.appendChild(meta);
     try {
       render(<ThemeProvider><Probe /></ThemeProvider>);
-      expect(meta.content).toBe('#0f1024');
+      // Emerald & Gold chrome, then Dark Slate, then Clean Light.
+      expect(meta.content).toBe('#081512');
       fireEvent.click(screen.getByRole('button', { name: 'Toggle' }));
-      expect(meta.content).toBe('#f4f6fd');
+      expect(meta.content).toBe('#12161D');
       fireEvent.click(screen.getByRole('button', { name: 'Toggle' }));
-      expect(meta.content).toBe('#0f1024');
+      expect(meta.content).toBe('#F5F6F4');
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle' }));
+      expect(meta.content).toBe('#081512');
     } finally {
       meta.remove();
     }

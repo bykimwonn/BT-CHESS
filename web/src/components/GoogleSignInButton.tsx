@@ -8,12 +8,31 @@ import { api } from '../lib/api';
  * screen they already trust, and the token it hands back is verified on the
  * server. When the deployment has no GOOGLE_CLIENT_ID the whole thing renders
  * nothing at all — a button that cannot work is worse than no button.
+ *
+ * Two delivery modes, because one of them does not survive a phone:
+ *
+ * - **popup** (`postMessage` back to this window) is the desktop flow.
+ * - **redirect** (a real form POST to `/api/auth/google/redirect`, which sets the
+ *   session and sends the browser back into the app) is what an embedded or
+ *   mobile browser gets. In WhatsApp, Instagram, a WebView or Android Chrome the
+ *   popup often closes without ever delivering its message, and the player is
+ *   left on a spinner forever. A top-level navigation cannot be dropped that way.
+ *
+ * Both modes are also given a deadline: if nothing arrives, the button says so in
+ * words and points at the password form instead of waiting silently.
  */
 
 interface GoogleIdentity {
   accounts: {
     id: {
-      initialize: (options: { client_id: string; callback: (response: { credential?: string }) => void; ux_mode?: 'popup' | 'redirect'; auto_select?: boolean }) => void;
+      initialize: (options: {
+        client_id: string;
+        callback: (response: { credential?: string }) => void;
+        ux_mode?: 'popup' | 'redirect';
+        login_uri?: string;
+        auto_select?: boolean;
+        cancel_on_tap_outside?: boolean;
+      }) => void;
       renderButton: (parent: HTMLElement, options: Record<string, unknown>) => void;
       disableAutoSelect: () => void;
     };
@@ -24,7 +43,18 @@ declare global {
   interface Window { google?: GoogleIdentity }
 }
 
+interface GoogleConfig {
+  clientId: string | null;
+  enabled: boolean;
+  /** Absolute URL Google's redirect mode posts to. */
+  redirectUri?: string;
+  redirectPath?: string;
+}
+
 const SCRIPT_ID = 'google-identity-client';
+/** How long a popup may stay silent before the button admits it is stuck. */
+export const GOOGLE_POPUP_TIMEOUT_MS = 45_000;
+
 let scriptPromise: Promise<void> | null = null;
 
 function loadGoogleClient(): Promise<void> {
@@ -49,6 +79,22 @@ function loadGoogleClient(): Promise<void> {
   return scriptPromise;
 }
 
+/**
+ * Is this a browser where a popup cannot hand its answer back?
+ *
+ * Mobile browsers are treated as redirect-first even when they are not embedded:
+ * the cost of a full navigation is one page load, and the cost of a dropped
+ * popup is a player who cannot sign in at all.
+ */
+export function prefersRedirectFlow(userAgent = typeof navigator === 'undefined' ? '' : navigator.userAgent): boolean {
+  const ua = userAgent;
+  if (!ua) return false;
+  // In-app browsers and WebViews.
+  if (/(FBAN|FBAV|FB_IAB|Instagram|Line\/|WhatsApp|MicroMessenger|Snapchat|Twitter|GSA\/|; wv\)|WebView)/i.test(ua)) return true;
+  // Android Chrome, iOS Safari and everything else that is a phone or tablet.
+  return /Android|iPhone|iPad|iPod|Mobile Safari|Opera Mini|IEMobile/i.test(ua);
+}
+
 export function GoogleSignInButton({
   onCredential, disabled, label = 'continue_with',
 }: {
@@ -57,30 +103,57 @@ export function GoogleSignInButton({
   label?: 'continue_with' | 'signin_with' | 'signup_with';
 }) {
   const holder = useRef<HTMLDivElement | null>(null);
-  const [clientId, setClientId] = useState<string | null>(null);
+  const [config, setConfig] = useState<GoogleConfig | null>(null);
   const [failed, setFailed] = useState(false);
+  const [stalled, setStalled] = useState(false);
+  const [waiting, setWaiting] = useState(false);
   const callback = useRef(onCredential);
   callback.current = onCredential;
+  const timer = useRef(0);
+  const mode = prefersRedirectFlow() ? 'redirect' : 'popup';
 
   useEffect(() => {
     let cancelled = false;
-    void api<{ clientId: string | null; enabled: boolean }>('/auth/google/config')
-      .then((config) => { if (!cancelled && config.enabled && config.clientId) setClientId(config.clientId); })
+    void api<GoogleConfig>('/auth/google/config')
+      .then((next) => { if (!cancelled && next.enabled && next.clientId) setConfig(next); })
       .catch(() => undefined);
     return () => { cancelled = true; };
   }, []);
 
+  // A stalled popup is cleared as soon as the tab comes back to the front: if
+  // the player is looking at this page again and no credential arrived, the flow
+  // is over and pretending otherwise just wastes their time.
   useEffect(() => {
-    if (!clientId || !holder.current) return;
+    if (mode !== 'popup' || !waiting) return undefined;
+    const onFocus = () => {
+      window.setTimeout(() => {
+        if (timer.current === 0) setStalled(true);
+      }, 1_200);
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [mode, waiting]);
+
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  useEffect(() => {
+    if (!config?.clientId || !holder.current) return undefined;
     let cancelled = false;
+    const clientId = config.clientId;
     void loadGoogleClient()
       .then(() => {
         if (cancelled || !holder.current || !window.google) return;
         window.google.accounts.id.initialize({
           client_id: clientId,
-          ux_mode: 'popup',
+          ux_mode: mode,
+          ...(mode === 'redirect' && config.redirectUri ? { login_uri: config.redirectUri } : {}),
+          cancel_on_tap_outside: true,
           callback: (response) => {
-            if (response.credential) callback.current(response.credential);
+            if (!response.credential) { setWaiting(false); return; }
+            window.clearTimeout(timer.current);
+            timer.current = 0;
+            setWaiting(false);
+            callback.current(response.credential);
           },
         });
         window.google.accounts.id.renderButton(holder.current, {
@@ -95,13 +168,43 @@ export function GoogleSignInButton({
       })
       .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };
-  }, [clientId, label]);
+  }, [config?.clientId, config?.redirectUri, label, mode]);
 
-  if (!clientId) return null;
+  /** Every tap on Google's own button starts the deadline. */
+  const armDeadline = () => {
+    if (mode !== 'popup') return;
+    setStalled(false);
+    setWaiting(true);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      timer.current = 0;
+      setWaiting(false);
+      setStalled(true);
+    }, GOOGLE_POPUP_TIMEOUT_MS);
+  };
+
+  if (!config?.clientId) return null;
   return (
-    <div className="stack" style={{ gap: '.4rem' }} data-testid="google-signin">
-      <div ref={holder} style={{ display: 'flex', justifyContent: 'center', opacity: disabled ? 0.6 : 1 }} />
-      {failed && <span className="field-hint">Google sign-in could not load. Use your email and password instead.</span>}
+    <div className="stack" style={{ gap: '.4rem' }} data-testid="google-signin" data-mode={mode}>
+      {/* The deadline is armed from the wrapper so it does not depend on how
+          Google draws its own iframe inside. */}
+      <div ref={holder} onClick={armDeadline} onKeyDown={armDeadline}
+        style={{ display: 'flex', justifyContent: 'center', opacity: disabled ? 0.6 : 1 }} />
+      {waiting && !stalled && (
+        <span className="field-hint" data-testid="google-waiting">
+          Waiting for Google to hand the sign-in back… If nothing happens in a few seconds, use the options below.
+        </span>
+      )}
+      {stalled && (
+        <span className="field-hint" data-testid="google-stalled">
+          Google sign-in did not come back. Try again — or sign in with your email and password below.
+        </span>
+      )}
+      {failed && (
+        <span className="field-hint" data-testid="google-failed">
+          Google sign-in could not load. Use your email and password instead.
+        </span>
+      )}
       <div className="row" style={{ alignItems: 'center', gap: '.5rem' }}>
         <span className="divider" style={{ flex: 1, margin: 0 }} />
         <span className="tiny muted">or</span>

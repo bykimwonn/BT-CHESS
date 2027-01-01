@@ -50,18 +50,24 @@ test('no font is downloaded, and the display face is a system sans', () => {
   assert.match(css, /--tracking-display:\s*-\.025em/, 'headings are tightened by 0.025em');
 });
 
-test('digits that tick are tabular, and the midnight-indigo palette is unchanged', () => {
+test('digits that tick are tabular, and the emerald palette is the shipped one', () => {
   const tabular = /\.tabular,[\s\S]{0,400}font-variant-numeric:\s*tabular-nums/.test(css);
   assert.ok(tabular, 'clocks, ratings, scores and balances share one tabular rule');
   for (const selector of ['.clock', '.stat-value', '.match-contract-amount', '.pill strong']) {
     assert.ok(css.includes(selector), `${selector} keeps its tabular figures`);
   }
-  assert.match(css, /--bg:\s*#0b0e1f|--bg:\s*#080a18/, 'the deep indigo background stays');
-  assert.match(css, /--accent:\s*#2563eb|--accent:\s*#3b82f6/, 'blue stays the primary action colour');
+  // Emerald & Gold is `:root`, so the very first paint is the default look.
+  assert.match(css, /--bg:\s*#081512/, 'the emerald background stays');
+  assert.match(css, /--surface:\s*#10241F/i, 'surfaces are the emerald panel colour');
+  assert.match(css, /--border:\s*#1E3A33/i, 'borders are the thin emerald rule');
+  assert.match(css, /--accent:\s*#2F7A5E/i, 'green stays the primary action colour');
+  assert.match(css, /--gold:\s*#D4AF37/i, 'champagne gold is reserved for the running clock and money');
+  assert.match(css, /html\[data-theme='slate'\]/, 'Dark Slate restates the same variables');
+  assert.match(css, /html\[data-theme='light'\]/, 'Clean Light restates the same variables');
 });
 
 test('nested surfaces use a hairline and an elevation step, not a second frame', () => {
-  assert.match(css, /--hairline:\s*rgba\(148,\s*163,\s*255,\s*\.12\)/, 'the hairline is the one border colour');
+  assert.match(css, /--hairline:\s*rgba\(148,\s*163,\s*184,\s*\.12\)/, 'the hairline is the one border colour');
   assert.match(css, /\.card \.card\s*\{[^}]*box-shadow:\s*none/, 'a card inside a card is not double-shadowed');
   assert.match(css, /\.card\s*\{[^}]*border:\s*1px solid var\(--hairline\)/, 'top-level cards use the hairline');
 });

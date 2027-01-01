@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthPage } from '../../web/src/pages/AuthPage';
+import { prefersRedirectFlow } from '../../web/src/components/GoogleSignInButton';
 import { ChooseUsernamePage } from '../../web/src/pages/ChooseUsernamePage';
 import { AuthProvider } from '../../web/src/app/AuthProvider';
 import { ToastProvider } from '../../web/src/app/ToastProvider';
@@ -83,6 +84,67 @@ describe('Google sign-in', () => {
     googleEnabled = true;
     renderWithProviders(<AuthPage />, '/auth');
     await waitFor(() => expect(screen.getByTestId('google-signin')).toBeTruthy());
+  });
+
+  it('knows which browsers cannot hand a popup answer back', () => {
+    // Desktop Chrome and Firefox keep the popup: it is one click, no navigation.
+    expect(prefersRedirectFlow('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0 Safari/537.36')).toBe(false);
+    expect(prefersRedirectFlow('Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:122.0) Gecko/20100101 Firefox/122.0')).toBe(false);
+    // Phones redirect: Android Chrome and iOS Safari both drop the message often
+    // enough that a full navigation is the reliable path.
+    expect(prefersRedirectFlow('Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0 Mobile Safari/537.36')).toBe(true);
+    expect(prefersRedirectFlow('Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Mobile/15E148 Safari/604.1')).toBe(true);
+    // In-app browsers never work with a popup at all.
+    expect(prefersRedirectFlow('Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36 WhatsApp/2.24.1')).toBe(true);
+    expect(prefersRedirectFlow('Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/430.0]')).toBe(true);
+    expect(prefersRedirectFlow('Mozilla/5.0 (Linux; Android 12; SM-A125F Build/SP1A; wv) AppleWebKit/537.36 Version/4.0 Chrome/109.0 Mobile Safari/537.36')).toBe(true);
+    expect(prefersRedirectFlow('')).toBe(false);
+  });
+
+  it('falls back to plain English when Google sends the player back without a session', async () => {
+    renderWithProviders(<AuthPage />, '/auth?google=failed');
+    // The password form is still there, and the notice never leaks a status code.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('auth-notice').textContent).toMatch(/Google sign-in did not complete/i));
+    expect(screen.getByTestId('auth-notice').className).toContain('alert-warning');
+    expect(screen.queryByText(/Failed to fetch/i)).toBeNull();
+    expect(screen.queryByText(/40[13]|invalid_grant|audience/i)).toBeNull();
+  });
+
+  it('continues into the app when the redirect came back with a session', async () => {
+    sessionUser = {
+      id: 'u9', username: 'GoldenPawn', displayName: 'GoldenPawn', role: 'player',
+      rating: 1200, needsUsername: false, emailVerified: true,
+    };
+    renderWithProviders(
+      <Routes>
+        <Route path="/auth" element={<AuthPage />} />
+        <Route path="*" element={<span data-testid="landed" />} />
+      </Routes>,
+      '/auth?google=1',
+    );
+    await waitFor(() => expect(screen.getByTestId('landed')).toBeTruthy());
+  });
+});
+
+describe('the Check Spam note', () => {
+  beforeEach(() => {
+    googleEnabled = false;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => respond(input, init)));
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('sits under every form that sends mail, and nowhere else', async () => {
+    for (const mode of ['register', 'forgot', 'verify', 'mfa-reset']) {
+      const { unmount } = renderWithProviders(<AuthPage />, `/auth?mode=${mode}`);
+      await waitFor(() => expect(screen.getByTestId('spam-note').textContent)
+        .toContain("Didn't receive it? Check your Spam or Junk folder."));
+      unmount();
+    }
+    const { unmount } = renderWithProviders(<AuthPage />, '/auth');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy());
+    expect(screen.queryByTestId('spam-note')).toBeNull();
+    unmount();
   });
 });
 

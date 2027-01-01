@@ -1,4 +1,4 @@
-import { Router, type NextFunction, type Request, type Response } from 'express';
+import express, { Router, type NextFunction, type Request, type Response } from 'express';
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse, type AuthenticationResponseJSON, type RegistrationResponseJSON } from '@simplewebauthn/server';
 import { randomToken, sha256 } from '../services/ids.js';
 import rateLimit from 'express-rate-limit';
@@ -186,6 +186,18 @@ function describePuzzle(
   };
 }
 
+/** One cookie out of a raw `Cookie` header, without pulling in cookie-parser. */
+function cookieValue(header: string | undefined, name: string): string {
+  if (!header) return '';
+  for (const part of header.split(';')) {
+    const index = part.indexOf('=');
+    if (index < 0) continue;
+    if (part.slice(0, index).trim() !== name) continue;
+    try { return decodeURIComponent(part.slice(index + 1).trim()); } catch { return part.slice(index + 1).trim(); }
+  }
+  return '';
+}
+
 export function createApiRouter(ctx: AppContext): Router {
   const router = Router();
   const db = ctx.db;
@@ -366,8 +378,56 @@ export function createApiRouter(ctx: AppContext): Router {
   // the sign-in button only appears when it is set.
   router.get('/auth/google/config', wrap(async (_req, res) => {
     res.setHeader('cache-control', 'no-store');
-    res.json({ clientId: env.googleClientId || null, enabled: Boolean(env.googleClientId) });
+    res.json({
+      clientId: env.googleClientId || null,
+      enabled: Boolean(env.googleClientId),
+      // Where Google's *redirect* mode posts the credential. A phone cannot
+      // always hand a popup its answer back, so the button falls back to a real
+      // navigation; this is the address it must be allowed to return to.
+      redirectUri: `${env.publicOrigin.replace(/\/+$/, '')}/api/auth/google/redirect`,
+      redirectPath: '/api/auth/google/redirect',
+    });
   }));
+  /**
+   * Google Identity Services, redirect mode.
+   *
+   * The popup flow depends on `postMessage` reaching the window that opened it.
+   * On Android Chrome, in a WebView, and in an in-app browser (WhatsApp,
+   * Instagram, Facebook) that message is often dropped after the account picker
+   * closes, and the player is left looking at a spinner forever. Redirect mode
+   * replaces it with a plain form POST — the same credential, the same
+   * verification, no second window to lose.
+   *
+   * It answers with a 303 back into the app and a short reason code, never with
+   * an error string: the page only needs to know whether to continue or to offer
+   * the password form.
+   */
+  // The parser is attached to this route rather than the app, because the route
+  // is the only place that accepts a form body — and because that keeps it
+  // working in any host, including the test harness.
+  router.post('/auth/google/redirect', authLimiter, express.urlencoded({ extended: false, limit: '32kb' }), async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const credential = typeof body.credential === 'string' ? body.credential : '';
+    // Double-submit check when Google's cookie is present (it is, in a real
+    // browser). A missing cookie is not grounds for refusing a token that still
+    // has to pass a signature and audience check.
+    const formToken = typeof body.g_csrf_token === 'string' ? body.g_csrf_token : '';
+    const cookieToken = cookieValue(req.headers.cookie, 'g_csrf_token');
+    const failure = (reason: string) => res.redirect(303, `/auth?google=${reason}`);
+    if (cookieToken && formToken && cookieToken !== formToken) return failure('failed');
+    if (!credential) return failure('failed');
+    try {
+      const result = await ctx.auth.googleSignIn(credential, req, res);
+      const target = result.needsUsername ? '/choose-username?google=1' : '/auth?google=1';
+      return res.redirect(303, target);
+    } catch (error) {
+      if (process.env.DEBUG_GOOGLE_REDIRECT) console.error('google redirect failure', error);
+      // A bad token, a suspended account or a Google outage all look the same to
+      // the player and are all answered the same way: back to the form, with the
+      // password route still open.
+      return failure('failed');
+    }
+  });
   router.post('/auth/google', authLimiter, wrap(async (req, res) => {
     const { credential } = z.object({ credential: z.string().min(20).max(8192) }).parse(req.body);
     res.json(await ctx.auth.googleSignIn(credential, req, res));

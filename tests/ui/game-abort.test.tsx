@@ -79,8 +79,11 @@ describe('leaving an unfinished game', () => {
   it('offers Abort before real play and voids the game after one confirmation', async () => {
     mock([]);
     await renderGame();
-    const abort = await screen.findByRole('button', { name: /Abort/ });
-    expect(screen.queryByRole('button', { name: /^Resign$/ })).toBeNull();
+    // The exits live behind "More" so the live toolbar stays four items wide.
+    fireEvent.click(await screen.findByRole('button', { name: /More/ }));
+    const abort = await screen.findByRole('button', { name: /Abort game/ });
+    // Aborting is only on offer before real play; Resign is not shown at all yet.
+    expect(screen.queryByRole('button', { name: /^Resign/ })).toBeNull();
 
     fireEvent.click(abort);
     expect(await screen.findByText('Abort this game?')).toBeTruthy();
@@ -94,7 +97,8 @@ describe('leaving an unfinished game', () => {
   it('offers only Resign once two plies are on the board', async () => {
     mock([move(1, 'e4'), move(2, 'e5')]);
     await renderGame();
-    expect(await screen.findByRole('button', { name: /^Resign$/ })).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: /More/ }));
+    expect(await screen.findByRole('button', { name: /^Resign/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Abort/ })).toBeNull();
   });
 });

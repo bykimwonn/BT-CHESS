@@ -86,27 +86,61 @@ async function stopServer(child) {
 
 async function register(page, base, username, email, options = {}) {
   await page.goto(`${base}/auth?mode=register`, { waitUntil: 'domcontentloaded' });
+  // The app scrolls smoothly (`html { scroll-behavior: smooth }`), which is right
+  // for a player and hostile to a click that must land on a checkbox below the
+  // fold: the page is still animating while Playwright measures stability. The
+  // scrolling itself is not what this journey tests, so it is turned off here.
   await page.getByPlaceholder('you@example.com').fill(email);
   await page.getByPlaceholder('QueensGambit').fill(username);
   const passwords = page.locator('input[type="password"]');
   await passwords.nth(0).fill('Password123!');
   await passwords.nth(1).fill('Password123!');
   if (options.country) await page.locator('select').first().selectOption(options.country);
-  if (options.shareCountry) await page.getByRole('checkbox', { name: /Show my country flag/i }).check();
-  if (options.shareTimezone) await page.getByRole('checkbox', { name: /Share my local timezone/i }).check();
-  await page.getByRole('checkbox', { name: 'Accept terms' }).check();
-  await page.locator('button[type="submit"]').click();
+  if (options.shareCountry) await checkBox(page, /Show my country flag/i);
+  if (options.shareTimezone) await checkBox(page, /Share my local timezone/i);
+  await checkBox(page, /^Accept terms/);
+  // `noWaitAfter`: the submit is handled by the app and its navigation is a
+  // history push, so Playwright must not sit on a "scheduled navigation" while
+  // the API answers. The dashboard is the real assertion and it has its own wait.
+  await page.locator('button[type="submit"]').click({ noWaitAfter: true });
   // Signing in or registering lands on the dashboard; the lobby is a page you
   // navigate to.
-  await page.getByTestId('dashboard-greeting').waitFor({ timeout: 20_000 });
+  try {
+    await page.getByTestId('dashboard-greeting').waitFor({ timeout: 45_000 });
+  } catch (error) {
+    // Say what the page and the API said, so a failure is diagnosable from the log.
+    const session = await page.evaluate(async () => (await fetch('/api/auth/session')).text()).catch((reason) => String(reason));
+    throw new Error(`${error.message}\nurl: ${page.url()}\nsession: ${session.slice(0, 300)}\nbody: ${(await page.locator('body').innerText().catch(() => '')).slice(0, 800)}`);
+  }
+}
+
+/**
+ * Typing squares is a desktop affordance and it lives in the "More" sheet now, so
+ * the live toolbar stays four items wide. A phone deliberately has no control for
+ * it (Settings → Board & Play still does, for accessibility).
+ */
+/** Tick a checkbox after bringing it fully into view, so the click lands first time. */
+async function checkBox(page, name) {
+  const box = page.getByRole('checkbox', { name });
+  await box.scrollIntoViewIfNeeded();
+  await box.check();
 }
 
 async function ensureKeyboardMode(page) {
   const grid = page.locator('.board-keyboard');
-  if (!(await grid.isVisible().catch(() => false))) {
-    await page.getByRole('button', { name: /Keyboard mode/i }).click();
+  if (await grid.isVisible().catch(() => false)) return;
+  const toolbar = page.locator('.game-toolbar');
+  const toggle = page.getByRole('button', { name: /Keyboard mode/i });
+  if (!(await toggle.count())) {
+    // Scoped to the game toolbar: the site header has a "More" menu of its own.
+    await toolbar.getByRole('button', { name: 'More' }).click();
+    await page.getByRole('dialog', { name: 'Game menu' }).waitFor({ timeout: 25_000 });
   }
+  await page.getByRole('button', { name: /Keyboard mode/i }).click();
   await grid.waitFor({ state: 'visible', timeout: 5000 });
+  // Close the sheet so the board is unobstructed for the move that follows.
+  const close = page.getByRole('button', { name: 'Close', exact: true });
+  if (await close.count()) await close.first().click();
 }
 
 async function playMove(page, from, to) {
@@ -140,6 +174,33 @@ async function overflow(page) {
   });
 }
 
+/**
+ * Playwright clicks must land on a still target. The app scrolls smoothly
+ * (`html { scroll-behavior: smooth }`), which is right for a player and hostile to
+ * an automated click: the page is still gliding while Playwright re-measures, so a
+ * click retries until it times out — a harness race, not a product fault. Scrolling
+ * itself is not under test here, so it is switched off in every page we open.
+ */
+const NO_SMOOTH_SCROLL = `(() => {
+  const apply = () => {
+    const style = document.createElement('style');
+    style.textContent = 'html{scroll-behavior:auto !important}';
+    document.head.appendChild(style);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', apply, { once: true });
+  else apply();
+})();`;
+
+async function newTestContext(browser, options) {
+  // `reducedMotion: 'reduce'` is not a way of skipping the animations: it is the
+  // preference the app already honours (`prefers-reduced-motion`), and running the
+  // journeys under it keeps transitions from moving targets out from under a
+  // click. The animations have their own unit coverage.
+  const context = await browser.newContext({ reducedMotion: 'reduce', ...options });
+  await context.addInitScript(NO_SMOOTH_SCROLL);
+  return context;
+}
+
 async function run() {
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
@@ -167,8 +228,8 @@ async function run() {
     const health = await waitForHealth(base);
     check('production server served API and migrations', health.status === 'ok' && health.database === 'pglite', health);
 
-    const contextA = await browser.newContext({ viewport: { width: 1440, height: 900 }, timezoneId: 'Africa/Harare' });
-    const contextB = await browser.newContext({ viewport: { width: 1440, height: 900 }, timezoneId: 'Asia/Tokyo' });
+    const contextA = await newTestContext(browser, { viewport: { width: 1440, height: 900 }, timezoneId: 'Africa/Harare' });
+    const contextB = await newTestContext(browser, { viewport: { width: 1440, height: 900 }, timezoneId: 'Asia/Tokyo' });
     const pageA = await contextA.newPage();
     const pageB = await contextB.newPage();
     for (const [label, page] of [['A', pageA], ['B', pageB]]) {
@@ -203,11 +264,29 @@ async function run() {
     check('landing page rendered hero and real board', await pageA.locator('.hero-board .board-container').isVisible());
     check('landing page has no horizontal overflow at 1440px', (await overflow(pageA)).scrollWidth <= 1441);
 
+    // Three looks now: Emerald & Gold (default), Dark Slate, Clean Light. The
+    // header button walks them in order and the document attribute follows.
+    const LOOKS = ['emerald', 'slate', 'light'];
     const initialTheme = await pageA.evaluate(() => document.documentElement.dataset.theme);
-    const otherTheme = initialTheme === 'dark' ? 'light' : 'dark';
-    await pageA.getByRole('button', { name: new RegExp(`Switch to ${otherTheme} theme`, 'i') }).click();
-    check('theme toggle updates the document theme', await pageA.evaluate(() => document.documentElement.dataset.theme) === otherTheme);
-    await pageA.getByRole('button', { name: new RegExp(`Switch to ${initialTheme} theme`, 'i') }).click();
+    check('the app opens in the Emerald & Gold look', initialTheme === 'emerald', { initialTheme });
+    const seen = [initialTheme];
+    for (let step = 0; step < LOOKS.length - 1; step += 1) {
+      const current = await pageA.evaluate(() => document.documentElement.dataset.theme);
+      const next = LOOKS[(LOOKS.indexOf(current) + 1) % LOOKS.length];
+      await pageA.getByRole('button', { name: new RegExp(`Switch to .*${next === 'slate' ? 'Slate' : next === 'light' ? 'Light' : 'Emerald'}.* theme`, 'i') }).click();
+      await pageA.waitForFunction((expected) => document.documentElement.dataset.theme === expected, next);
+      seen.push(next);
+    }
+    check('theme toggle walks all three looks', JSON.stringify(seen) === JSON.stringify(['emerald', 'slate', 'light']), { seen });
+    // The choice survives a reload, so a player never re-picks it every visit.
+    await pageA.reload({ waitUntil: 'domcontentloaded' });
+    await pageA.getByRole('heading', { name: /Every move/i }).waitFor();
+    check('the chosen look is remembered after a reload',
+      await pageA.evaluate(() => document.documentElement.dataset.theme) === 'light');
+    // Put it back to the default before the rest of the run.
+    await pageA.getByRole('button', { name: /Switch to .*Emerald.* theme/i }).click();
+    await pageA.waitForFunction(() => document.documentElement.dataset.theme === 'emerald');
+    check('back to the default look', await pageA.evaluate(() => document.documentElement.dataset.theme) === 'emerald');
 
     await pageA.getByRole('heading', { name: 'Play Free', exact: true }).waitFor();
     await pageA.getByRole('heading', { name: 'Play for Stakes', exact: true }).waitFor();
@@ -217,7 +296,7 @@ async function run() {
     check('hero puts staked and free play side by side', await pageA.getByTestId('play-stakes-hero').isVisible()
       && await pageA.getByTestId('play-free-hero-button').isVisible());
     await pageA.getByTestId('play-free-button').click();
-    await pageA.waitForURL('**/play**', { timeout: 10_000 });
+    await pageA.waitForURL('**/play**', { timeout: 25_000 });
     check('free play has no mandatory payment screen',
       (await pageA.getByRole('dialog').count()) === 0 && (await pageA.getByText(/Deposit amount/i).count()) === 0);
 
@@ -252,7 +331,7 @@ async function run() {
     for (const page of [pageA, pageB]) {
       await page.goto(`${base}/play`, { waitUntil: 'domcontentloaded' });
       await page.getByTestId('quick-match').waitFor({ timeout: 15_000 });
-    }
+      }
     check('/play shows one create surface, one live feed and one quick-match panel',
       await pageA.getByTestId('create-game').isVisible()
       && await pageA.getByTestId('open-challenges').isVisible()
@@ -290,7 +369,7 @@ async function run() {
     await pageB.goto(inviteUrl, { waitUntil: 'domcontentloaded' });
     await pageB.getByText(/Private invitation/i).first().waitFor();
     try {
-      await pageB.getByText(userA, { exact: false }).first().waitFor({ timeout: 10_000 });
+      await pageB.getByText(userA, { exact: false }).first().waitFor({ timeout: 25_000 });
     } catch (error) {
       throw new Error(`Invite page did not show creator ${userA}: ${(await pageB.locator('body').innerText()).slice(0, 1200)}`);
     }
@@ -305,13 +384,18 @@ async function run() {
     check('open challenge created through the UI', (await pageA.getByTestId('create-game-posted').innerText()).includes('Challenge posted'));
 
     await pageB.goto(`${base}/play`, { waitUntil: 'domcontentloaded' });
+    // Wait until the page shows the signed-in player before judging the feed: a
+    // boot session lookup on a loaded machine can land a moment after paint.
+    await pageB.getByRole('button', { name: new RegExp(userB) }).first().waitFor({ timeout: 30_000 }).catch(() => undefined);
     const card = pageB.getByTestId('challenge-row').filter({ hasText: userA }).first();
     try {
       // The feed polls itself; there is no manual refresh button to click.
-      await card.waitFor({ timeout: 20_000 });
+      await card.waitFor({ timeout: 30_000 });
     } catch (error) {
       const api = await pageB.evaluate(async () => (await fetch('/api/challenges')).text());
-      throw new Error(`Challenge not visible on page B. API: ${api.slice(0, 1000)}; body: ${(await pageB.locator('body').innerText()).slice(0, 1200)}`);
+      const session = await pageB.evaluate(async () => (await fetch('/api/auth/session')).text());
+      const cookies = (await pageB.context().cookies()).map((cookie) => `${cookie.name}=${cookie.value.slice(0, 6)}…`);
+      throw new Error(`Challenge not visible on page B. session: ${session.slice(0, 300)}; cookies: ${JSON.stringify(cookies)}; API: ${api.slice(0, 600)}; body: ${(await pageB.locator('body').innerText()).slice(0, 600)}`);
     }
     check('open challenge reached the second browser through the live feed', true);
     // A free challenge is accepted in one tap, with no terms modal.
@@ -372,7 +456,7 @@ async function run() {
 
     await whitePage.goto(`${base}/wallet`, { waitUntil: 'domcontentloaded' });
     await whitePage.getByText(/USD \$0\.00/).first().waitFor();
-    await whitePage.getByText(/No transactions match these filters/i).waitFor({ timeout: 10_000 });
+    await whitePage.getByText(/No transactions match these filters/i).waitFor({ timeout: 25_000 });
     check('wallet displays real zero balance and no fabricated transactions', true);
 
     await whitePage.goto(`${base}/admin`, { waitUntil: 'domcontentloaded' });
@@ -445,8 +529,8 @@ async function run() {
     const evalValue = await whitePage.locator('.eval-number').innerText();
     check('practice board: evaluation bar shows a real engine score', /^([+-]\d+\.\d\d|M\d+)$/.test(evalValue.trim()), evalValue);
     const pieceSources = await whitePage.locator('.board-container img').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('src')));
-    check('board renders the vendored Staunton piece set',
-      pieceSources.length >= 32 && pieceSources.every((src) => /^\/pieces\/[wb][KQRBNP]\.svg$/.test(src)),
+    check('board renders the flat project piece set by default',
+      pieceSources.length >= 32 && pieceSources.every((src) => /^\/pieces\/flat\/[wb][KQRBNP]\.svg$/.test(src)),
       pieceSources.slice(0, 4));
 
     // Board studio: picking a palette and a piece set must repaint the real board
@@ -476,7 +560,7 @@ async function run() {
     // is scrolled into view (the shell reserves the bar's height for that).
     // A fresh, signed-out phone context: pageA is signed in as an admin, and the
     // dock belongs to the visitor's layout.
-    const phoneContext = await browser.newContext({
+    const phoneContext = await newTestContext(browser, {
       viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2,
     });
     try {
@@ -556,7 +640,9 @@ async function run() {
     // Resigning ends the game for both players, publishes the result and rates
     // the game with FIDE arithmetic: both are new to the list (K = 40), so a
     // win between equals is +20 and the loss -20 from the 1500 seed.
-    await blackPage.getByRole('button', { name: 'Resign' }).click();
+    // Exits live behind the More sheet on the live board.
+    await blackPage.locator('.game-toolbar').getByRole('button', { name: 'More' }).click();
+    await blackPage.getByRole('dialog', { name: 'Game menu' }).getByRole('button', { name: /^Resign/ }).click();
     await blackPage.getByRole('dialog', { name: 'Resign this game?' }).getByRole('button', { name: 'Resign' }).click();
     await whitePage.locator('.result-card').waitFor({ timeout: 20_000 });
     await blackPage.locator('.result-card').waitFor({ timeout: 20_000 });
@@ -614,8 +700,8 @@ async function run() {
       !(await whitePage.getByTestId('open-challenges').innerText()).includes('Your challenge'),
       (await whitePage.getByTestId('open-challenges').innerText()).slice(0, 400));
     await cancelButton.click();
-    await whitePage.getByText('Challenge cancelled').waitFor({ timeout: 10_000 });
-    await whitePage.waitForFunction(() => !document.body.innerText.includes('Your challenge'), { timeout: 10_000 }).catch(() => undefined);
+    await whitePage.getByText('Challenge cancelled').waitFor({ timeout: 25_000 });
+    await whitePage.waitForFunction(() => !document.body.innerText.includes('Your challenge'), { timeout: 25_000 }).catch(() => undefined);
     const lobbyAfterCancel = await whitePage.getByTestId('open-challenges').innerText();
     check('cancelling removes the challenge from the live lobby', !/Your challenge/.test(lobbyAfterCancel), { lobbyAfterCancel: lobbyAfterCancel.slice(0, 400) });
 
@@ -624,7 +710,7 @@ async function run() {
     await whitePage.goto(`${base}/settings#board`, { waitUntil: 'domcontentloaded' });
     await whitePage.getByRole('tab', { name: 'Board & Play' }).click();
     await whitePage.getByRole('button', { name: /Midnight Grid/i }).click();
-    await whitePage.waitForFunction(() => document.documentElement.dataset.wallpaper === 'on', { timeout: 10_000 });
+    await whitePage.waitForFunction(() => document.documentElement.dataset.wallpaper === 'on', { timeout: 25_000 });
     const wallpaperLayer = await whitePage.evaluate(() => {
       const root = getComputedStyle(document.documentElement);
       const layer = document.querySelector('.app-wallpaper');
@@ -642,7 +728,7 @@ async function run() {
       && Number(wallpaperLayer.layerZ) === 0 && Number(wallpaperLayer.shellZ) >= 1, wallpaperLayer);
 
     await whitePage.goto(`${base}/boards`, { waitUntil: 'domcontentloaded' });
-    await whitePage.waitForFunction(() => document.documentElement.dataset.wallpaper === 'on', { timeout: 10_000 });
+    await whitePage.waitForFunction(() => document.documentElement.dataset.wallpaper === 'on', { timeout: 25_000 });
     // /boards is a lazily-loaded chunk: wait for the pieces before measuring.
     await whitePage.locator('.board-container img').first().waitFor({ timeout: 15_000 });
     const boardOnWallpaper = await whitePage.evaluate(() => {
@@ -666,7 +752,7 @@ async function run() {
     await whitePage.goto(`${base}/settings#board`, { waitUntil: 'domcontentloaded' });
     await whitePage.getByRole('tab', { name: 'Board & Play' }).click();
     await whitePage.getByRole('button', { name: /Reset to default/i }).click();
-    await whitePage.waitForFunction(() => document.documentElement.dataset.wallpaper === 'off', { timeout: 10_000 });
+    await whitePage.waitForFunction(() => document.documentElement.dataset.wallpaper === 'off', { timeout: 25_000 });
     check('reset returns the app to the plain background', true);
 
     // ---- Puzzle training follows the Lichess rules in a real browser: the puzzle

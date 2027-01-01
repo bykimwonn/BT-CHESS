@@ -15,7 +15,14 @@
 
 const STORAGE_KEY = 'rookstone.sounds.v1';
 
-export type SoundName = 'move' | 'capture' | 'check' | 'castle' | 'gameover' | 'puzzleSuccess';
+export type SoundName =
+  | 'move' | 'capture' | 'check' | 'castle' | 'gameover' | 'puzzleSuccess'
+  /** A pawn reaching the last rank: a quick rising pair, never a fanfare. */
+  | 'promotion'
+  /** One tick per second under ten seconds on your own clock. */
+  | 'lowTime'
+  /** Post-game review badges, from the browser engine only. */
+  | 'brilliant' | 'thud';
 export type GameOverTone = 'win' | 'loss' | 'draw';
 
 export function soundsEnabled(): boolean {
@@ -159,6 +166,32 @@ function thock(
   osc.stop(at + duration + 0.02);
 }
 
+function promotionSound(ctx: AudioContext, out: AudioNode, at: number): void {
+  // The piece still lands on wood, then two bright steps say "that changed".
+  moveSound(ctx, out, at, 200, 0.36);
+  note(ctx, out, at + 0.06, { frequency: 659.25, duration: 0.16, gain: 0.1 });
+  note(ctx, out, at + 0.13, { frequency: 987.77, duration: 0.2, gain: 0.09 });
+}
+
+/** A clock ticking under ten seconds: short, quiet, and impossible to ignore. */
+function lowTimeTickSound(ctx: AudioContext, out: AudioNode, at: number): void {
+  note(ctx, out, at, { frequency: 1760, duration: 0.045, gain: 0.055, type: 'square', attack: 0.002 });
+  knock(ctx, out, at, { duration: 0.02, gain: 0.12, frequency: 3000, endFrequency: 2200 });
+}
+
+/** A brilliant move: a soft two-note sparkle, no bell. */
+function brilliantSound(ctx: AudioContext, out: AudioNode, at: number): void {
+  note(ctx, out, at, { frequency: 1046.5, duration: 0.22, gain: 0.085 });
+  note(ctx, out, at + 0.075, { frequency: 1567.98, duration: 0.3, gain: 0.07 });
+  note(ctx, out, at + 0.15, { frequency: 2093, duration: 0.26, gain: 0.045 });
+}
+
+/** A blunder: one low, short thud. Quiet enough to hear in public. */
+function thudSound(ctx: AudioContext, out: AudioNode, at: number): void {
+  thock(ctx, out, at, { pitch: 92, drop: 0.55, duration: 0.16, gain: 0.34, type: 'sine' });
+  knock(ctx, out, at, { duration: 0.06, gain: 0.16, frequency: 420, endFrequency: 260, q: 0.7 });
+}
+
 /** A clean, gently-decaying tone used for pings and win/loss chords. */
 function note(
   ctx: AudioContext, out: AudioNode, at: number,
@@ -251,5 +284,9 @@ export function playSound(name: SoundName, tone: GameOverTone = 'draw'): void {
     case 'castle': castleSound(ctx, out, at); break;
     case 'gameover': gameOverSound(ctx, out, at, tone); break;
     case 'puzzleSuccess': puzzleSuccessSound(ctx, out, at); break;
+    case 'promotion': promotionSound(ctx, out, at); break;
+    case 'lowTime': lowTimeTickSound(ctx, out, at); break;
+    case 'brilliant': brilliantSound(ctx, out, at); break;
+    case 'thud': thudSound(ctx, out, at); break;
   }
 }

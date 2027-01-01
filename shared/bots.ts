@@ -16,6 +16,9 @@
  *    deliberate slip towards the worse end of that list. Every candidate is a
  *    move a real player would consider, which is what "believable mistake"
  *    means; random moves are the thing that makes beginner bots feel fake.
+ * 3. A slip is capped by `slipCeilingCp`. From club level upward the bot errs
+ *    like a player (a tempo, a weak square), never by giving away a piece, and a
+ *    bot that sees mate always plays it.
  *
  * Levels are shown to players, never ratings. Nothing measured here is an Elo
  * estimate yet, and a number invented now would be a lie for years.
@@ -89,25 +92,25 @@ const bot = (
  */
 export const BOTS: readonly BotProfile[] = [
   bot(1, 'Pip', '🐣', 'Just learning the pieces. Pip moves slowly and gives you chances to win material.', 'Beginner', { depth: 1, nodes: 300, multipv: 6, skillLevel: 0 }, 0.05, 0.55),
-  bot(2, 'Nala', '🐨', 'Knows how the pieces move and likes to grab anything left hanging.', 'Beginner', { depth: 2, nodes: 600, multipv: 6, skillLevel: 0 }, 0.08, 0.48),
-  bot(3, 'Tumelo', '🦊', 'Plays quickly and often misses your threats. Good for a first win.', 'Beginner', { depth: 2, nodes: 1_200, multipv: 5, skillLevel: 1 }, 0.12, 0.42),
-  bot(4, 'Sipho', '🐼', 'Trades pieces happily and walks into simple forks now and then.', 'Beginner', { depth: 3, nodes: 2_000, multipv: 5, skillLevel: 2 }, 0.16, 0.36),
-  bot(5, 'Amara', '🦁', 'Takes free material and defends the middle of the board.', 'Learner', { depth: 3, nodes: 3_000, multipv: 5, skillLevel: 3 }, 0.2, 0.32),
-  bot(6, 'Kito', '🐯', 'Punishes obvious mistakes. Watch your back rank.', 'Learner', { depth: 4, nodes: 4_500, multipv: 4, skillLevel: 4 }, 0.25, 0.28),
-  bot(7, 'Zola', '🦓', 'Develops sensibly and looks for short tactics.', 'Club', { depth: 4, nodes: 6_000, multipv: 4, skillLevel: 5 }, 0.3, 0.24),
-  bot(8, 'Rudo', '🐺', 'A steady club player who will not hand you a piece.', 'Club', { depth: 5, nodes: 8_000, multipv: 4, skillLevel: 6 }, 0.35, 0.2),
-  bot(9, 'Chen', '🐲', 'Likes open positions and quick attacks on the king.', 'Club', { depth: 5, nodes: 11_000, multipv: 3, skillLevel: 8 }, 0.4, 0.17),
-  bot(10, 'Farai', '🦅', 'Balances attack and defence and rarely blunders twice.', 'Club', { depth: 6, nodes: 15_000, multipv: 3, skillLevel: 10 }, 0.45, 0.14),
-  bot(11, 'Ines', '🐬', 'Calm and positional. She will squeeze a small edge for a long time.', 'Strong', { depth: 6, nodes: 20_000, multipv: 3, skillLevel: 11 }, 0.5, 0.12),
-  bot(12, 'Kofi', '🦉', 'Solid, patient, and good at endgames. Hard to trick.', 'Strong', { depth: 7, nodes: 26_000, multipv: 3, skillLevel: 12 }, 0.55, 0.1),
-  bot(13, 'Mira', '🐝', 'Finds short tactics quickly and keeps the initiative.', 'Strong', { depth: 8, nodes: 34_000, multipv: 2, skillLevel: 13 }, 0.6, 0.08),
-  bot(14, 'Tariq', '🐎', 'Aggressive with pieces and always looking for a sacrifice.', 'Expert', { depth: 8, nodes: 44_000, multipv: 2, skillLevel: 14 }, 0.66, 0.06),
-  bot(15, 'Lindiwe', '🦌', 'Very accurate. Small mistakes are punished immediately.', 'Expert', { depth: 9, nodes: 56_000, multipv: 2, skillLevel: 15 }, 0.72, 0.05),
-  bot(16, 'Oskar', '🐗', 'A wall in defence and ruthless when he is better.', 'Expert', { depth: 10, nodes: 72_000, multipv: 2, skillLevel: 16 }, 0.78, 0.04),
-  bot(17, 'Sable', '🐆', 'Deep, quick, and almost never gives anything away.', 'Master', { depth: 11, nodes: 92_000, multipv: 2, skillLevel: 17 }, 0.84, 0.03),
-  bot(18, 'Vikram', '🐅', 'Long calculations and precise endgame technique.', 'Master', { depth: 11, nodes: 120_000, multipv: 1, skillLevel: 18 }, 0.9, 0.02),
-  bot(19, 'Noor', '🦂', 'Full strength within a short budget. Expect long defences.', 'Master', { depth: 12, nodes: 160_000, multipv: 1, skillLevel: 19 }, 0.95, 0.01),
-  bot(20, 'Grandmaster Vex', '👑', 'The hardest bot here. Deep search, no gifts, and no second chances.', 'Master', { depth: 13, nodes: 220_000, multipv: 1, skillLevel: 20 }, 1, 0),
+  bot(2, 'Nala', '🐨', 'Knows how the pieces move and likes to grab anything left hanging.', 'Beginner', { depth: 2, nodes: 600, multipv: 6, skillLevel: 0 }, 0.08, 0.45),
+  bot(3, 'Tumelo', '🦊', 'Plays quickly and often misses your threats. Good for a first win.', 'Beginner', { depth: 2, nodes: 1_200, multipv: 5, skillLevel: 1 }, 0.12, 0.34),
+  bot(4, 'Sipho', '🐼', 'Trades pieces happily and walks into simple forks now and then.', 'Beginner', { depth: 3, nodes: 2_000, multipv: 5, skillLevel: 2 }, 0.16, 0.26),
+  bot(5, 'Amara', '🦁', 'Takes free material and defends the middle of the board.', 'Learner', { depth: 3, nodes: 3_000, multipv: 5, skillLevel: 3 }, 0.2, 0.2),
+  bot(6, 'Kito', '🐯', 'Punishes obvious mistakes. Watch your back rank.', 'Learner', { depth: 4, nodes: 6_000, multipv: 5, skillLevel: 4 }, 0.25, 0.15),
+  bot(7, 'Zola', '🦓', 'Develops sensibly and looks for short tactics.', 'Club', { depth: 5, nodes: 9_000, multipv: 4, skillLevel: 5 }, 0.3, 0.11),
+  bot(8, 'Rudo', '🐺', 'A steady club player who will not hand you a piece.', 'Club', { depth: 5, nodes: 13_000, multipv: 4, skillLevel: 6 }, 0.35, 0.085),
+  bot(9, 'Chen', '🐲', 'Likes open positions and quick attacks on the king.', 'Club', { depth: 6, nodes: 17_000, multipv: 3, skillLevel: 8 }, 0.4, 0.065),
+  bot(10, 'Farai', '🦅', 'Balances attack and defence and rarely blunders twice.', 'Club', { depth: 6, nodes: 23_000, multipv: 3, skillLevel: 10 }, 0.45, 0.05),
+  bot(11, 'Ines', '🐬', 'Calm and positional. She will squeeze a small edge for a long time.', 'Strong', { depth: 7, nodes: 30_000, multipv: 3, skillLevel: 11 }, 0.5, 0.04),
+  bot(12, 'Kofi', '🦉', 'Solid, patient, and good at endgames. Hard to trick.', 'Strong', { depth: 7, nodes: 38_000, multipv: 3, skillLevel: 12 }, 0.55, 0.03),
+  bot(13, 'Mira', '🐝', 'Finds short tactics quickly and keeps the initiative.', 'Strong', { depth: 8, nodes: 48_000, multipv: 2, skillLevel: 13 }, 0.6, 0.022),
+  bot(14, 'Tariq', '🐎', 'Aggressive with pieces and always looking for a sacrifice.', 'Expert', { depth: 8, nodes: 60_000, multipv: 2, skillLevel: 14 }, 0.66, 0.016),
+  bot(15, 'Lindiwe', '🦌', 'Very accurate. Small mistakes are punished immediately.', 'Expert', { depth: 9, nodes: 74_000, multipv: 2, skillLevel: 15 }, 0.72, 0.011),
+  bot(16, 'Oskar', '🐗', 'A wall in defence and ruthless when he is better.', 'Expert', { depth: 10, nodes: 92_000, multipv: 2, skillLevel: 16 }, 0.78, 0.007),
+  bot(17, 'Sable', '🐆', 'Deep, quick, and almost never gives anything away.', 'Master', { depth: 11, nodes: 115_000, multipv: 2, skillLevel: 17 }, 0.84, 0.004),
+  bot(18, 'Vikram', '🐅', 'Long calculations and precise endgame technique.', 'Master', { depth: 11, nodes: 145_000, multipv: 1, skillLevel: 18 }, 0.9, 0.002),
+  bot(19, 'Noor', '🦂', 'Full strength within a short budget. Expect long defences.', 'Master', { depth: 12, nodes: 180_000, multipv: 1, skillLevel: 19 }, 0.95, 0.001),
+  bot(20, 'Grandmaster Vex', '👑', 'The hardest bot here. Deep search, no gifts, and no second chances.', 'Master', { depth: 13, nodes: 240_000, multipv: 1, skillLevel: 20 }, 1, 0),
 ];
 
 export type BotState = 'locked' | 'unlocked' | 'crowned';
@@ -246,11 +249,26 @@ export function selectBotMove(
   if (!list.length) return null;
   if (list.length === 1) return list[0].uci;
 
-  // A deliberate mistake stays inside the shortlist: the bot misjudges between
-  // real moves, it does not hallucinate one.
-  const slip = profile.slipChance > 0 && random() < profile.slipChance;
   const ranked = [...list].sort((a, b) => scoreOf(b) - scoreOf(a));
-  const pool = slip && ranked.length > 1 ? ranked.slice(Math.floor(ranked.length / 2)) : ranked;
+  const best = ranked[0];
+
+  // A deliberate mistake stays inside the shortlist: the bot misjudges between
+  // real moves, it does not hallucinate one. Two sanity rules keep that mistake
+  // believable rather than self-destructive:
+  //
+  // - a forced mate is never slipped away from (missing mate-in-one reads as a
+  //   bug, not as humanity);
+  // - a slip may not drop more than `slipCeilingCp`, so a strong bot's "mistake"
+  //   is a slightly inferior move, never a hung queen. The ceiling tightens as
+  //   the level rises, and the pool simply collapses to the best move when
+  //   nothing inside the ceiling remains.
+  const mateAvailable = best.mate !== null && best.mate > 0;
+  const slip = profile.slipChance > 0 && !mateAvailable && random() < profile.slipChance;
+  const ceiling = scoreOf(best) - slipCeilingCp(profile);
+  const eligible = slip ? ranked.filter((entry) => scoreOf(entry) >= ceiling) : ranked;
+  const pool = slip && eligible.length > 1
+    ? eligible.slice(Math.floor(eligible.length / 2))
+    : eligible;
 
   const weights = pool.map((entry) => candidateWeight(entry, profile.sharpness));
   const total = weights.reduce((sum, weight) => sum + weight, 0);
@@ -261,6 +279,19 @@ export function selectBotMove(
     if (roll <= 0) return pool[index].uci;
   }
   return pool[pool.length - 1].uci;
+}
+
+/**
+ * The largest score drop, in centipawns, a bot may take on purpose.
+ *
+ * A beginner may lose a rook and still be "learning"; by club level a mistake is
+ * a pawn or a tempo, and the top of the ladder is meant to be punishing. This is
+ * the cap that stops a mid-level bot from hanging a piece for no reason, which is
+ * the single most common complaint about engine-derived bots.
+ */
+export function slipCeilingCp(profile: BotProfile): number {
+  const t = clamp01((profile.level - 1) / (LAST_BOT_LEVEL - 1));
+  return Math.round(80 + 820 * Math.pow(1 - t, 1.6));
 }
 
 function scoreOf(candidate: BotCandidate): number {

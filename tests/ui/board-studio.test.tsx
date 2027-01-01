@@ -24,9 +24,13 @@ function renderStudio() {
 }
 
 describe('board studio', () => {
-  it('offers five board palettes and six piece sets, each with its licence', () => {
-    expect(BOARD_THEMES.map((theme) => theme.id)).toEqual(['green', 'brown', 'blue', 'midnight', 'wood']);
-    expect(PIECE_THEMES.map((theme) => theme.id)).toEqual(['chesscom', 'merida', 'chessnut', 'celtic', 'meridian', 'staunton']);
+  it('offers every shipped board palette and piece set, each with its licence', () => {
+    // The three project palettes come first because they are the signature look
+    // of each app theme; the classic palettes stay available below them.
+    expect(BOARD_THEMES.map((theme) => theme.id))
+      .toEqual(['pine', 'sage', 'linen', 'green', 'brown', 'blue', 'midnight', 'wood']);
+    expect(PIECE_THEMES.map((theme) => theme.id))
+      .toEqual(['flat', 'chesscom', 'merida', 'chessnut', 'celtic', 'meridian', 'staunton']);
     for (const theme of BOARD_THEMES) {
       expect(theme.light).toMatch(/^#[0-9a-f]{6}$/i);
       expect(theme.dark).toMatch(/^#[0-9a-f]{6}$/i);
@@ -40,6 +44,7 @@ describe('board studio', () => {
   });
 
   it('maps each piece set to its own folder, with the default staying at the root', () => {
+    expect(pieceSrc('flat', 'wK')).toBe('/pieces/flat/wK.svg');
     expect(pieceSrc('chesscom', 'wK')).toBe('/pieces/wK.svg');
     expect(pieceSrc('meridian', 'bQ')).toBe('/pieces/bQ.svg');
     expect(pieceSrc('merida', 'wK')).toBe('/pieces/merida/wK.svg');
@@ -54,8 +59,11 @@ describe('board studio', () => {
     for (const theme of PIECE_THEMES) expect(resolvePieceTheme(theme.id)).toBe(theme.id);
     expect(resolveBoardTheme('forest')).toBe('green');
     expect(resolvePieceTheme('classic')).toBe('chesscom');
-    expect(resolveBoardTheme('neon')).toBe('green');
-    expect(resolvePieceTheme('unknown')).toBe('chesscom');
+    // An unknown id falls back to the shipped defaults: the pine board and the
+    // flat piece set, not to a palette the player never chose.
+    expect(resolveBoardTheme('neon')).toBe('pine');
+    expect(resolvePieceTheme('unknown')).toBe('flat');
+    expect(resolvePieceTheme(undefined)).toBe('flat');
   });
 
   it('applies a chosen palette and piece set to the live board', () => {
@@ -78,7 +86,7 @@ describe('board studio', () => {
     expect(pieceGroup).toBeTruthy();
     const pressed = within(pieceGroup as HTMLElement).getAllByRole('button').filter((button) => button.getAttribute('aria-pressed') === 'true');
     expect(pressed).toHaveLength(1);
-    expect(pressed[0].textContent).toContain('Classic Staunton');
+    expect(pressed[0].textContent).toContain('Flat (default)');
   });
 
   it('uses the selected piece set inside the board component itself', () => {

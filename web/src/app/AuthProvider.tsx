@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { PublicUser } from '@shared/contracts';
 import { api, ApiError } from '../lib/api';
@@ -42,6 +42,15 @@ const AuthContext = createContext<AuthValue | null>(null);
 const SESSION_ATTEMPT_TIMEOUT_MS = 12_000;
 const SESSION_ATTEMPTS = 4;
 const RETRY_DELAYS_MS = [1_200, 2_500, 5_000];
+/**
+ * Once the boot lookup has failed for real — a phone on a bad network — the app
+ * does not fall back to the signed-out shell. That shell is a *claim* about the
+ * player's session, and an unanswered request is not evidence for it: showing
+ * "Sign in" and then swapping the whole page for the dashboard two seconds later
+ * is exactly the layout shift this build set out to remove. These are the quiet
+ * re-attempts while the first answer is still missing.
+ */
+const QUIET_RETRY_DELAYS_MS = [1_500, 3_000, 6_000, 12_000, 20_000];
 
 const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
@@ -70,20 +79,61 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [csrfToken, setCsrfToken] = useState('');
   const [loading, setLoading] = useState(true);
 
+  /** True once a session answer has landed, so later blips never blank the UI. */
+  const settled = useRef(false);
+
   const refresh = useCallback(async () => {
     try {
       const session = await fetchSession();
       setUser(session.user);
       setMfaEnabled(session.mfaEnabled);
       setCsrfToken(session.csrfToken);
+      settled.current = true;
     } catch (error) {
+      // A 401 is the server saying "no session": that is an answer, and it is
+      // answered immediately. Anything else (network, timeout, 5xx) is an
+      // absence of an answer and must never be shown as being signed out.
       if (error instanceof ApiError && error.status === 401) {
         setUser(null); setMfaEnabled(false); setCsrfToken('');
+        settled.current = true;
       } else throw error;
     } finally { setLoading(false); }
   }, []);
 
-  useEffect(() => { void refresh().catch(() => setLoading(false)); }, [refresh]);
+  useEffect(() => {
+    let cancelled = false;
+    let timer = 0;
+    let attempt = 0;
+    const run = async () => {
+      try {
+        await refresh();
+        // Session landed: nothing more to do until the tab wakes up again.
+      } catch {
+        if (cancelled) return;
+        // Still unknown. Keep the app in its loading state and ask again quietly
+        // rather than presenting a signed-out page that is probably wrong.
+        const delay = QUIET_RETRY_DELAYS_MS[Math.min(attempt, QUIET_RETRY_DELAYS_MS.length - 1)];
+        attempt += 1;
+        timer = window.setTimeout(() => void run(), delay);
+      }
+    };
+    void run();
+    // Coming back to a phone that was asleep is the single most likely moment for
+    // the session to be unknown, so re-ask then, and when the network returns.
+    const wake = () => {
+      if (document.visibilityState !== 'visible' || settled.current) return;
+      window.clearTimeout(timer);
+      void run();
+    };
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('online', wake);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', wake);
+      window.removeEventListener('online', wake);
+    };
+  }, [refresh]);
 
   const login = useCallback(async (email: string, password: string, mfaCode?: string) => {
     const session = await api<{ user: PublicUser; csrfToken: string }>('/auth/login', { method: 'POST', body: { email, password, mfaCode } });

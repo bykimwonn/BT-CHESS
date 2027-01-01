@@ -6,12 +6,13 @@ import { api } from '../lib/api';
 import { summarizeMode } from '../lib/platformMode';
 import { useAuth } from './AuthProvider';
 import { useToast } from './ToastProvider';
-import { usePreferences } from './ThemeProvider';
+import { APP_THEMES, usePreferences, type AppThemeOption, type ThemeName } from './ThemeProvider';
 import { Icon } from '../components/Icon';
 import { BrandLogo } from '../components/BrandLogo';
 import { InstallAppButton } from '../components/InstallAppButton';
 import { AppErrorBoundary } from '../components/AppErrorBoundary';
 import { DeviceStatusBar } from '../components/DeviceStatusBar';
+import { SignalBars } from '../components/SignalBars';
 import { prefetchRoute } from '../lib/prefetch';
 import { PlayerSearch } from '../features/match/PlayerSearch';
 import { ChallengeInboxBadge } from '../features/match/IncomingChallenges';
@@ -38,6 +39,13 @@ const NAV_MORE = [
 ];
 
 const BANNER_DISMISSED_KEY = 'rs_status_banner_dismissed';
+
+/** The order the header toggle walks: emerald → slate → light → emerald. */
+const NEXT_THEME: Record<ThemeName, AppThemeOption> = {
+  emerald: APP_THEMES[1],
+  slate: APP_THEMES[2],
+  light: APP_THEMES[0],
+};
 
 /**
  * The compliance line, where compliance is actually being decided: the wallet,
@@ -213,8 +221,13 @@ export function Layout() {
                 anywhere: an invitation only lasts five minutes. */}
             {user && user.role !== 'admin' && <span className="header-search-slot"><PlayerSearch variant="header" /></span>}
             {user?.role !== 'admin' && <ChallengeInboxBadge />}
-            <button className="btn btn-icon btn-ghost" onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
-              <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={19} />
+            {/* Connection trouble is reported here and nowhere else: no banner
+                ever appears over a board. */}
+            <SignalBars />
+            {/* One tap walks the three looks in order; Settings names them. */}
+            <button className="btn btn-icon btn-ghost" onClick={toggleTheme} aria-label={`Switch to ${NEXT_THEME[theme].label} theme`}
+              title={`Look: ${APP_THEMES.find((entry) => entry.id === theme)?.label ?? ''} — tap for ${NEXT_THEME[theme].label}`}>
+              <Icon name={theme === 'light' ? 'moon' : 'sun'} size={19} />
             </button>
             {user?.role !== 'admin' && <Notifications open={notificationsOpen} setOpen={(open) => { setNotificationsOpen(open); if (open) setUserMenu(false); }} />}
             {user ? (

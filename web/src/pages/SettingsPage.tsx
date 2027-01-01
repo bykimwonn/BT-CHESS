@@ -7,7 +7,7 @@ import { ApiError, api, errorMessage } from '../lib/api';
 import { describeUserAgent } from '../lib/deviceLabel';
 import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
-import { BOARD_THEMES, PIECE_THEMES, usePreferences } from '../app/ThemeProvider';
+import { APP_THEMES, BOARD_THEMES, PIECE_THEMES, usePreferences } from '../app/ThemeProvider';
 import { PageHeader } from '../components/PageHeader';
 import { ConfirmDialog } from '../components/Modal';
 import { Icon } from '../components/Icon';
@@ -381,6 +381,13 @@ export function SettingsPage() {
                 <button className="btn btn-primary" onClick={() => void saveProfile()} disabled={busy}>Save profile</button>
                 {!emailVerified && <button className="btn" onClick={() => void sendVerificationEmail()} disabled={busy}>Resend verification email</button>}
               </div>
+              {/* Permanent, not a toast: the player may only check their inbox an
+                  hour later, long after a toast has gone. */}
+              {!emailVerified && (
+                <p className="field-hint spam-note" data-testid="spam-note-verify">
+                  <Icon name="mail" size={14} aria-hidden="true" /> Didn&rsquo;t receive it? Check your Spam or Junk folder.
+                </p>
+              )}
             </div>
           </section>
 
@@ -486,8 +493,25 @@ export function SettingsPage() {
 
       {tab === 'board' && <div className="split" id="board" role="tabpanel" aria-labelledby="settings-tab-board">
         <section className="card"><h2 className="card-title">Appearance</h2><div className="stack">
-          <div className="row-wrap"><button className="btn" aria-pressed={prefs.theme === 'dark'} onClick={() => prefs.setTheme('dark')}><Icon name="moon" size={16} /> Dark</button>
-            <button className="btn" aria-pressed={prefs.theme === 'light'} onClick={() => prefs.setTheme('light')}><Icon name="sun" size={16} /> Light</button></div>
+          <div className="theme-picker" role="radiogroup" aria-label="App theme">
+            {APP_THEMES.map((option) => (
+              <button key={option.id} type="button" className="theme-card" role="radio" aria-checked={prefs.theme === option.id}
+                aria-pressed={prefs.theme === option.id} data-testid={`theme-${option.id}`}
+                onClick={() => prefs.setTheme(option.id)}>
+                <span className={`theme-swatch theme-swatch-${option.id}`} aria-hidden="true">
+                  <span /><span /><span />
+                </span>
+                <span className="theme-card-copy">
+                  <strong>{option.label}</strong>
+                  <span className="tiny muted">{option.note}</span>
+                </span>
+                {prefs.theme === option.id && <Icon name="check" size={16} />}
+              </button>
+            ))}
+          </div>
+          <p className="tiny muted" style={{ margin: 0 }}>
+            Also available from the sun/moon button in the header, which cycles all three.
+          </p>
           <label className="field"><span className="field-label">Board theme</span><select className="select" value={prefs.boardTheme} onChange={(e) => prefs.set('boardTheme', e.target.value as typeof prefs.boardTheme)}>{BOARD_THEMES.map((theme) => <option key={theme.id} value={theme.id}>{theme.label}</option>)}</select></label>
           <label className="field"><span className="field-label">Piece theme</span><select className="select" value={prefs.pieceTheme} onChange={(e) => prefs.set('pieceTheme', e.target.value as typeof prefs.pieceTheme)}>{PIECE_THEMES.map((theme) => <option key={theme.id} value={theme.id}>{theme.label}</option>)}</select></label>
           <Link className="btn btn-sm" to="/boards"><Icon name="board" size={16} /> Open the board studio</Link>

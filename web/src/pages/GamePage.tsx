@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Chess, type Square } from 'chess.js';
-import { api, errorMessage } from '../lib/api';
+import { api, errorMessage, isNetworkError } from '../lib/api';
 import { useAuth } from '../app/AuthProvider';
 import { BerserkPanel } from '../components/BerserkPanel';
 import { usePreferences } from '../app/ThemeProvider';
@@ -23,6 +23,8 @@ import { ReportGame } from '../components/ReportGame';
 import type { CompetitionQuote } from '../components/Competition';
 import { Icon } from '../components/Icon';
 import { ErrorState } from '../components/PageHeader';
+import { SignalBars } from '../components/SignalBars';
+import { BrandLogo } from '../components/BrandLogo';
 
 interface MoveQuality {
   ply: number; san: string; uci: string; bestMove: string | null;
@@ -118,6 +120,61 @@ function PostGameAnalysis({ gameId }: { gameId: string }) {
   );
 }
 
+/** `BLITZ · 3+2`: the one line a phone needs above the board. */
+export function controlHeadline(timeControl: TimeControl | null | undefined): string {
+  if (!timeControl) return '';
+  const minutes = Math.round(timeControl.baseMs / 60_000);
+  const increment = Math.round(timeControl.incrementMs / 1000);
+  const category = timeControl.category.charAt(0).toUpperCase() + timeControl.category.slice(1);
+  return `${category.toUpperCase()} · ${minutes}+${increment}`;
+}
+
+/**
+ * Is a draw claimable *right now*? The server is the authority; this only decides
+ * whether the button is worth showing, so the "Claim draw" item never sits in the
+ * menu as a dead option in a position nobody can claim.
+ */
+export function drawClaimable(snapshot: { initialFen: string; moves: Array<{ uci: string }>; fen: string } | null): boolean {
+  if (!snapshot) return false;
+  try {
+    const chess = new Chess();
+    if (snapshot.initialFen && snapshot.initialFen.includes('/')) chess.load(snapshot.initialFen);
+    for (const move of snapshot.moves) {
+      chess.move({ from: move.uci.slice(0, 2), to: move.uci.slice(2, 4), promotion: move.uci[4] });
+    }
+    const board = chess as unknown as {
+      isThreefoldRepetition?: () => boolean;
+      isDrawByFiftyMoves?: () => boolean;
+      isInsufficientMaterial?: () => boolean;
+    };
+    return Boolean(board.isThreefoldRepetition?.() || board.isDrawByFiftyMoves?.() || board.isInsufficientMaterial?.());
+  } catch { return false; }
+}
+
+/** The SAN of the last confirmed move, or '' before there is one. */
+function lastMoveSan(snapshot: { moves: Array<{ san: string }> } | null): string {
+  return snapshot?.moves[snapshot.moves.length - 1]?.san ?? '';
+}
+
+/** Narrowing helper so the low-time effect reads as a condition, not a cast. */
+function s0(value: number | null | undefined): number | null {
+  return typeof value === 'number' ? value : null;
+}
+
+/** A phone gets the compact chrome; a desktop keeps the roomy board column. */
+function useCoarsePointer(): boolean {
+  const [coarse, setCoarse] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches === true);
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const query = window.matchMedia('(pointer: coarse)');
+    const update = () => setCoarse(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  return coarse;
+}
+
 export function GamePage() {
   const { id = '' } = useParams();
   const [params, setParams] = useSearchParams();
@@ -136,7 +193,16 @@ export function GamePage() {
   // confirmed (or reverted) by the server's snapshot.
   const [optimistic, setOptimistic] = useState<{ fen: string; lastMove: { from: string; to: string } } | null>(null);
   const [soundOn, setSoundOn] = useState(() => soundsEnabled());
+  const [flipped, setFlipped] = useState(false);
+  /** The one sheet the bottom toolbar opens; null when it is closed. */
+  const [sheet, setSheet] = useState<'more' | 'data' | null>(null);
+  const [keyboardMode, setKeyboardMode] = useState(false);
+  const movesRef = useRef<HTMLDivElement | null>(null);
+  const chatRef = useRef<HTMLDivElement | null>(null);
+  const coarsePointer = useCoarsePointer();
   const previousPly = useRef(0);
+  /** Last clock second we ticked, so the low-time cue is one tick per second. */
+  const lastTickSecond = useRef<number | null>(null);
   // Focus telemetry runs only for a player in a live game: a spectator's tab has
   // nothing to do with the result, and a finished game has nothing left to watch.
   const liveGame = !!game.snapshot && game.snapshot.status === 'active' && !game.isSpectator;
@@ -184,8 +250,7 @@ export function GamePage() {
       await game.submitMove(from, to, promotion);
       setOptimistic(null);
     } catch {
-      // Rollback: the server rejected the move. The board snaps back and the
-      // existing error line explains why — a toast on top of it was noise.
+      // Rollback: the server rejected the move. The board snaps back.
       setOptimistic(null);
     }
   }, [game.snapshot?.fen, game.submitMove, toast]);
@@ -198,7 +263,8 @@ export function GamePage() {
     if (moves.length > previousPly.current && previousPly.current > 0) {
       const last = moves[moves.length - 1];
       const san = last?.san ?? '';
-      if (game.snapshot?.inCheck) playSound('check');
+      if (san.includes('=')) playSound('promotion');
+      else if (game.snapshot?.inCheck) playSound('check');
       else if (san.includes('x')) playSound('capture');
       else if (san.startsWith('O-O')) playSound('castle');
       else playSound('move');
@@ -224,6 +290,25 @@ export function GamePage() {
     playSound('gameover', outcome);
     if (outcome === 'win') haptic([12, 40, 18]);
   }, [game.snapshot?.status, game.snapshot?.result, game.viewerColor]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /**
+   * Ten seconds is where a clock stops being a number and starts being a warning.
+   * One quiet tick per second on the clock that is *running*, and only for the
+   * player whose clock it is: a spectator hears nothing.
+   */
+  const myClockMs = game.viewerColor === 'white' ? game.clocks.white
+    : game.viewerColor === 'black' ? game.clocks.black : null;
+  useEffect(() => {
+    if (s0(myClockMs) === null || game.snapshot?.status !== 'active' || !game.isMyTurn) {
+      lastTickSecond.current = null;
+      return;
+    }
+    const seconds = Math.ceil((myClockMs as number) / 1000);
+    if (seconds > 10 || seconds <= 0) { lastTickSecond.current = null; return; }
+    if (lastTickSecond.current === seconds) return;
+    lastTickSecond.current = seconds;
+    playSound('lowTime');
+  }, [myClockMs, game.snapshot?.status, game.isMyTurn]);
 
   const lastMoveFromServer = useMemo(() => {
     if (!game.snapshot) return null;
@@ -312,6 +397,16 @@ export function GamePage() {
   /** Free games rematch in one tap; only a stake needs the terms confirmation. */
   const freeRematch = (s.competition?.stakeCents ?? 0) <= 0;
   const drawOfferedToMe = s.drawOfferBy !== null && s.drawOfferBy !== user?.id;
+  const claimable = s.status === 'active' && !game.isSpectator && drawClaimable(s);
+  const isLive = s.status === 'active';
+  const controlLabel = controlHeadline(s.timeControl);
+  /** The view the player asked for, unless they have not asked. */
+  const boardOrientation = flipped ? (game.orientation === 'white' ? 'black' : 'white') : game.orientation;
+
+  const scrollTo = (target: HTMLDivElement | null) => {
+    target?.scrollIntoView({ behavior: prefs.reducedMotion ? 'auto' : 'smooth', block: 'center' });
+    target?.querySelector<HTMLElement>('button, a, input, textarea')?.focus?.();
+  };
 
   return (
     <div className="container play-screen"
@@ -321,15 +416,38 @@ export function GamePage() {
         {s.white.username} vs {s.black.username}{s.status === 'active' ? '' : ` — ${resultLabel ?? s.status}`}
       </h1>
 
-      {game.error && <div className="alert alert-danger" style={{ marginBottom: '1rem' }}>{game.error}</div>}
-      {s.status === 'active' && !game.connected && <div className="alert alert-warning" style={{ marginBottom: '1rem' }}>Connection interrupted. The game continues on the server; reconnecting restores it.</div>}
+      {/* Nothing here reports a network blip any more: the header's signal bars
+          say it, the board never moves, and the poll loop retries by itself. The
+          only banner left is a fact about the game, not about the connection. */}
       {s.status === 'disputed' && <div className="alert alert-warning" style={{ marginBottom: '1rem' }}>Under review by an administrator.</div>}
+
+      {/* The live-game chrome: brand, what this game is, the control, and the
+          signal bars. It replaces a page header that pushed the board down. */}
+      <div className="game-topbar" data-live={isLive ? 'true' : 'false'}>
+        <BrandLogo size="sm" to="/play" className="game-topbar-brand" />
+        <div className="game-topbar-copy">
+          <strong className="game-topbar-title">{isLive ? 'Live game' : 'Game over'}</strong>
+          <span className="game-topbar-control mono">
+            {controlLabel}
+            {s.competition && s.competition.stakeCents > 0
+              ? ` · ${s.mode === 'real' ? 'Pot' : 'Demo pot'} ${formatCents(s.competition.potCents)}`
+              : ' · Free game'}
+          </span>
+        </div>
+        <SignalBars compact />
+        <button className="btn btn-icon btn-ghost game-topbar-menu" aria-label="Game menu" aria-expanded={sheet === 'more'}
+          onClick={() => setSheet('more')}>
+          <Icon name="dots" size={20} />
+        </button>
+      </div>
 
       <div className="play-grid">
         <div className="play-board-column">
-          <PlayerBar seat={seat(topColor)} color={topColor} clockMs={topColor === 'white' ? game.clocks.white : game.clocks.black}
-            active={s.fen.split(' ')[1] === (topColor === 'white' ? 'w' : 'b')} status={s.status}
-            isViewer={game.viewerColor === topColor} captured={captures[bottomColor]} />
+          <div className="game-seat game-seat-top">
+            <PlayerBar seat={seat(topColor)} color={topColor} clockMs={topColor === 'white' ? game.clocks.white : game.clocks.black}
+              active={s.fen.split(' ')[1] === (topColor === 'white' ? 'w' : 'b')} status={s.status}
+              isViewer={game.viewerColor === topColor} captured={captures[bottomColor]} />
+          </div>
 
           {drawOfferedToMe && (
             <div className="draw-offer" role="alert">
@@ -339,14 +457,17 @@ export function GamePage() {
             </div>
           )}
 
-          <ChessBoard fen={boardFen} orientation={game.orientation} legalMoves={s.legalMoves} lastMove={lastMove}
+          <ChessBoard fen={boardFen} orientation={boardOrientation} legalMoves={s.legalMoves} lastMove={lastMove}
             onMove={canMove ? onMove : undefined}
             disabled={game.isSpectator || replaying || s.status !== 'active' || game.pendingMove}
             premoveColor={canPremove || game.premove ? game.viewerColor ?? undefined : undefined}
             onPremove={canPremove ? game.queuePremove : undefined}
             premove={game.premove}
             onCancelPremove={game.clearPremove}
-            showCaption={false} />
+            lastMoveCaptured={lastMoveSan(s).includes('x')}
+            keyboardMode={keyboardMode}
+            onKeyboardModeChange={setKeyboardMode}
+            showCaption={false} showControls={false} />
 
           {game.premove && (
             <div className="premove-bar" role="status">
@@ -361,21 +482,32 @@ export function GamePage() {
             </div>
           )}
 
-          <PlayerBar seat={seat(bottomColor)} color={bottomColor} clockMs={bottomColor === 'white' ? game.clocks.white : game.clocks.black}
-            active={s.fen.split(' ')[1] === (bottomColor === 'white' ? 'w' : 'b')} status={s.status}
-            isViewer={game.viewerColor === bottomColor} captured={captures[topColor]} />
+          <div className="game-seat game-seat-bottom">
+            <PlayerBar seat={seat(bottomColor)} color={bottomColor} clockMs={bottomColor === 'white' ? game.clocks.white : game.clocks.black}
+              active={s.fen.split(' ')[1] === (bottomColor === 'white' ? 'w' : 'b')} status={s.status}
+              isViewer={game.viewerColor === bottomColor} captured={captures[topColor]} />
+          </div>
 
-          {s.status === 'active' && !game.isSpectator && (
-            <div className="play-controls">
-              <button className="btn btn-sm" onClick={() => void game.offerDraw()} disabled={!!s.drawOfferBy}><Icon name="flag" size={15} /> Draw</button>
-              <button className="btn btn-sm" onClick={() => setConfirm('claim')}>Claim draw</button>
-              {/* Before real play the honest exit is an abort (refunds, no rating);
-                  once moves are on the board only a resignation is allowed. */}
-              {s.moves.length < 2
-                ? <button className="btn btn-sm btn-danger-outline" onClick={() => setConfirm('abort')}><Icon name="close" size={15} /> Abort</button>
-                : <button className="btn btn-sm btn-danger" onClick={() => setConfirm('resign')}>Resign</button>}
-            </div>
-          )}
+          {/* One toolbar, four jobs. Everything else is one tap deeper, so the
+              board keeps every pixel it can on a 390px screen. */}
+          <nav className="game-toolbar" aria-label="Game controls">
+            <button type="button" className="game-tool" onClick={() => setSheet('more')} aria-expanded={sheet === 'more'}>
+              <Icon name="dots" size={20} /><span>More</span>
+            </button>
+            <button type="button" className="game-tool" data-active={drawOfferedToMe ? 'true' : undefined}
+              disabled={s.status !== 'active' || game.isSpectator || (!!s.drawOfferBy && !drawOfferedToMe)}
+              onClick={() => void (drawOfferedToMe
+                ? game.answerDraw(true)
+                : claimable ? setConfirm('claim') : game.offerDraw())}>
+              <Icon name="flag" size={20} /><span>{drawOfferedToMe ? 'Accept draw' : claimable ? 'Claim draw' : 'Draw'}</span>
+            </button>
+            <button type="button" className="game-tool" onClick={() => scrollTo(movesRef.current)}>
+              <Icon name="list" size={20} /><span>Moves</span>
+            </button>
+            <button type="button" className="game-tool" onClick={() => scrollTo(chatRef.current)}>
+              <Icon name="chat" size={20} /><span>Chat</span>
+            </button>
+          </nav>
 
           <BerserkPanel gameId={id} userId={user?.id ?? null} live={s.status === 'active' && !game.isSpectator}
             movesPlayed={s.moves.length} />
@@ -383,23 +515,15 @@ export function GamePage() {
 
         <div className="play-side">
           <div className="play-top play-status-row">
-            {s.competition && s.competition.stakeCents > 0 ? (
+            {s.competition && s.competition.stakeCents > 0 && (
               <span className="stake-badge" title={`${s.mode === 'real' ? 'Real money' : 'Test credits'} · fee ${(s.competition.feeBps / 100).toFixed(1)}%`}>
                 <Icon name="trophy" size={14} />
-                {s.mode === 'real' ? 'Pot' : 'Demo pot'} {formatCents(s.competition.potCents)}
-                {' · '}winner {formatCents(s.competition.payoutCents)}
+                winner {formatCents(s.competition.payoutCents)}
               </span>
-            ) : (
-              <span className="stake-badge free"><Icon name="board" size={14} /> Free game</span>
             )}
             {s.mode === 'test' && s.competition && <span className="pill pill-accent">Test credits</span>}
             {game.isSpectator && <span className="pill pill-accent">Spectating</span>}
             {replaying && <span className="pill pill-accent">Replay · ply {game.replayPly}</span>}
-            {!game.connected && <span className="pill pill-danger">Reconnecting…</span>}
-            <button className="btn btn-sm btn-ghost" aria-pressed={soundOn} title={soundOn ? 'Mute move sounds' : 'Enable move sounds'}
-              onClick={() => { const next = !soundOn; setSoundsEnabled(next); setSoundOn(next); }}>
-              <Icon name={soundOn ? 'bell' : 'bellOff'} size={15} /> {soundOn ? 'Sound on' : 'Sound off'}
-            </button>
           </div>
           {s.status !== 'active' && resultLabel && (
             <section className={`card result-card result-${outcome}`} aria-live="polite" data-testid="result-card" data-outcome={outcome}>
@@ -447,13 +571,72 @@ export function GamePage() {
               </p>
             </section>
           )}
-          <MoveList game={s} replayPly={game.replayPly} setReplayPly={setReplayPly} displayFen={boardFen}
-            lockNotation={stakedGame && s.status === 'active'} />
-          <ChatPanel chat={game.chat} connected={game.connected} isSpectator={game.isSpectator} onChat={game.sendChat} />
+          <div ref={movesRef} className="game-anchor" id="game-moves">
+            <MoveList game={s} replayPly={game.replayPly} setReplayPly={setReplayPly} displayFen={boardFen}
+              lockNotation={stakedGame && s.status === 'active'} />
+          </div>
+          <div ref={chatRef} className="game-anchor" id="game-chat">
+            <ChatPanel chat={game.chat} connected={game.connected} isSpectator={game.isSpectator} onChat={game.sendChat} />
+          </div>
         </div>
       </div>
 
       {s.status !== 'active' && <div style={{ marginTop: '1rem' }}><PostGameAnalysis gameId={id} /></div>}
+
+      {/* The one sheet behind "More". Speaker for sound, never a bell. */}
+      <Modal open={sheet === 'more'} onClose={() => setSheet(null)} title="Game menu" footer={
+        <button className="btn" onClick={() => setSheet(null)}>Close</button>
+      }>
+        <div className="game-menu" role="group" aria-label="Game menu items">
+          <button type="button" className="game-menu-item" onClick={() => setFlipped((value) => !value)}>
+            <Icon name="refresh" size={18} />
+            <span><strong>Flip board</strong><span className="tiny muted">Show it from Black&rsquo;s side</span></span>
+          </button>
+          <button type="button" className="game-menu-item" aria-pressed={soundOn}
+            onClick={() => { const next = !soundOn; setSoundsEnabled(next); setSoundOn(next); }}>
+            <Icon name={soundOn ? 'speaker' : 'speakerOff'} size={18} />
+            <span><strong>{soundOn ? 'Sound on' : 'Sound off'}</strong><span className="tiny muted">Moves, captures, checks, the last ten seconds</span></span>
+          </button>
+          {/* Typing squares is a desktop affordance; a phone gets no control for it
+              here (Settings → Board & Play still offers it for accessibility). */}
+          {!coarsePointer && (
+            <button type="button" className="game-menu-item" aria-pressed={keyboardMode} onClick={() => setKeyboardMode((value) => !value)}>
+              <Icon name="board" size={18} />
+              <span><strong>Keyboard mode</strong><span className="tiny muted">Type moves as e2 → e4</span></span>
+            </button>
+          )}
+          <button type="button" className="game-menu-item" onClick={() => setSheet('data')}>
+            <Icon name="copy" size={18} />
+            <span><strong>Game data</strong><span className="tiny muted">PGN and FEN</span></span>
+          </button>
+          {s.status === 'active' && !game.isSpectator && (
+            s.moves.length < 2 ? (
+              <button type="button" className="game-menu-item game-menu-danger" onClick={() => { setSheet(null); setConfirm('abort'); }}>
+                <Icon name="close" size={18} />
+                <span><strong>Abort game</strong><span className="tiny muted">Before real play: no rating, stakes returned</span></span>
+              </button>
+            ) : (
+              <button type="button" className="game-menu-item game-menu-danger" onClick={() => { setSheet(null); setConfirm('resign'); }}>
+                <Icon name="flag" size={18} />
+                <span><strong>Resign</strong><span className="tiny muted">The opponent wins and the game is rated</span></span>
+              </button>
+            )
+          )}
+        </div>
+      </Modal>
+
+      <Modal open={sheet === 'data'} onClose={() => setSheet(null)} title="Game data" footer={
+        <button className="btn" onClick={() => setSheet(null)}>Close</button>
+      }>
+        <div className="stack" style={{ gap: '.6rem' }}>
+          <label className="field"><span className="field-label">PGN</span>
+            <textarea className="textarea pgn-box mono small" readOnly aria-label="Portable Game Notation" value={s.pgn || '(no moves yet)'} />
+          </label>
+          <label className="field"><span className="field-label">FEN</span>
+            <input className="input mono small" readOnly aria-label="Forsyth–Edwards Notation" value={boardFen} />
+          </label>
+        </div>
+      </Modal>
 
       <Modal open={rematchOpen} onClose={() => setRematchOpen(false)} title="Rematch" footer={<>
         <button className="btn" onClick={() => setRematchOpen(false)}>Cancel</button>
@@ -490,13 +673,20 @@ export function GamePage() {
 
       <ConfirmDialog open={confirm === 'abort'} onClose={() => setConfirm(null)} onConfirm={async () => {
         try { await game.abort(); toast.success('Game aborted', 'No rating changed and any stake went back to both players.'); }
-        catch { /* game.error already explains why */ }
+        catch (error) { toast.error('Could not abort', errorMessage(error)); }
         setConfirm(null);
       }}
         title="Abort this game?" message="Use this before real play starts. Nothing is rated and both stakes are returned in full; the game is recorded as void." confirmLabel="Abort game" danger />
-      <ConfirmDialog open={confirm === 'resign'} onClose={() => setConfirm(null)} onConfirm={async () => { await game.resign(); setConfirm(null); }}
+      <ConfirmDialog open={confirm === 'resign'} onClose={() => setConfirm(null)} onConfirm={async () => {
+        try { await game.resign(); } catch (error) { toast.error('Could not resign', errorMessage(error)); }
+        setConfirm(null);
+      }}
         title="Resign this game?" message="The result is final and the opponent wins." confirmLabel="Resign" danger />
-      <ConfirmDialog open={confirm === 'claim'} onClose={() => setConfirm(null)} onConfirm={async () => { await game.claimDraw(); setConfirm(null); }}
+      <ConfirmDialog open={confirm === 'claim'} onClose={() => setConfirm(null)} onConfirm={async () => {
+        try { await game.claimDraw(); await game.refresh().catch(() => undefined); }
+        catch (error) { toast.error('Could not claim a draw', errorMessage(error)); }
+        setConfirm(null);
+      }}
         title="Claim a draw?" message="We check the position is a genuine threefold repetition or a fifty-move draw before ending the game." confirmLabel="Claim draw" />
     </div>
   );

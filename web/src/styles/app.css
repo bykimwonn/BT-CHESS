@@ -1,5 +1,13 @@
 /* UniChess design system — original dark/light theme, no external fonts. */
-:root {
+/*
+ * Three app looks, one design system.
+ *
+ * `:root` is Emerald & Gold, so a page that paints before the stored preference
+ * is applied never flashes the wrong palette. `slate` and `light` restate the
+ * same variable names; nothing else in the stylesheet knows which one is live.
+ */
+:root,
+html[data-theme='emerald'] {
   color-scheme: dark;
   --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   /* System sans, bold and tight: a game interface, not a magazine. Nothing is
@@ -7,84 +15,144 @@
   --font-display: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --tracking-display: -.025em;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  /* UniChess palette: midnight indigo surfaces, electric royal blue for
-     interaction, warm amber-gold for money and reward, sunset coral for
-     attention. `--accent-text` and `--gold-text` are the readable variants of
-     the fills; the fills themselves are too dark to set 13px text on. */
-  --bg: #080a18;
-  --bg-2: #0c0f22;
-  --surface: #12152f;
-  --surface-2: #191d3c;
-  --surface-3: #232848;
-  --border: #2c3263;
-  --border-strong: #414a8c;
-  --text: #f2f4ff;
-  --text-soft: #b9c0e4;
-  --text-muted: #8b93bf;
-  --accent: #2563eb;
-  --accent-strong: #3b82f6;
-  --accent-contrast: #ffffff;
-  --accent-text: #8fb6ff;
-  --gold: #f59e0b;
-  --gold-strong: #fbbf24;
-  --gold-contrast: #1c1204;
-  --gold-text: #fbbf24;
-  --teal: #38bdf8;
-  --teal-contrast: #04121f;
-  --danger: #f43f5e;
-  --danger-soft: #3b1220;
-  --danger-text: #ff9db0;
-  --success: #34d399;
-  --success-soft: #0c3b2c;
-  --warning: #fbbf24;
-  --info: #8fb6ff;
-  --shadow: 0 18px 50px rgba(3, 5, 18, .55);
-  --shadow-soft: 0 6px 22px rgba(3, 5, 18, .35);
+  /* Deep emerald and champagne gold. Gold is reserved for the one thing in a
+     game that is always true — whose clock is running — and for money. */
+  --bg: #081512;
+  --bg-2: #0A1A16;
+  --surface: #10241F;
+  --surface-2: #142C26;
+  --surface-3: #1A3830;
+  --border: #1E3A33;
+  --border-strong: #2C5348;
+  --text: #F1F5F0;
+  --text-soft: #C3D3CB;
+  --text-muted: #8FA79C;
+  --accent: #2F7A5E;
+  --accent-strong: #3E9A78;
+  --accent-contrast: #FFFFFF;
+  --accent-text: #7FD3B0;
+  --gold: #D4AF37;
+  --gold-strong: #E5C55B;
+  --gold-contrast: #16200C;
+  --gold-text: #E3C55E;
+  --teal: #6FCBB4;
+  --teal-contrast: #04140F;
+  --danger: #E4695F;
+  --danger-soft: #331715;
+  --danger-text: #F2A29B;
+  --success: #54C08A;
+  --success-soft: #10301F;
+  --warning: #D9A63C;
+  --info: #7FD3B0;
+  --shadow: 0 18px 50px rgba(2, 10, 8, .6);
+  --shadow-soft: 0 6px 22px rgba(2, 10, 8, .4);
   --radius-sm: 8px;
   --radius: 14px;
   --radius-lg: 22px;
-  --focus: 0 0 0 3px rgba(37, 99, 235, .55);
-  --board-light: #e8dcc2;
-  --board-dark: #7a9b8e;
-  --board-light-alt: #d7dee7;
-  --board-dark-alt: #536a91;
-  --board-light-warm: #f0dfbd;
-  --board-dark-warm: #a97852;
+  --focus: 0 0 0 3px rgba(127, 211, 176, .5);
+  --board-light: #EAE5D5;
+  --board-dark: #3D6B57;
+  --board-light-alt: #DFE6DA;
+  --board-dark-alt: #4A6B62;
+  --board-light-warm: #EFE6D2;
+  --board-dark-warm: #7A5D42;
+  /* Two very low-opacity washes behind the whole app. No neon: they exist to
+     stop a large dark page reading as a flat black rectangle. */
+  --glow-a: rgba(47, 122, 94, .16);
+  --glow-b: rgba(212, 175, 55, .07);
+  --active-clock-bg: #D4AF37;
+  --active-clock-text: #16200C;
   --header-height: 70px;
+}
+
+html[data-theme='slate'] {
+  color-scheme: dark;
+  --bg: #12161D;
+  --bg-2: #161B23;
+  --surface: #1B212B;
+  --surface-2: #1F2631;
+  --surface-3: #263040;
+  --border: #2A3240;
+  --border-strong: #3A465A;
+  --text: #EEF1F5;
+  --text-soft: #C0C8D4;
+  --text-muted: #8B96A6;
+  --accent: #4C7FB8;
+  --accent-strong: #5F96D2;
+  --accent-contrast: #FFFFFF;
+  --accent-text: #9CC0E8;
+  --gold: #C9A96A;
+  --gold-strong: #DCC08A;
+  --gold-contrast: #1A1509;
+  --gold-text: #DCC08A;
+  --teal: #7FC3B6;
+  --teal-contrast: #061614;
+  --danger: #DB7362;
+  --danger-soft: #2E1A18;
+  --danger-text: #EDA79C;
+  --success: #6FBF8E;
+  --success-soft: #16281D;
+  --warning: #CFA75A;
+  --info: #9CC0E8;
+  --shadow: 0 18px 46px rgba(6, 9, 14, .55);
+  --shadow-soft: 0 6px 20px rgba(6, 9, 14, .38);
+  --focus: 0 0 0 3px rgba(156, 192, 232, .45);
+  --board-light: #EEEED2;
+  --board-dark: #769656;
+  --board-light-alt: #E2E6E8;
+  --board-dark-alt: #62788C;
+  --board-light-warm: #F0DFBD;
+  --board-dark-warm: #A97852;
+  --glow-a: rgba(76, 127, 184, .12);
+  --glow-b: rgba(201, 169, 106, .05);
+  --active-clock-bg: #C9A96A;
+  --active-clock-text: #1A1509;
+  --hairline: rgba(148, 163, 184, .14);
 }
 
 html[data-theme='light'] {
   color-scheme: light;
-  --bg: #f4f6fd;
-  --bg-2: #eaeefb;
-  --surface: #ffffff;
-  --surface-2: #eef2fc;
-  --surface-3: #dfe6f7;
-  --border: #ccd6ea;
-  --border-strong: #a5b4d8;
-  --text: #0f1734;
-  --text-soft: #37426a;
-  --text-muted: #5b678d;
-  --accent: #2563eb;
-  --accent-strong: #1d4ed8;
-  --accent-contrast: #ffffff;
-  --accent-text: #1d4ed8;
-  --gold: #b45309;
-  --gold-strong: #92400e;
-  --gold-contrast: #fffaf0;
-  --gold-text: #b45309;
-  --teal: #0369a1;
-  --teal-contrast: #ffffff;
-  --danger: #be123c;
-  --danger-soft: #fde7ec;
-  --danger-text: #9f1239;
-  --success: #15803d;
-  --success-soft: #dcf7e6;
-  --warning: #a16207;
-  --info: #1d4ed8;
-  --shadow: 0 18px 45px rgba(15, 23, 52, .14);
-  --shadow-soft: 0 6px 18px rgba(15, 23, 52, .09);
-  --focus: 0 0 0 3px rgba(37, 99, 235, .3);
+  --bg: #F5F6F4;
+  --bg-2: #EFF1EE;
+  --surface: #FFFFFF;
+  --surface-2: #F2F4F1;
+  --surface-3: #E7EAE5;
+  --border: #E3E6E2;
+  --border-strong: #C9CFC7;
+  --text: #12211C;
+  --text-soft: #3B4A44;
+  --text-muted: #61706A;
+  --accent: #145A43;
+  --accent-strong: #0F4A37;
+  --accent-contrast: #FFFFFF;
+  --accent-text: #145A43;
+  --gold: #9A7B22;
+  --gold-strong: #7E6418;
+  --gold-contrast: #FFFDF3;
+  --gold-text: #7E6418;
+  --teal: #0E6B5A;
+  --teal-contrast: #FFFFFF;
+  --danger: #B3372F;
+  --danger-soft: #FBECEA;
+  --danger-text: #8F2B25;
+  --success: #1F7A4D;
+  --success-soft: #E4F5EA;
+  --warning: #8A6108;
+  --info: #145A43;
+  --shadow: 0 18px 44px rgba(18, 33, 28, .12);
+  --shadow-soft: 0 6px 18px rgba(18, 33, 28, .08);
+  --focus: 0 0 0 3px rgba(20, 90, 67, .28);
+  --board-light: #F0E6D6;
+  --board-dark: #A97D56;
+  --board-light-alt: #E9EDEA;
+  --board-dark-alt: #6F8A9A;
+  --board-light-warm: #F3E3C9;
+  --board-dark-warm: #8A5F3E;
+  --glow-a: rgba(20, 90, 67, .06);
+  --glow-b: rgba(154, 123, 34, .05);
+  --active-clock-bg: #145A43;
+  --active-clock-text: #FFFFFF;
+  --hairline: rgba(20, 90, 67, .14);
 }
 
 * { box-sizing: border-box; }
@@ -95,8 +163,8 @@ body {
   min-height: 100vh;
   overflow-x: hidden;
   background:
-    radial-gradient(1100px 600px at 85% -10%, rgba(37, 99, 235, .09), transparent 60%),
-    radial-gradient(900px 500px at 0% 0%, rgba(245, 158, 11, .08), transparent 55%),
+    radial-gradient(1100px 600px at 85% -10%, var(--glow-a), transparent 60%),
+    radial-gradient(900px 500px at 0% 0%, var(--glow-b), transparent 55%),
     var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
@@ -166,8 +234,7 @@ p { margin: 0 0 1rem; }
 /* ------------------------------------------------------------- layout */
 /* Elevation instead of border-on-border: hairline rules keep nested surfaces
    readable without the box-inside-a-box look. */
-:root { --hairline: rgba(148, 163, 255, .12); }
-html[data-theme='light'] { --hairline: rgba(37, 99, 235, .14); }
+:root { --hairline: rgba(148, 163, 184, .12); }
 .app-shell { min-height: 100vh; display: flex; flex-direction: column; }
 .site-header {
   position: sticky; top: 0; z-index: 60; min-height: var(--header-height);
@@ -183,7 +250,7 @@ html[data-theme='light'] { --hairline: rgba(37, 99, 235, .14); }
   background: linear-gradient(145deg, #3b82f6, #2563eb 48%, #f59e0b); color: #fff;
   box-shadow: 0 6px 18px rgba(9, 12, 32, .35);
 }
-html[data-theme='light'] .brand-mark { box-shadow: 0 6px 16px rgba(15, 23, 52, .16); }
+html[data-theme='light'] .brand-mark { box-shadow: 0 6px 16px rgba(18, 33, 28, .16); }
 .brand-text { display: flex; flex-direction: column; line-height: 1.05; min-width: 0; }
 .brand-text strong { font-size: 1.06rem; letter-spacing: -.03em; }
 .brand-text strong::first-letter { letter-spacing: -.03em; }

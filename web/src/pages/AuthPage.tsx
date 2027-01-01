@@ -10,6 +10,22 @@ import { GoogleSignInButton } from '../components/GoogleSignInButton';
 import { browserTimeZone, countryOptions } from '@shared/countries';
 import { landingPath } from '../lib/safeNext';
 
+/**
+ * The one sentence that turns a missing email into an action. It is a permanent
+ * inline note, not a toast, because a toast is gone before the player checks
+ * their inbox.
+ */
+const SPAM_NOTE = "Didn't receive it? Check your Spam or Junk folder.";
+
+/** A phone returning from Google's redirect flow lands on `/auth?google=…`. */
+const GOOGLE_RESULT = {
+  ok: '1',
+  failed: 'failed',
+} as const;
+
+/** Modes whose submit sends an email somebody might have to go looking for. */
+const SENDS_MAIL = new Set<Mode>(['register', 'forgot', 'verify', 'mfa-reset']);
+
 type Mode = 'login' | 'register' | 'forgot' | 'reset' | 'verify' | 'mfa-reset';
 
 /** The server marks a display-name clash with `{ field: 'displayName' }`. */
@@ -57,6 +73,10 @@ export function AuthPage() {
   // `disabled={busy}` needs a render to land; a ref blocks a second Enter first.
   const submittingRef = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
+  /** Some notices are good news (a link was sent) and some are not (Google did
+      not complete). The tone follows the message, never the other way round. */
+  const [noticeTone, setNoticeTone] = useState<'success' | 'warning'>('success');
+  const { user } = useAuth();
   const [devToken, setDevToken] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const { login, register, googleSignIn } = useAuth();
@@ -94,6 +114,27 @@ export function AuthPage() {
       .catch((error) => setNotice(errorMessage(error)))
       .finally(() => setBusy(false));
   }, [mode, token]);
+
+  /**
+   * Google's redirect mode comes back to `/auth?google=1` with the session
+   * already set by the server (or `?google=failed` with nothing set). Both
+   * outcomes are answered here: continue into the app, or say plainly that it did
+   * not work and leave the password form right there.
+   */
+  const googleResult = params.get('google');
+  useEffect(() => {
+    if (!googleResult) return;
+    if (googleResult === GOOGLE_RESULT.failed) {
+      toast.error('Google sign-in did not complete', 'Please try again, or sign in with your email and password.');
+      setNoticeTone('warning');
+      setNotice('Google sign-in did not complete. You can try again or use your email and password below.');
+      return;
+    }
+    if (!user) return;
+    if (user.needsUsername) { navigate('/choose-username', { replace: true }); return; }
+    toast.success('Signed in with Google', 'Your secure session is active.');
+    navigate(landingPath(next, user), { replace: true });
+  }, [googleResult, user, next]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -353,7 +394,15 @@ export function AuthPage() {
               {fieldErrors.acceptTerms && <span className="field-error" role="alert">{fieldErrors.acceptTerms}</span>}
             </>
           )}
-          {notice && <div className="alert alert-success">{notice}</div>}
+          {/* The permanent note: it sits under every form that sends mail, not
+              only in a toast that has already disappeared by the time the player
+              opens their inbox. */}
+          {SENDS_MAIL.has(mode) && (
+            <p className="field-hint spam-note" data-testid="spam-note">
+              <Icon name="mail" size={14} aria-hidden="true" /> {SPAM_NOTE}
+            </p>
+          )}
+          {notice && <div className={`alert alert-${noticeTone}`} data-testid="auth-notice" role="status">{notice}</div>}
           {devToken && (
             <div className="alert alert-warning">
               <strong>Local development token.</strong> Email delivery is not configured, so no message was sent. This token is shown only in development:

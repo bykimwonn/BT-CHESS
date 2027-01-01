@@ -1,0 +1,203 @@
+/* ============================================================================
+   Live-game chrome, connection signal, themes and review badges.
+
+   Kept apart from `app.css` on purpose: that file is the long-standing design
+   system with its own cascade rules, and this sheet is the 2027 game-first
+   layer — the parts that exist so a phone can spend its pixels on the board.
+   Imported after `app.css`, so anything here wins without !important.
+   ========================================================================== */
+
+/* --------------------------------------------------------------- themes --- */
+.theme-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: .5rem; }
+.theme-card {
+  display: flex; align-items: center; gap: .6rem; text-align: left; min-width: 0;
+  padding: .55rem .6rem; border-radius: 12px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+}
+.theme-card:hover { border-color: var(--border-strong); }
+.theme-card[aria-pressed='true'], .theme-card[aria-checked='true'] {
+  border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent);
+}
+.theme-card-copy { display: flex; flex-direction: column; gap: .05rem; min-width: 0; }
+.theme-card-copy strong { font-size: .9rem; }
+.theme-swatch {
+  flex: 0 0 auto; width: 40px; height: 30px; border-radius: 8px; overflow: hidden;
+  display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; border: 1px solid var(--hairline);
+}
+.theme-swatch span { display: block; }
+/* Each swatch is the actual palette: two board squares, one surface, one accent. */
+.theme-swatch-emerald span:nth-child(1) { background: #3D6B57; }
+.theme-swatch-emerald span:nth-child(2) { background: #EAE5D5; }
+.theme-swatch-emerald span:nth-child(3) { background: #10241F; }
+.theme-swatch-emerald span:nth-child(4) { background: #D4AF37; }
+.theme-swatch-slate span:nth-child(1) { background: #769656; }
+.theme-swatch-slate span:nth-child(2) { background: #EEEED2; }
+.theme-swatch-slate span:nth-child(3) { background: #1B212B; }
+.theme-swatch-slate span:nth-child(4) { background: #5F96D2; }
+.theme-swatch-light span:nth-child(1) { background: #A97D56; }
+.theme-swatch-light span:nth-child(2) { background: #F0E6D6; }
+.theme-swatch-light span:nth-child(3) { background: #FFFFFF; }
+.theme-swatch-light span:nth-child(4) { background: #145A43; }
+
+/* --------------------------------------------------- connection signal --- */
+.signal { position: relative; display: inline-flex; }
+.signal-button {
+  display: inline-flex; align-items: center; gap: .35rem; padding: .3rem .4rem;
+  border: 1px solid transparent; border-radius: 9px; background: transparent;
+  color: var(--text-muted); cursor: pointer;
+}
+.signal-button:hover { background: var(--surface-2); border-color: var(--border); color: var(--text); }
+.signal-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; }
+.signal-bar {
+  width: 3px; border-radius: 1px; background: color-mix(in srgb, var(--text-muted) 40%, transparent);
+  transition: background-color 220ms ease, opacity 220ms ease;
+}
+.signal-button[data-quality='good'] .signal-bar.on { background: var(--success); }
+.signal-button[data-quality='slow'] .signal-bar.on { background: var(--warning); }
+.signal-button[data-quality='weak'] .signal-bar.on { background: var(--danger); }
+.signal-button[data-quality='offline'] .signal-bar { background: color-mix(in srgb, var(--text-muted) 55%, transparent); }
+.signal-label { font-size: .7rem; font-weight: 700; letter-spacing: .02em; }
+.signal-compact .signal-label { display: none; }
+.signal-popover {
+  position: absolute; right: 0; top: calc(100% + .4rem); z-index: 70; width: min(260px, 82vw);
+  padding: .55rem .65rem; border-radius: 12px; border: 1px solid var(--border);
+  background: var(--surface); box-shadow: var(--shadow);
+}
+.signal-popover strong { font-size: .85rem; }
+
+/* ------------------------------------------------------- game top bar --- */
+.game-topbar {
+  display: flex; align-items: center; gap: .55rem; min-height: 46px;
+  padding: .25rem .1rem .45rem; margin-bottom: .35rem; min-width: 0;
+}
+.game-topbar-brand { flex: 0 0 auto; }
+.game-topbar-copy { display: flex; flex-direction: column; gap: 0; min-width: 0; flex: 1 1 auto; }
+.game-topbar-title { font-size: .92rem; font-weight: 750; letter-spacing: -.01em; }
+.game-topbar-control {
+  font-size: .66rem; font-weight: 700; letter-spacing: .06em; color: var(--text-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.game-topbar .signal { flex: 0 0 auto; }
+.game-topbar-menu { flex: 0 0 auto; }
+
+/* The two name plates sit flush against the board: no gap, no rounded edge
+   between a clock and the squares it is counting down for. */
+.game-seat { min-width: 0; }
+.game-screen .game-seat .player-bar,
+.play-screen .game-seat .player-bar {
+  border-radius: 10px 10px 0 0; border-bottom: 0;
+}
+.play-screen .game-seat-bottom .player-bar { border-radius: 0 0 10px 10px; border-bottom: 1px solid var(--border); border-top: 0; }
+.play-screen .game-seat-bottom { margin-top: 0; }
+
+/* The clock that is running is the one thing a glance must find. */
+.player-bar.active .clock.active,
+.clock.active {
+  background: var(--active-clock-bg); color: var(--active-clock-text);
+  border-color: var(--active-clock-bg); box-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
+.player-bar .clock.low { border-color: var(--danger); color: var(--danger); background: var(--surface-2); }
+.player-bar.active .clock.active.low { background: var(--danger); color: #fff; border-color: var(--danger); }
+
+/* ---------------------------------------------------------- toolbar --- */
+.game-toolbar {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem;
+  margin-top: .45rem; padding: .3rem; border-radius: 12px;
+  border: 1px solid var(--border); background: var(--surface);
+}
+.game-tool {
+  display: flex; flex-direction: column; align-items: center; gap: .1rem;
+  padding: .4rem .2rem; border: 0; border-radius: 9px; background: transparent;
+  color: var(--text-soft); font-size: .68rem; font-weight: 700; letter-spacing: .02em;
+  min-width: 0;
+}
+.game-tool:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.game-tool[data-active='true'] { background: color-mix(in srgb, var(--accent) 18%, var(--surface-2)); color: var(--text); }
+.game-tool span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+
+/* ------------------------------------------------------ the More sheet --- */
+.game-menu { display: grid; gap: .35rem; }
+.game-menu-item {
+  display: flex; align-items: center; gap: .65rem; text-align: left; width: 100%;
+  padding: .55rem .6rem; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface-2); color: var(--text); cursor: pointer;
+}
+.game-menu-item > span { display: flex; flex-direction: column; gap: .05rem; min-width: 0; }
+.game-menu-item:hover { border-color: var(--border-strong); }
+.game-menu-item[aria-pressed='true'] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.game-menu-danger { color: var(--danger-text); border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
+.game-anchor { scroll-margin-top: calc(var(--header-height) + .5rem); }
+
+/* -------------------------------------------------------- board badges --- */
+.board-frame { position: relative; }
+.board-badges { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.board-badge {
+  position: absolute; display: grid; place-items: center;
+  width: 17px; height: 17px; border-radius: 999px;
+  font-size: 9px; font-weight: 900; line-height: 1;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  border: 1px solid currentColor;
+  transform: translate(-2px, 1px);
+  animation: badge-in 240ms ease-out both;
+}
+.board-badge[data-tone='!!'] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--gold) 40%, transparent);
+  animation: badge-in 240ms ease-out both, badge-sparkle 1.4s ease-out 2 both;
+}
+@keyframes badge-in { from { opacity: 0; transform: translate(-2px, 1px) scale(.6); } to { opacity: 1; transform: translate(-2px, 1px) scale(1); } }
+@keyframes badge-sparkle {
+  0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--gold) 32%, transparent); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--gold) 62%, transparent); }
+}
+
+/* --------------------------------------------------------- animations --- */
+/* Transform and opacity only: no blur, no filter, no canvas. That is the whole
+   budget a low-end Android has for a chess move. */
+@keyframes capture-pop {
+  0% { transform: scale(.86); opacity: .75; }
+  60% { transform: scale(1.04); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+@keyframes check-pulse {
+  0% { box-shadow: inset 0 0 0 2px rgba(255, 92, 92, 0), 0 0 0 rgba(255, 60, 60, 0); }
+  35% { box-shadow: inset 0 0 0 3px rgba(255, 92, 92, .95), 0 0 14px rgba(255, 60, 60, .38); }
+  100% { box-shadow: inset 0 0 0 2px rgba(255, 92, 92, .1), 0 0 0 rgba(255, 60, 60, 0); }
+}
+html[data-theme='light'] .clock.active,
+html[data-theme='slate'] .clock.active { box-shadow: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .board-badge, .board-badge[data-tone='!!'] { animation: none; }
+  .signal-bar { transition: none; }
+}
+
+/* ----------------------------------------------------------- phone ---- */
+@media (max-width: 640px) {
+  /* A live game owns the phone: one slim bar instead of the site header, so the
+     board starts where the page starts. The dock is already hidden in a game. */
+  .app-shell[data-in-game='true'] .site-header { display: none; }
+  .app-shell[data-in-game='true'] .site-main { padding-top: .5rem; }
+  /* The board runs edge to edge; the name plates and toolbar follow it. */
+  .play-screen { padding-inline: .6rem; }
+  .play-screen .board-shell,
+  .play-screen .board-frame { margin-inline: -.6rem; }
+  .play-screen .game-seat-top .player-bar { border-radius: 0; border-inline: 0; border-top: 0; }
+  .play-screen .game-seat-bottom .player-bar { border-radius: 0; border-inline: 0; }
+  .game-topbar { gap: .4rem; }
+  .game-toolbar { margin-inline: 0; }
+  .game-tool span { font-size: .64rem; }
+  /* Nothing in the game chrome may push the page sideways. */
+  .play-screen .play-grid,
+  .play-screen .play-board-column { min-width: 0; }
+  .board-shell, .board-container { max-width: 100%; }
+}
+
+/* ------------------------------------------------------- plain-English notes */
+.spam-note {
+  display: inline-flex; align-items: center; gap: .35rem;
+  margin: .1rem 0 0; padding: .3rem .5rem; border-radius: 8px;
+  background: var(--surface-2); border: 1px dashed var(--border-strong);
+  color: var(--text-soft); font-size: .78rem;
+}
+.field-hint.spam-note { color: var(--text-soft); }

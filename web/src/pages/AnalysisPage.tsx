@@ -6,6 +6,7 @@ import { ChessBoard } from '../features/chess/ChessBoard';
 import { EnginePanel, type EngineResultView } from '../features/engine/EnginePanel';
 import { BOARD_THEMES, PIECE_THEMES, usePreferences } from '../app/ThemeProvider';
 import { apiUrl, errorMessage } from '../lib/api';
+import { playSound } from '../lib/sounds';
 import { useToast } from '../app/ToastProvider';
 import { BoardToolbar } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
@@ -17,6 +18,12 @@ import {
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const MISTAKE_VERDICTS = new Set(['inaccuracy', 'mistake', 'blunder']);
+/**
+ * Which verdicts earn a badge on the square the move landed on. The quiet middle
+ * grades (excellent, good) deliberately earn none: a board covered in ticks is
+ * noise, and the review list below already carries the full detail.
+ */
+const BADGE_VERDICTS = new Set(['brilliant', 'great', 'best', 'inaccuracy', 'mistake', 'blunder']);
 
 interface HistoryEntry extends EngineResultView { at: string; ply: number }
 
@@ -174,6 +181,30 @@ export function AnalysisPage() {
     [history, moves, full.sans, whiteStarts, balanceAt],
   );
   const verdictByPly = useMemo(() => new Map(report.moves.map((move) => [move.ply, move])), [report.moves]);
+
+  /**
+   * The badge for the move being shown. Only one at a time, on the square the
+   * piece actually landed on: stepping through a review should feel like reading
+   * a game, not like looking at a decorated board.
+   */
+  const reviewedMove = replayPly > 0 ? verdictByPly.get(replayPly) : undefined;
+  const badges = useMemo(() => {
+    if (!reviewedMove || !BADGE_VERDICTS.has(reviewedMove.verdict)) return undefined;
+    const uci = moves[replayPly - 1];
+    if (!uci || uci.length < 4) return undefined;
+    const meta = VERDICT_META[reviewedMove.verdict];
+    return { [uci.slice(2, 4)]: { symbol: meta.symbol, tone: meta.tone, label: meta.label } };
+  }, [reviewedMove, moves, replayPly]);
+
+  // Two cues only: a bright one for a brilliant move, a low one for a blunder.
+  // Every other grade is silent — a review you scroll through should not talk.
+  const announcedPly = useRef(0);
+  useEffect(() => {
+    if (!reviewedMove || reviewedMove.ply === announcedPly.current) return;
+    announcedPly.current = reviewedMove.ply;
+    if (reviewedMove.verdict === 'brilliant') playSound('brilliant');
+    else if (reviewedMove.verdict === 'blunder') playSound('thud');
+  }, [reviewedMove]);
 
   /**
    * "Rate whole game" walks every position and lets the engine evaluate each one,
@@ -363,7 +394,7 @@ export function AnalysisPage() {
           <ChessBoard className="analysis-board-board" showCaption={false} fen={current.fen} legalMoves={legalMoves} lastMove={lastMove}
             orientation={flipped ? 'black' : 'white'} onMove={retry ? onRetryMove : onMove}
             onIllegal={(message) => (retry ? setRetry({ ...retry, feedback: message }) : toast.info('Illegal move', message))}
-            arrows={arrows} allowArrows />
+            arrows={arrows} allowArrows badges={badges} />
           <div className="analysis-controls" role="group" aria-label="Analysis replay controls">
             <button className="btn btn-icon btn-sm" onClick={() => goToPly(0)} aria-label="Start" title="Start"><Icon name="first" size={16} /></button>
             <button className="btn btn-icon btn-sm" onClick={() => goToPly(replayPly - 1)} aria-label="Previous" title="Previous (←)"><Icon name="arrowLeft" size={16} /></button>

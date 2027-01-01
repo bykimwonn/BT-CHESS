@@ -15,7 +15,7 @@ const CLIENT_ID = 'test-client-123.apps.googleusercontent.com';
 process.env.GOOGLE_CLIENT_ID = CLIENT_ID;
 process.env.GOOGLE_CLIENT_SECRET = '';
 
-const { createHarness } = await import('../helpers.js');
+const { createHarness, ORIGIN } = await import('../helpers.js');
 const { verifyGoogleIdToken, resetGoogleKeyCache } = await import('../../server/auth/google.js');
 
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -235,4 +235,65 @@ test('Google into an unproven email clears the old password and signs every devi
     [registered.user.id],
   );
   assert.ok(events.rows.some((row: any) => row.kind === 'google_linked_password_reset'));
+});
+
+/**
+ * Redirect mode is the phone path. It has to be a plain form POST that ends in a
+ * 303 the browser can follow, and it must never answer with an error string:
+ * the page decides what to say from the reason code alone.
+ */
+test('the redirect fallback answers with a 303 back into the app, never an error string', async (t) => {
+  resetGoogleKeyCache();
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const client = harness.client();
+
+  const config = await client.get('/api/auth/google/config');
+  assert.equal(config.status, 200);
+  assert.equal(config.body.enabled, true, 'the client id from this test is published');
+  assert.equal(config.body.redirectPath, '/api/auth/google/redirect');
+  assert.equal(config.body.redirectUri, `${ORIGIN}/api/auth/google/redirect`,
+    'the absolute URI is the one that must be registered in Google Cloud Console');
+
+  const post = async (fields: Record<string, string>, cookie?: string) => {
+    const response = await fetch(`${client.base}/api/auth/google/redirect`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        Origin: ORIGIN,
+        ...(cookie ? { Cookie: cookie } : {}),
+      },
+      body: new URLSearchParams(fields).toString(),
+      redirect: 'manual',
+    });
+    return {
+      status: response.status,
+      location: response.headers.get('location') ?? '',
+      setCookie: (response.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() ?? [],
+    };
+  };
+
+  // No credential at all: back to the form, never a stack trace.
+  const empty = await post({});
+  assert.equal(empty.status, 303);
+  assert.equal(empty.location, '/auth?google=failed');
+
+  // Double-submit mismatch is refused before the token is looked at.
+  const mismatch = await post({ credential: 'not.a.token', g_csrf_token: 'form-token' }, 'g_csrf_token=different');
+  assert.equal(mismatch.status, 303);
+  assert.equal(mismatch.location, '/auth?google=failed');
+
+  // A token that fails verification lands on the same page with no detail.
+  await withJwks(async () => {
+    const bad = await post({ credential: signToken(claims({ aud: 'someone-else.apps.googleusercontent.com' })) });
+    assert.equal(bad.location, '/auth?google=failed');
+  });
+
+  // And a real one signs the player in, on the same response.
+  await withJwks(async () => {
+    const ok = await post({ credential: signToken(claims()) });
+    assert.equal(ok.status, 303, 'the browser is told to navigate, not to render JSON');
+    assert.equal(ok.location, '/choose-username?google=1', 'a new account still chooses its own name');
+    assert.ok(ok.setCookie.some((line) => line.startsWith('rs_session=')), 'the redirect sets the session cookie');
+  });
 });

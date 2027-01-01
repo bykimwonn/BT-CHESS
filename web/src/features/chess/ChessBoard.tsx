@@ -18,8 +18,38 @@ const BOARD_COLORS: Record<BoardTheme, { light: string; dark: string }> = Object
   BOARD_THEMES.map((theme) => [theme.id, { light: theme.light, dark: theme.dark }]),
 ) as Record<BoardTheme, { light: string; dark: string }>;
 
-/** Palettes bright enough that the dark-square notation needs white text. */
-const DARK_NOTE_SQUARES = new Set<BoardTheme>(['green', 'brown', 'blue', 'wood']);
+/** Relative luminance of a `#rrggbb` colour, 0 (black) to 1 (white). */
+function luminance(hex: string): number {
+  const value = hex.replace('#', '');
+  const channels = [0, 2, 4].map((offset) => parseInt(value.slice(offset, offset + 2), 16) / 255);
+  const linear = channels.map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+}
+
+/**
+ * Corner notation has to be readable on both square colours without ever sitting
+ * on top of a piece base. The text is the *opposite* tone at 10px with a soft
+ * shadow, and a palette is judged rather than listed, so a new board theme can
+ * never ship with an unreadable label.
+ */
+function notationStyle(background: string): CSSProperties {
+  const dark = luminance(background) < 0.45;
+  return {
+    color: dark ? 'rgba(255,255,255,.62)' : 'rgba(18,26,22,.52)',
+    fontSize: 10,
+    fontWeight: 600,
+    letterSpacing: '.04em',
+    textShadow: dark ? '0 1px 1px rgba(0,0,0,.45)' : '0 1px 1px rgba(255,255,255,.6)',
+  };
+}
+
+/** A post-game move badge drawn in the corner of the square a move landed on. */
+export interface MoveBadge {
+  symbol: string;
+  tone: string;
+  /** Accessible description, e.g. "Blunder". */
+  label: string;
+}
 
 const HIGHLIGHT = 'rgba(255, 240, 120, .62)';
 const SELECTED = 'rgba(255, 240, 120, .82)';
@@ -129,6 +159,20 @@ export interface ChessBoardProps {
   premoveColor?: 'white' | 'black';
   onPremove?: (from: string, to: string, promotion?: string) => void;
   onCancelPremove?: () => void;
+  /** True when the move in `lastMove` took a piece: adds the capture pop. */
+  lastMoveCaptured?: boolean;
+  /**
+   * Controlled keyboard mode. A phone hides the control row entirely (typing
+   * squares is a desktop affordance), so the page owns the switch and passes it
+   * in; left undefined the board keeps its own toggle.
+   */
+  keyboardMode?: boolean;
+  onKeyboardModeChange?: (value: boolean) => void;
+  /**
+   * Post-game review only. Square → verdict badge (!!, ?, ??) drawn small in the
+   * corner, so the board itself explains the review without a second board.
+   */
+  badges?: Record<string, MoveBadge>;
 }
 
 export function ChessBoard({
@@ -136,13 +180,20 @@ export function ChessBoard({
   lastMove, legalMoves, arrows = [], allowArrows = true, className = '', showCaption = true,
   showControls = true, animationMs,
   premove = null, premoveColor, onPremove, onCancelPremove,
+  lastMoveCaptured = false, badges, keyboardMode: keyboardModeProp, onKeyboardModeChange,
 }: ChessBoardProps) {
   const prefs = usePreferences();
   const location = useLocation();
   const [selected, setSelected] = useState<string | null>(null);
   const [boardOrientation, setBoardOrientation] = useState<'white' | 'black'>(orientation);
   const [pendingPromotion, setPendingPromotion] = useState<{ from: string; to: string; premove: boolean } | null>(null);
-  const [keyboardMode, setKeyboardMode] = useState(false);
+  const [keyboardModeLocal, setKeyboardModeLocal] = useState(false);
+  const keyboardMode = keyboardModeProp ?? keyboardModeLocal;
+  const setKeyboardMode = (next: boolean | ((value: boolean) => boolean)) => {
+    const resolved = typeof next === 'function' ? next(keyboardMode) : next;
+    if (keyboardModeProp === undefined) setKeyboardModeLocal(resolved);
+    onKeyboardModeChange?.(resolved);
+  };
   /** The square of a refused move; cleared after a beat so the flash is momentary. */
   const [rejected, setRejected] = useState<string | null>(null);
   /** Screen-reader-only status line: the accessible counterpart of the flash. */
@@ -221,6 +272,10 @@ export function ChessBoard({
     if (lastMove) {
       styles[lastMove.from] = { backgroundColor: HIGHLIGHT };
       styles[lastMove.to] = { backgroundColor: HIGHLIGHT };
+      // A capture lands with a short pop on the square that received the piece.
+      if (lastMoveCaptured && !prefs.reducedMotion && !chess.isCheckmate()) {
+        styles[lastMove.to] = { ...styles[lastMove.to], animation: 'capture-pop 210ms ease-out 1 both' };
+      }
     }
     if (prefs.showLegalMoves && selected) {
       for (const move of allowed) {
@@ -250,6 +305,9 @@ export function ChessBoard({
           ...(styles[king.square] ?? {}),
           background: 'radial-gradient(circle, rgba(255, 66, 66, .55) 0 24%, rgba(255, 40, 40, .28) 44%, transparent 76%)',
           boxShadow: CHECK_RING,
+          // Two soft pulses and then still: a permanent animation next to the
+          // clock is exactly the thing that makes a phone battery cry.
+          animation: prefs.reducedMotion ? undefined : 'check-pulse 1.6s ease-out 2 both',
         };
       }
     }
@@ -268,7 +326,7 @@ export function ChessBoard({
       }
     }
     return styles;
-  }, [lastMove, selected, allowed, chess, prefs.showLegalMoves, premove, rejected, prefs.reducedMotion]);
+  }, [lastMove, lastMoveCaptured, selected, allowed, chess, prefs.showLegalMoves, premove, rejected, prefs.reducedMotion]);
 
   const isLegalPair = (from: string, to: string): boolean =>
     allowed.some((move) => move.startsWith(`${from}${to}`)) ||
@@ -370,8 +428,8 @@ export function ChessBoard({
     dropSquareStyle: { boxShadow: 'inset 0 0 0 5px rgba(255,255,255,.72)' },
     squareStyles,
     showNotation: prefs.showCoordinates,
-    darkSquareNotationStyle: { color: DARK_NOTE_SQUARES.has(prefs.boardTheme) ? colors.light : 'rgba(255,255,255,.72)', fontSize: 11, fontWeight: 700, letterSpacing: '.02em' },
-    lightSquareNotationStyle: { color: DARK_NOTE_SQUARES.has(prefs.boardTheme) ? colors.dark : 'rgba(10,10,10,.62)', fontSize: 11, fontWeight: 700, letterSpacing: '.02em' },
+    darkSquareNotationStyle: notationStyle(colors.dark),
+    lightSquareNotationStyle: notationStyle(colors.light),
     arrowOptions: {
       ...defaultArrowOptions,
       colors: { ...defaultArrowOptions.colors, default: '#f2b134', shift: '#7fd1c1', ctrl: '#e8834a', alt: '#9b8cf0', meta: '#7fd1c1' },
@@ -454,10 +512,28 @@ export function ChessBoard({
 
   return (
     <div className={`board-shell ${className}`}>
-      <div className="board-frame">
+      <div className={`board-frame ${badges && Object.keys(badges).length ? 'has-badges' : ''}`}>
         <div className="board-container">
           <Chessboard options={boardOptions} />
         </div>
+        {badges && Object.keys(badges).length > 0 && (
+          <div className="board-badges" aria-hidden="true">
+            {Object.entries(badges).map(([square, badge]) => {
+              const files = boardOrientation === 'white' ? FILES : [...FILES].reverse();
+              const ranks = boardOrientation === 'white' ? [...RANKS].reverse() : RANKS;
+              const file = files.indexOf(square[0]);
+              const rank = ranks.indexOf(square[1]);
+              if (file < 0 || rank < 0) return null;
+              return (
+                <span key={square} className="board-badge" data-tone={badge.symbol} title={badge.label}
+                  style={{
+                    left: `${(file + 1) * 12.5}%`, top: `${rank * 12.5}%`,
+                    color: badge.tone, borderColor: badge.tone,
+                  }}>{badge.symbol}</span>
+              );
+            })}
+          </div>
+        )}
         {pendingPromotion && (
           <div className="promotion-overlay" role="presentation">
             <div className="promotion-dialog" role="dialog" aria-modal="true" aria-labelledby="promotion-title">

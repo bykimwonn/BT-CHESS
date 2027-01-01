@@ -11,6 +11,7 @@ import { prefetchIdle } from './lib/prefetch';
 import { warmEngineWhenIdle } from './lib/engineWarmup';
 import { handOffBootSplash } from './lib/bootSplash';
 import './styles/app.css';
+import './styles/game.css';
 
 const PRELOAD_RECOVERY_FLAG = 'unichess:preload-recovery-attempted';
 window.addEventListener('vite:preloadError', (event) => {

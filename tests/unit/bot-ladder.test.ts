@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { botById, candidateWeight, selectBotMove, type BotCandidate } from '../../shared/bots.js';
+import { BOTS, botById, candidateWeight, selectBotMove, slipCeilingCp, type BotCandidate } from '../../shared/bots.js';
 import { advanceClocks, exhibitionClockText, EXHIBITION_MIN_POOL } from '../../shared/exhibitions.js';
 import { checkGame } from '../../server/bots/service.js';
 import { shuffle } from '../../server/bots/exhibitions.js';
@@ -79,6 +79,64 @@ test('a bot that sees mate takes it, and one that is being mated avoids it when 
   assert.ok(candidateWeight(mateInOne, 0.9) > candidateWeight(candidate('e2e4', 900), 0.9));
   assert.ok(candidateWeight(candidate('a2a3', null, -1), 0.9) < candidateWeight(candidate('e2e4', 900), 0.9));
   assert.ok(candidateWeight(candidate('a2a3', null, -3), 0.9) < 1e-5, 'walking into mate is all but never chosen');
+});
+
+test('a slip is capped, so a mid-level bot errs like a player and not by hanging a piece', () => {
+  // Two moves: a healthy +60 and a queen drop twenty pawns down. A club bot may
+  // "misfire" on tie-breaks, but its mistake ceiling is far smaller than 2000 cp,
+  // so the hang is never eligible and the good move is played even on a slip.
+  const club = { ...botById('bot-10')! };
+  const offered = [candidate('e2e4', 60), candidate('d1h5', -1_940)];
+  const random = seeded(21);
+  // random() drives both the slip roll and the weighted choice, so 400 draws cover
+  // a wide spread of slip rolls for this profile.
+  for (let index = 0; index < 400; index += 1) {
+    const move = selectBotMove(club, offered, random);
+    assert.equal(move, 'e2e4', 'the hanging move is outside the ceiling even on a slip');
+  }
+  assert.ok(slipCeilingCp(club) < 2_000, 'the ceiling is smaller than the drop');
+  assert.ok(slipCeilingCp(botById('bot-01')!) > slipCeilingCp(club), 'beginners may lose more material');
+
+  // Inside the ceiling a slip is still possible: two moves a pawn apart stay
+  // eligible for a beginner.
+  const beginner = { ...botById('bot-01')! };
+  const close = [candidate('e2e4', 30), candidate('a2a3', -60)];
+  const seen = new Set<string>();
+  const rolls = seeded(5);
+  for (let index = 0; index < 400; index += 1) {
+    const move = selectBotMove(beginner, close, rolls);
+    if (move) seen.add(move);
+  }
+  assert.ok(seen.has('e2e4'), 'the good move still gets played');
+});
+
+test('a bot that can mate never slips away from it', () => {
+  // Level 1 has the largest slipChance in the ladder, so it is the hardest case.
+  const weakest = { ...botById('bot-01')! };
+  const random = seeded(9);
+  for (let index = 0; index < 300; index += 1) {
+    const move = selectBotMove(weakest, [candidate('h5f7', null, 1), candidate('e2e4', 40)], random);
+    assert.equal(move, 'h5f7', 'mate in one is always taken');
+  }
+});
+
+test('the ladder gets harder all the way up, and stops slipping near the top', () => {
+  for (let index = 1; index < BOTS.length; index += 1) {
+    const previous = BOTS[index - 1];
+    const current = BOTS[index];
+    assert.equal(current.level, previous.level + 1, 'levels are consecutive');
+    assert.ok(current.sharpness >= previous.sharpness, `level ${current.level} is at least as sharp`);
+    assert.ok(current.slipChance <= previous.slipChance, `level ${current.level} slips no more often`);
+    assert.ok(current.request.nodes >= previous.request.nodes, `level ${current.level} may search at least as much`);
+    assert.ok(current.request.depth >= previous.request.depth, `level ${current.level} may search at least as deep`);
+    assert.ok(slipCeilingCp(current) <= slipCeilingCp(previous), `level ${current.level} may lose no more material`);
+    assert.ok(current.request.timeMs <= 4_000, 'every bot stays inside the worker time ceiling');
+    assert.ok(current.request.nodes <= 260_000, 'no bot asks for a phone-melting budget');
+  }
+  // Club level and up must have cut the slips that made mid bots hang pieces.
+  for (const entry of BOTS.filter((profile) => profile.level >= 7)) {
+    assert.ok(entry.slipChance <= 0.11, `level ${entry.level} slips rarely (${entry.slipChance})`);
+  }
 });
 
 test('the server scores a real finish and refuses anything else', () => {

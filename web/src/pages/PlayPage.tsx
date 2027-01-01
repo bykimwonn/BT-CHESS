@@ -14,8 +14,7 @@ import { Icon } from '../components/Icon';
 import { QuoteDisclosure, type CompetitionQuote } from '../components/Competition';
 import { CreateGameCard } from '../components/CreateGameCard';
 import { OpenChallenges } from '../components/OpenChallenges';
-import { ExhibitionBoard } from '../components/ExhibitionBoard';
-import { useExhibitions } from '../features/bots/useExhibitions';
+import { LiveNowStrip } from '../components/LiveNowStrip';
 
 /**
  * The lobby.
@@ -194,12 +193,6 @@ export function PlayPage() {
     retry: false,
   });
 
-  // The lobby only needs to know the boards are running: five seconds is plenty
-  // there, two seconds is right on the exhibition page itself.
-  const exhibitions = useExhibitions(true, 5_000);
-  // One board on a phone, the whole hall on a laptop.
-  const liveBoards = isMobile ? exhibitions.boards.slice(0, 1) : exhibitions.boards;
-
   const requested = searchParams.get('mode');
   const defaultStake = useMemo(() => {
     if (requested !== 'stakes') return 0;
@@ -256,26 +249,9 @@ export function PlayPage() {
           </Link>
         </nav>
 
-        <section className="watch-live" aria-label="Watch live">
-          <div className="section-head">
-            <h2>Watch live</h2>
-            <span className="live-pill"><span className="live-dot" /> LIVE</span>
-            <Link className="tiny" to="/exhibitions">All boards</Link>
-          </div>
-          {liveBoards.length ? (
-            <div className={`watch-grid ${liveBoards.length > 1 ? 'many' : ''}`}>
-              {liveBoards.map((board) => <ExhibitionBoard key={board.timeControl} board={board} compact />)}
-            </div>
-          ) : (
-            <div className="card watch-empty">
-              <strong>No live games right now.</strong>
-              <p className="tiny muted" style={{ margin: '.2rem 0 .5rem' }}>
-                The exhibition boards start themselves every few seconds — try again in a moment.
-              </p>
-              <button className="btn btn-sm" onClick={exhibitions.refresh}>Refresh</button>
-            </div>
-          )}
-        </section>
+        {/* One board on a phone, the whole hall on a laptop: the shared strip
+            shows exactly that, and keeps the lobby and the dashboard identical. */}
+        <LiveNowStrip bare heading="Watch live" testId="play-live" />
 
         <div className="quick-play">
           <QuickMatch />

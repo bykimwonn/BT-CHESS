@@ -226,19 +226,24 @@ test('exhibition boards serve a complete authoritative timeline, not a move hist
     assert.equal(board.incrementMs, board.timeControl === 'blitz' ? 2_000 : 0);
 
     // `ply` is the current ply, not the length of the game — the original bug.
-    const due = timeline.filter((move) => move.atMs <= first.body.serverNow).length;
+    //
+    // Measured against the board's *own* `serverNow`, which is the instant its
+    // view was built. The payload's top-level `serverNow` is stamped after every
+    // board and the inventory queries have run, so on a slow machine a move can
+    // land in that gap and a comparison against it fails for no good reason.
+    const due = timeline.filter((move) => move.atMs <= board.serverNow).length;
     assert.equal(board.ply, due, 'ply is the move being shown right now');
     // A board can be inside its eight-second result window when this runs, so the
     // phase decides which of the two true statements applies.
     if (board.phase === 'live') {
       assert.ok(board.ply < board.totalPly, 'a live board has moves still to come');
       assert.equal(board.result, null, 'no result is announced before the game ends');
-      assert.ok(first.body.serverNow < board.endsAt);
+      assert.ok(board.serverNow < board.endsAt);
     } else {
       assert.equal(board.phase, 'result');
       assert.equal(board.ply, board.totalPly, 'a finished board holds the final position');
       assert.ok(['white', 'black', 'draw'].includes(board.result), 'a finished board reports its result');
-      assert.ok(first.body.serverNow >= board.endsAt, 'the result card appears at the end of the game');
+      assert.ok(board.serverNow >= board.endsAt, 'the result card appears at the end of the game');
     }
 
     // The board also carries its place in the shuffled cycle, so a spectator can

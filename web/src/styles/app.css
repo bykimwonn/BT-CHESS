@@ -1615,6 +1615,46 @@ html[data-wallpaper='on'] .app-shell { position: relative; z-index: 1; }
 .searching-head strong { flex: 1 1 auto; }
 .searching-head .tabular { font-variant-numeric: tabular-nums; font-weight: 750; }
 
+/* "Your active games (N)": the strip that makes an unfinished board findable.
+   One forgotten game used to block Quick Match and challenge acceptance with
+   nothing on screen pointing at it. */
+.active-games {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  margin-bottom: 1rem;
+  overflow: hidden;
+}
+.active-games-head {
+  display: flex; align-items: center; justify-content: space-between; gap: .6rem;
+  padding: .55rem .8rem;
+}
+.active-games-toggle {
+  display: inline-flex; align-items: center; gap: .5rem;
+  appearance: none; border: 0; background: none; cursor: pointer;
+  color: inherit; font: inherit; font-weight: 750; padding: .15rem 0;
+}
+.active-games-toggle .caret { font-size: .7rem; color: var(--accent-text); }
+.active-games-list { display: grid; border-top: 1px solid var(--border); }
+.active-game-row {
+  display: flex; align-items: center; gap: .7rem;
+  padding: .55rem .8rem;
+}
+.active-game-row + .active-game-row { border-top: 1px solid var(--border); }
+.active-game-main { flex: 1; min-width: 0; display: grid; }
+.active-game-opponent { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.active-game-actions { display: inline-flex; gap: .4rem; flex: 0 0 auto; }
+.clock-chip {
+  font-family: var(--font-mono); font-weight: 800; font-size: .95rem;
+  padding: .2rem .55rem; border-radius: 8px; min-width: 3.4rem; text-align: center;
+  border: 1px solid var(--border); background: var(--surface);
+}
+.clock-chip.is-yours { border-color: var(--accent); color: var(--accent-text); }
+@media (max-width: 560px) {
+  .active-game-row { flex-wrap: wrap; }
+  .active-game-actions { margin-left: auto; }
+}
+
 .bot-offer {
   border: 1px dashed var(--border-strong);
   border-radius: 12px;

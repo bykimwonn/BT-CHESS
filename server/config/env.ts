@@ -171,6 +171,8 @@ export const env = {
   engineMaxConcurrent: int(process.env.ENGINE_MAX_CONCURRENT, 2),
   engineMaxDepth: int(process.env.ENGINE_MAX_DEPTH, 18),
   engineMaxTimeMs: int(process.env.ENGINE_MAX_TIME_MS, 1500),
+  /** Configurable cap on unfinished games per player (default 8). */
+  maxActiveGames: Math.min(Math.max(int(process.env.MAX_ACTIVE_GAMES, 8), 1), 32),
   providers: {
     paynow: {
       enabled: bool(process.env.PAYNOW_ENABLED),

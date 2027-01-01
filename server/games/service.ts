@@ -5,6 +5,8 @@ import type {
 } from '../../shared/contracts.js';
 import type { Database, Queryable, Row } from '../db/client.js';
 import { badRequest, conflict, forbidden, notFound } from '../services/errors.js';
+import { env } from '../config/env.js';
+import { MAX_ACTIVE_GAMES } from '../../shared/matchmaking.js';
 import { audit, notify } from '../services/audit.js';
 import { uuid } from '../services/ids.js';
 import type { AppLogger } from '../services/logger.js';
@@ -15,6 +17,38 @@ import {
   makeChess, pgnWithHeaders, replayMoves, resultForWinner, terminalAfterMove,
 } from './rules.js';
 import { fideRatingChange } from '../../shared/rating.js';
+import { formatTimeControl, type ActiveGameView } from '../../shared/contracts.js';
+
+/**
+ * Shape one unfinished-game row for a viewer. The remaining clock is derived
+ * from the persisted turn timestamp (never a client guess), and the label is
+ * the same `5+0` string the lobby buttons use.
+ */
+function activeGameView(row: Row, viewerId?: string): ActiveGameView {
+  const timeControl = row.time_control as TimeControl;
+  const whiteClock = Number(row.white_clock_ms);
+  const blackClock = Number(row.black_clock_ms);
+  const paused = Boolean(row.clock_paused);
+  const started = row.turn_started_at ? new Date(String(row.turn_started_at)).getTime() : 0;
+  const elapsed = paused || !started ? 0 : Math.max(0, Date.now() - started);
+  const turn = String(row.current_fen).split(' ')[1] === 'b' ? 'b' : 'w';
+  const clockWhiteMs = Math.max(0, Math.round(turn === 'w' ? whiteClock - elapsed : whiteClock));
+  const clockBlackMs = Math.max(0, Math.round(turn === 'b' ? blackClock - elapsed : blackClock));
+  const white = { id: String(row.white_id), username: String(row.white_name ?? 'Unknown') };
+  const black = { id: String(row.black_id), username: String(row.black_name ?? 'Unknown') };
+  const viewerColor = viewerId ? (white.id === viewerId ? 'white' : 'black') : 'white';
+  const opponent = viewerColor === 'white' ? black : white;
+  return {
+    gameId: String(row.id), white, black, opponent, viewerColor,
+    yourTurn: turn === (viewerColor === 'white' ? 'w' : 'b'),
+    timeControl, label: formatTimeControl(timeControl), turn,
+    clockWhiteMs, clockBlackMs,
+    yourClockMs: viewerColor === 'white' ? clockWhiteMs : clockBlackMs,
+    plies: Number(row.ply_count ?? 0), startedAt: String(row.started_at),
+    turnStartedAt: row.turn_started_at ? String(row.turn_started_at) : null,
+    clockPaused: paused, abortable: Number(row.ply_count ?? 0) < 2,
+  };
+}
 
 export interface PresenceTracker { isConnected(userId: string): boolean }
 
@@ -88,6 +122,8 @@ export class GameService {
   presence: PresenceTracker = { isConnected: () => false };
   /** Use durable heartbeats instead of process-local Socket.IO presence. */
   useDurablePresence = false;
+  /** Unfinished boards one player may hold at once (configurable, default 8). */
+  readonly maxActiveGames = env.maxActiveGames ?? MAX_ACTIVE_GAMES;
 
   constructor(
     private readonly db: Database,
@@ -109,6 +145,21 @@ export class GameService {
     );
     if (users.rows.length !== 2) throw badRequest('Both players must exist');
     if (users.rows.some((r) => r.status !== 'active')) throw forbidden('A player account is not active');
+    // Enforced at the source so every route (challenges, matchmaking, tournaments)
+    // gets the same cap and the same actionable payload.
+    const activeFor = (id: string) => tx.query<Row>(
+      `SELECT id FROM games WHERE (white_id = $1 OR black_id = $1) AND status IN ('active', 'waiting')`,
+      [id],
+    );
+    const [whiteGames, blackGames] = await Promise.all([activeFor(input.whiteId), activeFor(input.blackId)]);
+    const capped = whiteGames.rows.length >= this.maxActiveGames ? input.whiteId
+      : blackGames.rows.length >= this.maxActiveGames ? input.blackId : null;
+    if (capped) {
+      const open = capped === input.whiteId ? whiteGames.rows : blackGames.rows;
+      throw conflict('That player already has too many active games. Finish one first.', {
+        activeGames: open.map((row) => String(row.id)), limited: 'max_active_games',
+      });
+    }
     const gameId = uuid();
     const fen = input.initialFen ?? START_FEN;
     const base = Math.trunc(input.timeControl.baseMs);
@@ -607,6 +658,93 @@ export class GameService {
           [userId, String(favourite.rows[0].category)]);
       }
     }
+  }
+
+  /**
+   * Unfinished games for one or more players, with the fields the lobby
+   * switcher and the 409 "finish a game first" error both need.
+   *
+   * Clocks are computed from the persisted turn timestamp the same way the
+   * authoritative snapshot does, so a banner and the board agree.
+   *
+   * With a single viewer the row is shaped for them (opponent, your clock, your
+   * turn). With a pair of players (a challenge being accepted) the shape is kept
+   * player-neutral; only the ids and the labels are meaningful there.
+   */
+  async activeGamesFor(userIds: string[], executor: Queryable = this.db): Promise<ActiveGameView[]> {
+    // `executor` matters: a caller inside db.transaction must pass its tx.
+    // Reading through this.db there deadlocks on PGlite's single connection
+    // (the tx holds it) and silently reads outside the tx everywhere else.
+    const ids = [...new Set(userIds.filter(Boolean))];
+    if (!ids.length) return [];
+    const result = await executor.query<Row>(`
+      SELECT g.id, g.white_id, g.black_id, g.time_control, g.current_fen,
+             g.white_clock_ms, g.black_clock_ms, g.turn_started_at, g.clock_paused,
+             g.started_at, wu.username AS white_name, bu.username AS black_name,
+             (SELECT COUNT(*)::int FROM moves m WHERE m.game_id = g.id) AS ply_count
+      FROM games g
+      JOIN users wu ON wu.id = g.white_id
+      JOIN users bu ON bu.id = g.black_id
+      WHERE g.status IN ('active', 'waiting')
+        AND (g.white_id = ANY($1::uuid[]) OR g.black_id = ANY($1::uuid[]))
+      ORDER BY g.started_at DESC LIMIT 50`,
+      [ids],
+    );
+    return result.rows.map((row) => activeGameView(row, ids.length === 1 ? ids[0] : undefined));
+  }
+
+  /** The "Your active games (N)" strip and live-game menu read this endpoint. */
+  async listActiveGames(userId: string): Promise<ActiveGameView[]> {
+    return this.activeGamesFor([userId]);
+  }
+
+  /**
+   * Settle ghost games that can sit `active` forever when a serverless instance
+   * freezes mid-game or a tab disappears before a clock or disconnect deadline
+   * was armed. Clocks that already expired are adjudicated normally; games that
+   * were paused or never moved for hours are voided (stakes refunded, no rating
+   * change) so they never block a player from joining a new match.
+   */
+  async settleStaleActive(limit = 40): Promise<GameEvents> {
+    const out = events();
+    await this.checkTimeouts(limit).then((result) => {
+      out.stateGameIds.push(...result.stateGameIds);
+      out.notifications.push(...result.notifications);
+      if (result.terminal) out.terminal = result.terminal;
+    }).catch((error) => this.log.warn({ err: (error as Error).message }, 'stale timeout sweep failed'));
+
+    const stale = await this.db.query<Row>(`
+      SELECT g.id FROM games g
+      WHERE g.status IN ('active', 'waiting')
+        AND (
+          (g.status = 'active' AND (g.clock_paused = TRUE OR g.turn_started_at IS NULL)
+            AND g.started_at < now() - interval '2 hours')
+          OR COALESCE(
+            (SELECT MAX(m.created_at) FROM moves m WHERE m.game_id = g.id),
+            g.started_at
+          ) < now() - interval '2 hours'
+        )
+      ORDER BY g.started_at ASC LIMIT $1`, [limit]);
+    for (const row of stale.rows) {
+      try {
+        const settled = await this.db.transaction(async (tx) => {
+          const game = await this.lockGame(tx, String(row.id));
+          if (!['active', 'waiting'].includes(String(game.status))) return false;
+          const lastMove = await tx.query<Row>('SELECT created_at FROM moves WHERE game_id = $1 ORDER BY ply DESC LIMIT 1', [game.id]);
+          const lastActivity = lastMove.rows[0]?.created_at ?? game.started_at;
+          const idleHours = (Date.now() - new Date(String(lastActivity)).getTime()) / 3_600_000;
+          const activeLive = String(game.status) === 'active' && !game.clock_paused && game.turn_started_at;
+          if (activeLive && idleHours < 2) return false;
+          await audit(tx, 'game.stale_settled', 'game', game.id, { idleHours: Math.round(idleHours * 10) / 10, status: String(game.status) });
+          await this.finishInTx(tx, String(game.id), 'void', 'void', out, null);
+          return true;
+        });
+        if (settled) out.stateGameIds.push(String(row.id));
+      } catch (error) {
+        this.log.warn({ gameId: row.id, err: (error as Error).message }, 'stale game settlement failed');
+      }
+    }
+    return out;
   }
 
   async listGames(userId: string, options: { limit?: number; offset?: number; result?: string; timeCategory?: string } = {}): Promise<Row[]> {

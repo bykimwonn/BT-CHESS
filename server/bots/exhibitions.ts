@@ -253,26 +253,32 @@ export class ExhibitionService {
     inventory: Record<string, ExhibitionInventory>;
   }> {
     await this.ensurePool();
-    const boards: LiveBoard[] = [];
-    for (const control of EXHIBITION_CONTROLS) {
-      const board = await this.liveOne(control);
-      if (board) boards.push(board);
-    }
-    const counts = await this.db.query<Row>(
-      'SELECT time_control, COUNT(*)::int AS n FROM exhibition_games WHERE time_control = ANY($1::text[]) GROUP BY time_control',
-      [EXHIBITION_CONTROLS],
-    );
+    // Each control owns its cycle row, so the boards advance in parallel. The
+    // inventory reads stay in a second phase: they must observe the state
+    // *after* liveOne advanced it, exactly as the old sequential loop did.
+    // On a cold serverless start, per-control round trips one at a time were
+    // the whole latency of this endpoint — and it is polled, so the saving
+    // repeats every few seconds.
+    const boardResults = await Promise.all(EXHIBITION_CONTROLS.map((control) => this.liveOne(control)));
+    const boards = boardResults.filter((board): board is LiveBoard => board !== null);
+    const [counts, cycleStates] = await Promise.all([
+      this.db.query<Row>(
+        'SELECT time_control, COUNT(*)::int AS n FROM exhibition_games WHERE time_control = ANY($1::text[]) GROUP BY time_control',
+        [EXHIBITION_CONTROLS],
+      ),
+      Promise.all(EXHIBITION_CONTROLS.map((control) => this.loadCycle(control))),
+    ]);
     const pool: Record<string, number> = {};
     for (const row of counts.rows) pool[String(row.time_control)] = Number(row.n);
     const inventory: Record<string, ExhibitionInventory> = {};
-    for (const control of EXHIBITION_CONTROLS) {
-      const state = await this.loadCycle(control);
+    EXHIBITION_CONTROLS.forEach((control, index) => {
+      const state = cycleStates[index];
       inventory[control] = {
         pool: pool[control] ?? 0,
         remaining: state ? Math.max(0, state.order.length - state.position - 1) : 0,
         cycleSize: state?.order.length ?? 0,
       };
-    }
+    });
     return { serverNow: this.now(), boards, pool, inventory };
   }
 
@@ -291,15 +297,16 @@ export class ExhibitionService {
     );
     const pool: Record<string, number> = {};
     for (const row of counts.rows) pool[String(row.time_control)] = Number(row.n);
+    const cycleStates = await Promise.all(EXHIBITION_CONTROLS.map((control) => this.loadCycle(control)));
     const result: Record<string, ExhibitionInventory> = {};
-    for (const control of EXHIBITION_CONTROLS) {
-      const state = await this.loadCycle(control);
+    EXHIBITION_CONTROLS.forEach((control, index) => {
+      const state = cycleStates[index];
       result[control] = {
         pool: pool[control] ?? 0,
         remaining: state ? Math.max(0, state.order.length - state.position - 1) : 0,
         cycleSize: state?.order.length ?? 0,
       };
-    }
+    });
     return result;
   }
 

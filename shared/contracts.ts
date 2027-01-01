@@ -527,6 +527,32 @@ export function isStakeAllowed(stakeCents: number): boolean {
   return (ALLOWED_STAKES_CENTS as readonly number[]).includes(stakeCents);
 }
 
+/** Short human label for a time control, e.g. `5+0` or `3+2`. */
+export function formatTimeControl(control: Pick<TimeControl, 'baseMs' | 'incrementMs'>): string {
+  return `${Math.round(control.baseMs / 60_000)}+${Math.round(control.incrementMs / 1_000)}`;
+}
+
+/** One unfinished game in the player's "Your active games" switcher. */
+export interface ActiveGameView {
+  gameId: string;
+  white: { id: string; username: string };
+  black: { id: string; username: string };
+  opponent: { id: string; username: string };
+  viewerColor: 'white' | 'black';
+  yourTurn: boolean;
+  timeControl: TimeControl;
+  label: string;
+  turn: 'w' | 'b';
+  clockWhiteMs: number;
+  clockBlackMs: number;
+  yourClockMs: number;
+  plies: number;
+  startedAt: string;
+  turnStartedAt: string | null;
+  clockPaused: boolean;
+  abortable: boolean;
+}
+
 /** Parse a provider decimal string into integer cents without floating point. */
 export function decimalToCents(value: string | number): number {
   const text = String(value).trim();

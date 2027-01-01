@@ -10,7 +10,7 @@ import {
 } from '../../shared/validation.js';
 import {
   DIRECT_CHALLENGE_PENDING_LIMIT, DIRECT_CHALLENGE_REPEAT_MS, DIRECT_CHALLENGE_TTL_MS,
-  DIRECT_RATED_PAIR_DAILY_CAP, OPEN_CHALLENGE_TTL_MS, QUICK_MATCH_STALE_MS,
+  DIRECT_RATED_PAIR_DAILY_CAP, MAX_ACTIVE_GAMES, OPEN_CHALLENGE_TTL_MS, QUICK_MATCH_STALE_MS,
   type CancelMatchResult,
 } from '../../shared/matchmaking.js';
 import type { Database, Queryable, Row } from '../db/client.js';
@@ -41,6 +41,9 @@ interface QuoteContext {
 }
 
 export class CompetitionService {
+  /** Unfinished boards one player may hold at once; shared with the UI banner. */
+  readonly maxActiveGames = env.maxActiveGames ?? MAX_ACTIVE_GAMES;
+
   constructor(
     private readonly db: Database,
     private readonly ledger: LedgerService,
@@ -54,8 +57,7 @@ export class CompetitionService {
     private readonly directory: PlayerDirectoryService,
   ) {}
 
-  private modeFor(stakeCents: number): OperatingMode {
-    if (stakeCents === 0) return 'free';
+  private modeFor(stakeCents: number): OperatingMode {    if (stakeCents === 0) return 'free';
     if (!this.compliance.competitionsEnabled) {
       throw forbidden('Paid competitions are disabled in free-chess mode');
     }
@@ -590,17 +592,32 @@ export class CompetitionService {
           throw forbidden('A valid private invitation is required');
         }
       }
-      // Both players must be free. Accepting an invitation while already on a
-      // board would start a second game the player cannot be at, and would also
-      // strand the first one's clock.
-      const busy = await tx.query<Row>(
-        `SELECT 1 AS busy FROM games
-          WHERE (white_id = ANY($1::uuid[]) OR black_id = ANY($1::uuid[]))
-            AND status IN ('active', 'waiting')
-          LIMIT 1`,
-        [[String(challenge.creator_id), userId]],
+      // A player may keep several boards open (MAX_ACTIVE_GAMES), but a player
+      // already at the cap is not handed a new one. The old limit of one made a
+      // forgotten game block both Quick Match and every challenge with no way to
+      // find it; the reply now carries the open games so the client can offer
+      // Resume links instead of a dead end.
+      const capped = await tx.query<Row>(
+        `SELECT user_id FROM (
+           SELECT white_id AS user_id FROM games
+             WHERE white_id = ANY($1::uuid[]) AND status IN ('active', 'waiting')
+           UNION ALL
+           SELECT black_id AS user_id FROM games
+             WHERE black_id = ANY($1::uuid[]) AND status IN ('active', 'waiting')
+         ) open_games
+         GROUP BY user_id HAVING COUNT(*) >= $2`,
+        [[String(challenge.creator_id), userId], this.maxActiveGames],
       );
-      if (busy.rows.length) throw conflict('One of the players is already in a game. Finish it first.');
+      if (capped.rows.length) {
+        const who = String(capped.rows[0].user_id);
+        const activeGames = await this.games.activeGamesFor([who], tx);
+        throw conflict(
+          who === userId
+            ? `You have ${activeGames.length} active games. Finish one before accepting another.`
+            : 'Your opponent has too many active games. Finish one before accepting another.',
+          { activeGames: activeGames.map((game) => game.gameId), limited: 'max_active_games' },
+        );
+      }
       const stake = Number(challenge.stake_cents);
       const terms = (challenge.terms as CompetitionTerms | null) ?? null;
       if (terms && input.acceptedTermsHash !== String(challenge.terms_hash)) {
@@ -815,16 +832,16 @@ export class CompetitionService {
       throw badRequest('You must review and accept the exact disclosed competition terms');
     }
     await this.assertEligible(userId, data.stakeCents);
-    // A player already on a board cannot also be looking for one: the sweep would
-    // hand them a second game they are not at.
-    const playing = await this.db.query<Row>(
-      `SELECT id FROM games
-        WHERE (white_id = $1 OR black_id = $1) AND status IN ('active', 'waiting')
-        LIMIT 1`, [userId],
-    );
-    if (playing.rows.length) {
-      throw conflict('You are already in a game. Finish it before joining the queue.');
+    // A player may hold up to MAX_ACTIVE_GAMES open boards; at the cap the queue
+    // is refused and the client is told which games to finish, with a Resume link
+    // for each — the old single-game limit produced an unfindable blocker.
+    const playing = await this.games.activeGamesFor([userId]);
+    if (playing.length >= this.maxActiveGames) {
+      throw conflict(`You have ${playing.length} active games. Finish one before joining the queue.`, {
+        activeGames: playing.map((game) => game.gameId), limited: 'max_active_games',
+      });
     }
+
     const ticketId = uuid();
     const profile = await this.db.query<Row>('SELECT rating FROM profiles WHERE user_id = $1', [userId]);
     const rating = Number(profile.rows[0]?.rating ?? 1500);

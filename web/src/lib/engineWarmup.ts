@@ -35,6 +35,11 @@ export async function warmEngine(): Promise<void> {
 
 export function warmEngineWhenIdle(): void {
   if (typeof window === 'undefined') return;
+  // Strictly bot/analysis routes: the WASM must never download on /, /play or
+  // /auth, however fast the connection claims to be. Those boards boot their own
+  // worker on mount; this only warms the HTTP cache ahead of the first move.
+  const path = window.location.pathname;
+  if (!path.startsWith('/bots') && !path.startsWith('/analysis') && !path.startsWith('/train')) return;
   const schedule = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
   if (typeof schedule === 'function') schedule(() => { void warmEngine(); }, { timeout: 5000 });
   else window.setTimeout(() => { void warmEngine(); }, 3000);

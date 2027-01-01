@@ -170,23 +170,33 @@ export class AuthService {
         throw new AppError(401, 'mfa_invalid', 'Invalid MFA code');
       }
     }
-    await this.db.query(
-      `UPDATE users SET failed_logins = 0, locked_until = NULL, last_login_at = now() WHERE id = $1`,
-      [row.id],
-    );
-    const session = await createSession(this.db, String(row.id), req, res);
+    // The reset and the session insert are independent; once the session
+    // exists, the audit row, the prior-sign-in check and the profile read are
+    // independent too. Running them one round trip at a time is what made a
+    // cold serverless login crawl (and, when the last one timed out, 500 after
+    // the session had already been minted).
+    const [session] = await Promise.all([
+      createSession(this.db, String(row.id), req, res),
+      this.db.query(
+        `UPDATE users SET failed_logins = 0, locked_until = NULL, last_login_at = now() WHERE id = $1`,
+        [row.id],
+      ),
+    ]);
     const ipHash = ipHashFromRequest(req);
-    await this.securityEvent(String(row.id), 'login_success', req, { sessionId: session.sessionId });
-    const prior = await this.db.query(
-      `SELECT id FROM security_events
-       WHERE user_id = $1 AND kind = 'login_success' AND ip_hash = $2
-         AND created_at < now() - interval '30 seconds' LIMIT 1`,
-      [row.id, ipHash],
-    );
+    const [, prior, user] = await Promise.all([
+      this.securityEvent(String(row.id), 'login_success', req, { sessionId: session.sessionId }),
+      this.db.query<Row>(
+        `SELECT id FROM security_events
+         WHERE user_id = $1 AND kind = 'login_success' AND ip_hash = $2
+           AND created_at < now() - interval '30 seconds' LIMIT 1`,
+        [row.id, ipHash],
+      ),
+      this.publicUser(String(row.id)),
+    ]);
     if (!prior.rows.length && this.mailer.configured) {
       await this.mailer.sendContent(data.email, newSignInEmail(new Date().toISOString()));
     }
-    return { user: await this.publicUser(String(row.id)), csrfToken: session.csrfToken };
+    return { user, csrfToken: session.csrfToken };
   }
 
   /** A username nobody has to keep: only used until the player picks a name. */

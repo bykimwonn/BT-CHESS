@@ -111,19 +111,32 @@ test('quick match: leaving the queue cannot produce both a bot game and a human 
   assert.ok(games.rows.length <= 1, 'at most one game exists for the leaver');
 });
 
-test('quick match: a player already on a board is refused a queue entry', async (t) => {
+test('quick match: several boards are allowed, the cap refuses with the open games', async (t) => {
   const harness = await createHarness();
   t.after(() => harness.close());
   const { white, black } = await makeUsers(harness, 'Busy');
-  const challenge = await white.post('/api/challenges', {
-    kind: 'open', timeControl: blitz, stakeCents: 0, ratingRange: 400,
-  });
-  assert.equal(challenge.status, 201, JSON.stringify(challenge.body));
-  const accepted = await black.post(`/api/challenges/${challenge.body.challenge.id}/accept`, {});
-  assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
+  const playOpenGame = async () => {
+    const challenge = await white.post('/api/challenges', {
+      kind: 'open', timeControl: blitz, stakeCents: 0, ratingRange: 400,
+    });
+    assert.equal(challenge.status, 201, JSON.stringify(challenge.body));
+    const accepted = await black.post(`/api/challenges/${challenge.body.challenge.id}/accept`, {});
+    assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
+  };
 
+  // Under the multi-game rule one unfinished board no longer blocks the queue:
+  // the player may search while it waits (the switcher on /play is how they get
+  // back to it). Only the cap itself refuses.
+  await playOpenGame();
   const join = await white.post('/api/matchmaking', { timeControl: blitz, stakeCents: 0, ratingRange: 300 });
-  assert.equal(join.status, 409, 'a player in an active game cannot also queue');
+  assert.equal(join.status, 202, 'a player with one active game may still queue');
+
+  for (let game = 2; game <= 8; game += 1) await playOpenGame();
+
+  const cappedJoin = await white.post('/api/matchmaking', { timeControl: blitz, stakeCents: 0, ratingRange: 300 });
+  assert.equal(cappedJoin.status, 409, 'a player at the active-game cap cannot queue');
+  assert.equal(cappedJoin.body.error.detail.limited, 'max_active_games');
+  assert.equal(cappedJoin.body.error.detail.activeGames.length, 8, 'the refusal carries every open game for Resume links');
 });
 
 test('bot fallback: a win earns no crown, no rating, no money and no ladder step', async (t) => {
@@ -439,8 +452,12 @@ test('direct challenge: accepting frees both players from the queue', async (t) 
     kind: 'direct', opponentUsername: 'QueueSender', timeControl: blitz, stakeCents: 0, ratingRange: 300,
   });
   assert.equal(second.status, 201, JSON.stringify(second.body));
-  const busyAccept = await creator.post(`/api/challenges/${second.body.challenge.id}/accept`, {});
-  assert.equal(busyAccept.status, 409, 'a player in a game cannot start another one');
+  // A second board is allowed under the multi-game rule (the cap is 8, and the
+  // 409-with-activeGames refusal at the cap is covered by the quick-match test).
+  const secondAccept = await creator.post(`/api/challenges/${second.body.challenge.id}/accept`, {});
+  assert.equal(secondAccept.status, 201, JSON.stringify(secondAccept.body));
+  const active = await creator.get('/api/games/active');
+  assert.equal(active.body.items.length, 2, 'both boards are listed as active for the switcher');
 });
 
 test('direct challenge: stakes are refused, and rated rematches stop counting after the daily cap', async (t) => {

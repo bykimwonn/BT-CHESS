@@ -20,6 +20,10 @@ const ROUTE_CHUNKS: Record<string, () => Promise<unknown>> = {
   '/wallet': () => import('../pages/WalletPage'),
   '/admin': () => import('../pages/AdminPage'),
   '/agent': () => import('../pages/AgentPage'),
+  '/exhibitions': () => import('../pages/ExhibitionsPage'),
+  '/settings': () => import('../pages/SettingsPage'),
+  // A bot link always carries the bot id segment, so match it by prefix below.
+  '/bots/': () => import('../pages/BotGamePage'),
 };
 
 const ROUTE_QUERIES: Record<string, Array<{ key: unknown[]; url: string }>> = {
@@ -43,7 +47,8 @@ function warm(queryClient: QueryClient, url: string, key: unknown[]): void {
 export function prefetchRoute(to: string, queryClient: QueryClient): void {
   const path = to.split('?')[0];
   // Chunk first (network), then the data (cache) — both are best effort.
-  void ROUTE_CHUNKS[path]?.().catch(() => undefined);
+  void (ROUTE_CHUNKS[path]?.() ?? (path.startsWith('/bots/') ? ROUTE_CHUNKS['/bots/']?.() : undefined))
+    ?.catch(() => undefined);
   for (const entry of ROUTE_QUERIES[path] ?? []) warm(queryClient, entry.url, entry.key);
 }
 

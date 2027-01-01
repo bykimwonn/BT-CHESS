@@ -44,6 +44,9 @@ export function BotGamePage() {
   //   ?local=1    a guest game that never reaches the server at all
   const preCreatedGameId = searchParams.get('game');
   const guestLocal = searchParams.get('local') === '1';
+  // `?control=5+0` only labels the offer: a guest game has no clock to enforce,
+  // and honouring it changed nothing but confused the label on the board.
+  const controlLabel = searchParams.get('control');
 
   const ladder = useQuery({ queryKey: ['bot-ladder', user?.id ?? 'guest'], queryFn: () => api<LadderView>('/bots') });
   const view = ladder.data?.bots.find((entry) => entry.id === botId);
@@ -135,7 +138,7 @@ export function BotGamePage() {
         {view && <span className={`pill ${view.state === 'crowned' ? 'gold' : 'accent'}`}>{view.state === 'crowned' ? 'Crowned' : `Level ${view.level}`}</span>}
       </div>
 
-      {loading && <div className="card"><span className="loading" /> Loading…</div>}
+      {loading && <div className="card" role="status" data-testid="bot-loading"><span className="loading" /> Loading…</div>}
 
       {!loading && !user && !guestLocal && (
         <div className="card">
@@ -149,15 +152,15 @@ export function BotGamePage() {
         </div>
       )}
 
-      {!loading && !user && guestLocal && !started && (
+      {!user && guestLocal && !started && (
         <section className="card bot-intro">
           <div className="bot-avatar large" aria-hidden="true">{bot.avatar}</div>
-          <h1>{bot.name} <span className="pill">Guest game</span></h1>
+          <h1>{bot.name} <span className="pill">Guest game</span>{controlLabel && <span className="pill accent">{controlLabel}</span>}</h1>
           <p className="soft">{bot.description}</p>
           <p className="tiny muted">
             Nothing in a guest game is saved, rated, ranked or counted — sign in if you want your wins to matter.
           </p>
-          <button className="btn btn-primary btn-block" onClick={() => setStarted({ gameId: null, bot: { id: bot.id, name: bot.name, level: bot.level, avatar: bot.avatar }, playerColor: colour, source: 'practice' })}>
+          <button className="btn btn-primary btn-block" data-testid="start-guest-game" onClick={() => setStarted({ gameId: null, bot: { id: bot.id, name: bot.name, level: bot.level, avatar: bot.avatar }, playerColor: colour, source: 'practice' })}>
             Start a guest game
           </button>
         </section>
@@ -256,7 +259,11 @@ function BotBoard({
             <strong>{profile.name}</strong>
             <div className="tiny muted">Bot · Level {profile.level}</div>
           </div>
-          {game.thinking && <span className="pill accent"><span className="loading" /> Thinking…</span>}
+          {game.thinking && (
+            <span className="pill accent" data-testid="bot-thinking" title={`Thinking for ${(game.thinkingMs / 1000).toFixed(1)}s`}>
+              <span className="loading" /> Thinking… {(game.thinkingMs / 1000).toFixed(0)}s
+            </span>
+          )}
         </div>
 
         <ChessBoard
@@ -273,22 +280,37 @@ function BotBoard({
           <span className="avatar" aria-hidden="true">🧑</span>
           <div>
             <strong>You</strong>
-            <div className="tiny muted">{game.canMove ? 'Your move' : game.thinking ? 'Waiting for the bot' : game.outcome ? 'Game over' : 'Waiting'}</div>
+            <div className="tiny muted">{game.canMove ? 'Your move' : game.thinking ? `Thinking… ${(game.thinkingMs / 1000).toFixed(0)}s` : game.outcome ? 'Game over' : 'Waiting'}</div>
           </div>
           <span className="tiny muted">{game.moves.length} moves · {Math.floor(game.elapsedMs / 60_000)}m</span>
         </div>
 
-        {(game.engineStatus === 'loading' || game.engineStatus === 'error' || game.botError) && (
-          <div className={`alert ${game.engineStatus === 'error' ? 'alert-danger' : 'alert-info'}`} role="status">
-            <strong>{game.engineStatus === 'error' ? 'The chess engine did not start' : 'Setting the bots up…'}</strong>
-            <div className="small">
-              {game.engineStatus === 'error'
-                ? 'This device may be low on memory. Retry, or come back on a fresh tab.'
-                : game.engineDetail}
+        {game.engineStatus === 'loading' && !game.botError && !game.thinking && (
+          <div className="alert alert-info" role="status" data-testid="bot-engine-loading">
+            <strong>Setting the bots up…</strong>
+            <div className="small">{game.engineDetail}</div>
+          </div>
+        )}
+
+        {game.engineStatus === 'error' && (
+          <div className="alert alert-danger" role="status" data-testid="bot-engine-error">
+            <strong>The chess engine did not start</strong>
+            <div className="small">{game.engineDetail}</div>
+            <div className="row" style={{ gap: '.5rem', marginTop: '.5rem', flexWrap: 'wrap' }}>
+              <button className="btn btn-sm" onClick={game.retryEngine}>Retry the engine</button>
+              <button className="btn btn-sm btn-ghost" onClick={game.retryBot}>Ask the bot anyway</button>
             </div>
-            <button className="btn btn-sm" style={{ marginTop: '.5rem' }} onClick={game.engineStatus === 'error' ? game.retryEngine : game.retryBot}>
-              Try again
-            </button>
+          </div>
+        )}
+
+        {game.botError && (
+          <div className="alert alert-danger" role="status" data-testid="bot-reply-error">
+            <strong>The bot stopped responding</strong>
+            <div className="small">{game.botError} Your position is still on the board — nothing has been lost.</div>
+            <div className="row" style={{ gap: '.5rem', marginTop: '.5rem', flexWrap: 'wrap' }}>
+              <button className="btn btn-sm" onClick={game.retryBot}>Retry</button>
+              {game.engineStatus === 'error' && <button className="btn btn-sm btn-ghost" onClick={game.retryEngine}>Retry the engine</button>}
+            </div>
           </div>
         )}
 

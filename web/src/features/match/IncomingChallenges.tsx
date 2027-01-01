@@ -25,7 +25,6 @@ export function useIncomingChallenges() {
     queryFn: () => api<{ items: ChallengeView[]; count: number }>('/challenges/incoming'),
     enabled: Boolean(user),
     refetchInterval: REFETCH_MS,
-    refetchOnWindowFocus: true,
     staleTime: 2_000,
   });
 }

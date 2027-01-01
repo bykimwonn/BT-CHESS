@@ -60,6 +60,8 @@ export function useBotGame({ profile, gameId, playerColor, onFinished, crownGame
   const chessRef = useRef(new Chess());
   const runRef = useRef(0);
   const finishedRef = useRef(false);
+  /** One bot calculation at a time: two timers can both ask, only one may run. */
+  const botBusyRef = useRef(false);
   const onFinishedRef = useRef(onFinished);
   onFinishedRef.current = onFinished;
 
@@ -94,9 +96,17 @@ export function useBotGame({ profile, gameId, playerColor, onFinished, crownGame
     })));
   }, [playerColor]);
 
+  /**
+   * End the game if it is over. Returns true only when a result was just decided.
+   *
+   * The guard was inverted here: "no result yet" was answered with `true`, so the
+   * first move a player made ended the game before the bot was ever asked for a
+   * reply — the ladder froze on "Waiting" forever with the board looking fine.
+   */
   const settle = useCallback(() => {
     const result = outcomeOf(chessRef.current, playerColor);
-    if (!result || finishedRef.current) return true;
+    if (!result) return false;
+    if (finishedRef.current) return true;
     finishedRef.current = true;
     setOutcome(result);
     setThinking(false);
@@ -108,7 +118,9 @@ export function useBotGame({ profile, gameId, playerColor, onFinished, crownGame
   const botMove = useCallback(async () => {
     const chess = chessRef.current;
     const run = runRef.current;
+    if (finishedRef.current || botBusyRef.current) return;
     if (chess.isGameOver() || chess.turn() === playerColor) return;
+    botBusyRef.current = true;
     setThinking(true);
     const ply = chess.history().length;
 
@@ -152,8 +164,54 @@ export function useBotGame({ profile, gameId, playerColor, onFinished, crownGame
       if (run !== runRef.current) return;
       setThinking(false);
       setBotError((error as Error).message || 'The bot stopped responding.');
+    } finally {
+      botBusyRef.current = false;
     }
   }, [engine, playerColor, profile, publish, settle]);
+
+  /** Milliseconds since the bot was asked for a reply, for the visible "Thinking…" timer. */
+  const [thinkingMs, setThinkingMs] = useState(0);
+  useEffect(() => {
+    if (!thinking) { setThinkingMs(0); return undefined; }
+    const started = Date.now();
+    setThinkingMs(0);
+    const timer = window.setInterval(() => setThinkingMs(Date.now() - started), 250);
+    return () => window.clearInterval(timer);
+  }, [thinking]);
+
+  /**
+   * A reply that has not arrived in ten seconds is a failure with a Retry button,
+   * not a board that looks stuck. The engine already has its own, much longer
+   * timeout for a slow phone; this is the safety net for a handshake that never
+   * started or a worker that died mid-search.
+   */
+  useEffect(() => {
+    if (!thinking) return undefined;
+    const timer = window.setTimeout(() => {
+      if (finishedRef.current) return;
+      // Invalidate the calculation still in flight: when (if) it ever answers,
+      // its continuation must not play a stale move over the Retry the player
+      // is about to tap.
+      runRef.current += 1;
+      botBusyRef.current = false;
+      setThinking(false);
+      setBotError('The bot has not replied. Tap Retry to ask again.');
+    }, 10_000);
+    return () => window.clearTimeout(timer);
+  }, [thinking]);
+
+  /**
+   * A reply may be due and nobody asked for it: the timer that follows a move can
+   * be cancelled by a remount or a takeback landing first. Half a second after
+   * any position change, if it is the bot's turn and nothing is thinking, ask.
+   */
+  useEffect(() => {
+    if (outcome || thinking || finishedRef.current) return undefined;
+    if (chessRef.current.isGameOver() || chessRef.current.turn() === playerColor) return undefined;
+    const timer = window.setTimeout(() => { void botMoveRef.current(); }, 500);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fen, outcome, thinking]);
 
   const [botError, setBotError] = useState<string | null>(null);
   const botMoveRef = useRef(botMove);
@@ -186,6 +244,7 @@ export function useBotGame({ profile, gameId, playerColor, onFinished, crownGame
     const chess = chessRef.current;
     if (!chess.history().length) return;
     runRef.current += 1;
+    botBusyRef.current = false;
     setThinking(false);
     setBotError(null);
     finishedRef.current = false;
@@ -205,12 +264,19 @@ export function useBotGame({ profile, gameId, playerColor, onFinished, crownGame
   }, [outcome]);
 
   return {
-    fen, moves, turn, lastMove, thinking, outcome, playerColor, gameId,
+    fen, moves, turn, lastMove, thinking, thinkingMs, outcome, playerColor, gameId,
     bookNote, botError, elapsedMs,
     engineStatus: engine.status,
     engineDetail: engine.detail,
     retryEngine: engine.retry,
-    retryBot: () => { setBotError(null); void botMoveRef.current(); },
+    retryBot: () => {
+      // A fresh generation: any calculation still in flight is stale and its
+      // continuation will stand down instead of playing over the new reply.
+      runRef.current += 1;
+      botBusyRef.current = false;
+      setBotError(null);
+      void botMoveRef.current();
+    },
     playPlayerMove, takeback, resign,
     /** True when the player is the side to move and nothing is thinking. */
     canMove: !outcome && turn === playerColor && !thinking,

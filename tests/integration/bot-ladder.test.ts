@@ -395,3 +395,23 @@ test('the schedule survives a restart: a fresh service serves the same game', as
     assert.ok(board.ply >= one.boards[index].ply, 'a restart never rewinds a board');
   }
 });
+
+test('exhibition live payload is cached briefly, then recomputed on the injected clock', async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const { ExhibitionService } = await import('../../server/bots/exhibitions.js');
+  const { createLogger } = await import('../../server/services/logger.js');
+
+  let clock = Date.now();
+  const service = new ExhibitionService(harness.db, createLogger(), { now: () => clock });
+  const first = await service.live();
+  const second = await service.live();
+  assert.equal(second, first, 'within the cache window the same payload object is served — no DB recompute');
+
+  // The TTL runs on the service clock, so advancing it past the window forces
+  // a recompute (and a later board position), exactly as production polls do.
+  clock += 2_500;
+  const third = await service.live();
+  assert.notEqual(third, first, 'after the window the payload is recomputed');
+  assert.equal(third.serverNow, clock);
+});

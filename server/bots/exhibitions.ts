@@ -108,6 +108,28 @@ interface GameTrack {
 }
 
 const FEN_CACHE_LIMIT = 400;
+/**
+ * How long a computed live() payload may be reused. The lobby polls this
+ * endpoint from every open browser; without the cache each poll re-read the
+ * pool, the cycles and four whole games from the database (2–4s on hosted
+ * Postgres). Two seconds is invisible against a board that advances on an
+ * anchor timeline measured in minutes, and it collapses a poll burst into
+ * one computation (single-flight below).
+ */
+const LIVE_CACHE_MS = 2_000;
+/**
+ * Pool id lists and counts only change when the pool is (re)seeded, which
+ * clears this cache; the TTL is just a backstop against another instance
+ * seeding while this one idles. Empty results are never cached.
+ */
+const IDS_CACHE_MS = 60_000;
+
+type LivePayload = {
+  serverNow: number;
+  boards: LiveBoard[];
+  pool: Record<string, number>;
+  inventory: Record<string, ExhibitionInventory>;
+};
 
 /**
  * Rows per seeding statement.
@@ -133,6 +155,11 @@ export class ExhibitionService {
   private seeding: Promise<void> | null = null;
   private schedulesReady = false;
   private tracks = new Map<string, GameTrack>();
+  private liveCache: { at: number; payload: LivePayload } | null = null;
+  private liveInflight: Promise<LivePayload> | null = null;
+  /** Pool rows are immutable once seeded (only shown counters move), so cache them whole. */
+  private gameCache = new Map<string, PoolRow>();
+  private idsCache = new Map<string, { at: number; ids: string[] }>();
 
   constructor(
     private db: Database,
@@ -165,6 +192,7 @@ export class ExhibitionService {
       const present = new Set(count.rows.filter((row) => Number(row.n) > 0).map((row) => String(row.time_control)));
       if (EXHIBITION_CONTROLS.every((control) => present.has(control))) {
         this.poolSeeded = true;
+        this.idsCache.clear();
         return;
       }
       const games = EXHIBITION_POOL;
@@ -212,6 +240,7 @@ export class ExhibitionService {
         inserted += written.rowCount ?? 0;
       }
       this.poolSeeded = true;
+      this.idsCache.clear();
       this.log.info({ games: games.length, inserted }, 'exhibition pool loaded');
     })();
     try {
@@ -246,12 +275,26 @@ export class ExhibitionService {
     this.schedulesReady = true;
   }
 
-  async live(): Promise<{
-    serverNow: number;
-    boards: LiveBoard[];
-    pool: Record<string, number>;
-    inventory: Record<string, ExhibitionInventory>;
-  }> {
+  /**
+   * The shared lobby payload. Cached for LIVE_CACHE_MS with single-flight:
+   * a burst of simultaneous polls computes once, and the next polls within
+   * the window are a map lookup. The TTL runs on this.now() (the injected
+   * clock in tests), never wall time the service did not ask for.
+   */
+  async live(): Promise<LivePayload> {
+    if (this.liveCache && this.now() - this.liveCache.at < LIVE_CACHE_MS) return this.liveCache.payload;
+    if (!this.liveInflight) {
+      this.liveInflight = this.computeLive()
+        .then((payload) => {
+          this.liveCache = { at: this.now(), payload };
+          return payload;
+        })
+        .finally(() => { this.liveInflight = null; });
+    }
+    return this.liveInflight;
+  }
+
+  private async computeLive(): Promise<LivePayload> {
     await this.ensurePool();
     // Each control owns its cycle row, so the boards advance in parallel. The
     // inventory reads stay in a second phase: they must observe the state
@@ -358,11 +401,17 @@ export class ExhibitionService {
   }
 
   private async poolIds(timeControl: ExhibitionTimeControl): Promise<string[]> {
+    const cached = this.idsCache.get(timeControl);
+    if (cached && this.now() - cached.at < IDS_CACHE_MS) return cached.ids;
     const result = await this.db.query<Row>(
       'SELECT id FROM exhibition_games WHERE time_control = $1 ORDER BY sequence_hash',
       [timeControl],
     );
-    return result.rows.map((row) => String(row.id));
+    const ids = result.rows.map((row) => String(row.id));
+    // Never cache an empty pool: seeding may land on another instance at any
+    // moment, and an empty cache would hide the boards for the whole TTL.
+    if (ids.length) this.idsCache.set(timeControl, { at: this.now(), ids });
+    return ids;
   }
 
   private async loadCycle(timeControl: ExhibitionTimeControl): Promise<{ order: string[]; position: number; anchorAt: number } | null> {
@@ -420,10 +469,12 @@ export class ExhibitionService {
   }
 
   private async poolGame(id: string): Promise<PoolRow | null> {
+    const cached = this.gameCache.get(id);
+    if (cached) return cached;
     const result = await this.db.query<Row>('SELECT * FROM exhibition_games WHERE id = $1', [id]);
     const row = result.rows[0];
     if (!row) return null;
-    return {
+    const game: PoolRow = {
       id: String(row.id),
       time_control: String(row.time_control) as ExhibitionTimeControl,
       moves: Array.isArray(row.moves) ? (row.moves as Array<{ uci: string; ms: number }>) : [],
@@ -439,6 +490,9 @@ export class ExhibitionService {
       sans: Array.isArray(row.sans) ? (row.sans as unknown[]).map(String) : null,
       initial_fen: row.initial_fen ? String(row.initial_fen) : null,
     };
+    if (this.gameCache.size > FEN_CACHE_LIMIT) this.gameCache.clear();
+    this.gameCache.set(id, game);
+    return game;
   }
 
   /**

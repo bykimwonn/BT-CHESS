@@ -14,6 +14,8 @@ import {
   makeChess, pgnWithHeaders, replayMoves, resultForWinner, terminalAfterMove,
 } from './rules.js';
 import { fideRatingChange } from '../../shared/rating.js';
+import { env } from '../config/env.js';
+import { arenaPoints } from '../tournament/scoring.js';
 
 export interface PresenceTracker { isConnected(userId: string): boolean }
 
@@ -58,6 +60,8 @@ interface GameRow extends Row {
   turn_started_at: string | null;
   clock_paused: boolean;
   terms: CompetitionTerms | null;
+  berserk_consent: Record<string,boolean> | null;
+  berserk_activation: Record<string,boolean> | null;
   tournament_id: string | null;
   draw_offer_by: string | null;
   started_at: string;
@@ -93,6 +97,52 @@ export class GameService {
     private readonly settlement: SettlementService,
     private readonly log: AppLogger,
   ) {}
+
+  async setBerserkConsent(userId:string,gameId:string,consent:boolean):Promise<{ mutuallyEnabled:boolean}> {
+    return this.db.transaction(async(tx)=>{
+      const game=await this.lockGame(tx,gameId);this.assertPlayer(userId,game);
+      if(game.status!=='active'||Number(game.terms?.stakeCents??0)<=0)throw conflict('Money Berserk is only available in an active staked game.');
+      if(!game.tournament_id||!env.tournamentStakedEnabled)throw forbidden('Money Berserk is not enabled for this game.');
+      const tournament=await tx.query<Row>('SELECT mode,allow_berserk FROM tournaments WHERE id=$1',[game.tournament_id]);
+      if(tournament.rows[0]?.mode!=='staked'||tournament.rows[0]?.allow_berserk!==true)throw forbidden('Money Berserk is not enabled for this tournament.');
+      const moves=await tx.query<Row>('SELECT 1 FROM moves WHERE game_id=$1 LIMIT 1',[gameId]);
+      if(moves.rows.length)throw conflict('Money Berserk consent must be recorded before the first move.');
+      const color=userId===String(game.white_id)?'white':'black';
+      const current=(game.berserk_consent??{}) as Record<string,boolean>;
+      if(current.white===true&&current.black===true&&!consent)throw conflict('Mutual Money Berserk consent is already active for this game.');
+      const next={...current,[color]:consent};
+      await tx.query('UPDATE games SET berserk_consent=$2::jsonb WHERE id=$1',[gameId,JSON.stringify(next)]);
+      const mutuallyEnabled=next.white===true&&next.black===true;
+      if(mutuallyEnabled) {
+        try { await this.settlement.reserveBerserkInTx(tx,gameId,String(game.white_id),String(game.black_id)); }
+        catch (error) {
+          if(error instanceof Error && /Insufficient available or reserved funds/.test(error.message)) throw conflict('Both players need at least $0.30 available to unlock Money Berserk.');
+          throw error;
+        }
+      }
+      await audit(tx,'berserk.consent_recorded','game',gameId,{color,consent,mutuallyEnabled},{type:'user',id:userId});
+      return {mutuallyEnabled};
+    });
+  }
+
+  async activateBerserk(userId:string,gameId:string):Promise<void> {
+    await this.db.transaction(async(tx)=>{
+      const game=await this.lockGame(tx,gameId);this.assertPlayer(userId,game);
+      if(game.status!=='active')throw conflict('This game is no longer active.');
+      const consent=game.berserk_consent??{};
+      if(consent.white!==true||consent.black!==true)throw forbidden('Both players must agree before Money Berserk can be used.');
+      const color=userId===String(game.white_id)?'white':'black';
+      const moved=await tx.query<Row>('SELECT 1 FROM moves WHERE game_id=$1 AND by_user_id=$2 LIMIT 1',[gameId,userId]);
+      if(moved.rows.length)throw conflict('Berserk must be activated before your first move.');
+      const activation={...(game.berserk_activation??{}),[color]:true};
+      const base=Math.floor(Number(game.time_control.baseMs)/2);
+      await tx.query(`UPDATE games SET berserk_activation=$2::jsonb,
+        white_clock_ms=CASE WHEN $3='white' THEN $4 ELSE white_clock_ms END,
+        black_clock_ms=CASE WHEN $3='black' THEN $4 ELSE black_clock_ms END WHERE id=$1`,
+        [gameId,JSON.stringify(activation),color,base]);
+      await audit(tx,'berserk.activated','game',gameId,{color,baseMs:base,incrementMs:0},{type:'user',id:userId});
+    });
+  }
 
   async createGame(input: CreateGameInput, tx?: Queryable): Promise<{ gameId: string; snapshot: GameSnapshot }> {
     if (tx) return this.createGameInTx(tx, input);
@@ -237,6 +287,9 @@ export class GameService {
       drawOfferBy: game.draw_offer_by,
       inCheck: chess.isCheck(),
       competition: game.terms ?? null,
+      berserk:{consent:{white:game.berserk_consent?.white===true,black:game.berserk_consent?.black===true},
+        activated:{white:game.berserk_activation?.white===true,black:game.berserk_activation?.black===true},
+        mutual:game.berserk_consent?.white===true&&game.berserk_consent?.black===true,maxExposureCents:30},
       connection: viewerId && isConnected(viewerId) ? 'connected' : 'offline',
       legalMoves: game.status === 'active' ? allLegalUci(chess) : [],
     };
@@ -286,7 +339,8 @@ export class GameService {
       } catch {
         throw badRequest('Illegal move');
       }
-      const increment = Number(game.time_control.incrementMs ?? 0);
+      const activation=game.berserk_activation??{};
+      const increment = activation[color==='w'?'white':'black']===true ? 0 : Number(game.time_control.incrementMs ?? 0);
       const moverClock = remaining + increment;
       const whiteClock = color === 'w' ? moverClock : Number(game.white_clock_ms);
       const blackClock = color === 'b' ? moverClock : Number(game.black_clock_ms);
@@ -504,20 +558,39 @@ export class GameService {
     // only the rating transfer is skipped.
     if (status === 'finished' && result !== 'void' && game.rated !== false) await this.updateRatings(tx, game, result);
     if (game.tournament_id && status === 'finished') {
-      const whitePoints = result === 'white' ? 2 : result === 'draw' ? 1 : 0;
-      const blackPoints = result === 'black' ? 2 : result === 'draw' ? 1 : 0;
-      await tx.query(
-        `UPDATE tournament_entries SET points = points + CASE
-           WHEN user_id = $2 THEN $3 WHEN user_id = $4 THEN $5 ELSE 0 END
-         WHERE tournament_id = $1 AND user_id IN ($2,$4)`,
-        [game.tournament_id, String(game.white_id), whitePoints, String(game.black_id), blackPoints],
-      );
+      const tournament = await tx.query<Row>(`SELECT format,mode,min_entry_cents,stake_cents FROM tournaments WHERE id=$1 FOR UPDATE`,[game.tournament_id]);
+      const arena = tournament.rows[0]?.format === 'arena';
+      for (const [playerId, won, drew] of [
+        [String(game.white_id),result==='white',result==='draw'],
+        [String(game.black_id),result==='black',result==='draw'],
+      ] as const) {
+        const entry = await tx.query<Row>(`SELECT streak FROM tournament_entries WHERE tournament_id=$1 AND user_id=$2 FOR UPDATE`,[game.tournament_id,playerId]);
+        const streak = Number(entry.rows[0]?.streak ?? 0);
+        const add = arena ? arenaPoints(won?'win':drew?'draw':'loss',streak).points : won?2:drew?1:0;
+        await tx.query(`UPDATE tournament_entries SET points=points+$3,wins=wins+$4,draws=draws+$5,losses=losses+$6,
+          streak=CASE WHEN $4=1 THEN streak+1 WHEN $5=1 THEN 0 ELSE 0 END
+          WHERE tournament_id=$1 AND user_id=$2`,[game.tournament_id,playerId,add,won?1:0,drew?1:0,won||drew?0:1]);
+      }
+      if (tournament.rows[0]?.mode === 'staked') {
+        const threshold = Math.max(Number(tournament.rows[0].min_entry_cents ?? 200),Number(tournament.rows[0].stake_cents ?? 0));
+        await tx.query(`UPDATE tournament_entries te SET status='paused_low_balance'
+          FROM wallet_accounts wa WHERE te.tournament_id=$1 AND te.user_id IN ($2,$3)
+            AND wa.owner_type='user' AND wa.owner_id=te.user_id AND wa.currency='USD' AND wa.purpose='available'
+            AND wa.available_cents < $4 AND te.status='active'`,[game.tournament_id,String(game.white_id),String(game.black_id),threshold]);
+      }
       await tx.query('UPDATE tournament_pairings SET result = $2 WHERE game_id = $1', [gameId, result]);
+      if(tournament.rows[0]?.format==='swiss') {
+        await tx.query(`UPDATE tournaments t SET status='finished',ended_at=COALESCE(ended_at,now()),updated_at=now()
+          WHERE t.id=$1 AND t.current_round>=t.total_rounds AND NOT EXISTS (
+            SELECT 1 FROM games active_game WHERE active_game.tournament_id=t.id AND active_game.status='active')`,[game.tournament_id]);
+      }
     }
     if (game.terms) {
       const settlement = await this.settlement.settleInTransaction(tx, {
         id: String(game.id), white_id: String(game.white_id), black_id: String(game.black_id),
         mode: String(game.mode), terms: game.terms as CompetitionTerms,
+        berserk_consent:game.berserk_consent as Record<string,boolean>|null,
+        berserk_activation:game.berserk_activation as Record<string,boolean>|null,
       } as SettlementGameRow, result, termination, { reason: termination });
       if (settlement.status === 'blocked') {
         this.log.warn({ gameId }, 'Settlement blocked by an open dispute');

@@ -92,6 +92,7 @@ export const timeControlSchema = z.object({
 export const challengeCreateSchema = z.object({
   kind: z.enum(['open', 'direct', 'private']),
   opponentUsername: z.string().trim().min(3).max(24).optional(),
+  opponentId: z.string().uuid().optional(),
   timeControl: timeControlSchema,
   stakeCents: stakeCentsSchema,
   ratingRange: z.number().int().min(50).max(1000).default(300),
@@ -99,7 +100,7 @@ export const challengeCreateSchema = z.object({
   creatorColor: z.enum(['random', 'white', 'black']).default('random'),
   /** Casual challenges are played and settled normally but move no rating. */
   rated: z.boolean().default(true),
-}).refine((c) => c.kind !== 'direct' || !!c.opponentUsername, 'Direct challenges need a username');
+}).refine((c) => c.kind !== 'direct' || !!c.opponentUsername || !!c.opponentId, 'Direct challenges need a target player');
 
 export const matchmakingSchema = z.object({
   timeControl: timeControlSchema,
@@ -123,6 +124,26 @@ export const tournamentCreateSchema = z.object({
   maxPlayers: z.number().int().min(2).max(128).default(32),
   rated: z.boolean().default(true),
   startsAt: z.string().datetime().nullable().optional(),
+  format: z.enum(['arena','swiss']).default('swiss'),
+  mode: z.enum(['free','staked']).default('free'),
+  isSponsored: z.boolean().default(false),
+  sponsorTotalCents: z.number().int().min(0).default(0),
+  stakeCents: z.number().int().min(0).default(0),
+  minEntryCents: z.number().int().min(0).default(200),
+  allowBerserk: z.boolean().default(true),
+  totalRounds: z.number().int().min(1).max(30).default(5),
+  minUniqueOpponents: z.number().int().min(1).max(128).default(3),
+  payoutStyle: z.enum(['winner_takes_all','split']).default('winner_takes_all'),
+  winnerCount: z.number().int().min(1).max(5).default(1),
+  prizesJson: z.array(z.object({ place:z.number().int().min(1).max(5), amountCents:z.number().int().positive() })).max(5).default([]),
+  requireId: z.boolean().default(true),
+}).superRefine((data,ctx)=>{
+  if(data.mode==='free' && data.stakeCents!==0) ctx.addIssue({code:'custom',path:['stakeCents'],message:'Free tournaments cannot have a per-game stake.'});
+  if(data.mode==='staked' && data.stakeCents<100) ctx.addIssue({code:'custom',path:['stakeCents'],message:'Choose a valid per-game stake.'});
+  if(data.isSponsored && data.sponsorTotalCents<=0) ctx.addIssue({code:'custom',path:['sponsorTotalCents'],message:'Enter a funded sponsor prize pool.'});
+  if(!data.isSponsored && data.sponsorTotalCents!==0) ctx.addIssue({code:'custom',path:['sponsorTotalCents'],message:'A prize pool requires sponsorship.'});
+  if(data.isSponsored && data.payoutStyle==='winner_takes_all' && data.prizesJson.length && (data.prizesJson.length!==1 || data.prizesJson[0]?.amountCents!==data.sponsorTotalCents)) ctx.addIssue({code:'custom',path:['prizesJson'],message:'Winner takes all must award the full sponsor pool to first place.'});
+  if(data.isSponsored && data.payoutStyle==='split' && (data.prizesJson.length!==data.winnerCount || data.prizesJson.reduce((sum,p)=>sum+p.amountCents,0)!==data.sponsorTotalCents)) ctx.addIssue({code:'custom',path:['prizesJson'],message:'Prize amounts must exactly match the sponsor pool and winner count.'});
 });
 
 export const jurisdictionPolicySchema = z.object({

@@ -30,6 +30,8 @@
 import type { Database, Queryable, Row } from '../db/client.js';
 import type { AppLogger } from '../services/logger.js';
 import { audit } from '../services/audit.js';
+import { notifyAdminEmail } from '../services/admin-alert.js';
+import type { Mailer } from '../services/mailer.js';
 import { uuid } from '../services/ids.js';
 import type { GameService } from '../games/service.js';
 import type { AnalysisService, GameAnalysis } from '../engine/analysis.js';
@@ -82,6 +84,7 @@ export class FairPlayAutomation {
     private readonly games: GameService,
     private readonly analysis: AnalysisService,
     private readonly log: AppLogger,
+    private readonly mailer?: Mailer,
   ) {}
 
   /** Screen one finished staked game for both players, then re-assess each. */
@@ -402,6 +405,13 @@ export class FairPlayAutomation {
         [userId, verdict.tier, verdict.score, JSON.stringify({ from: previousTier, to: verdict.tier, reason: verdict.reason, signals })],
       );
       await this.auditChange(userId, verdict);
+      if ((verdict.tier === 'review' || verdict.tier === 'restrict') && this.mailer) {
+        void this.db.query<Row>('SELECT username FROM users WHERE id=$1',[userId]).then((result) => {
+          notifyAdminEmail(this.mailer!,this.log,'Automatic fair-play flag',[
+            `Player: ${String(result.rows[0]?.username ?? 'Player')}`,`Tier: ${verdict.tier}`,`Reason: ${verdict.reason}`,
+          ],'/admin/fairplay');
+        }).catch((error: unknown) => this.log.warn({ err:error instanceof Error?error.message:'unknown error' },'could not prepare fair-play alert'));
+      }
     }
     if (verdict.tier === 'review' || verdict.tier === 'restrict') {
       await this.openAccountReview(userId, verdict);
@@ -425,7 +435,8 @@ export class FairPlayAutomation {
       `SELECT g.id FROM games g
         WHERE (g.white_id = $1 OR g.black_id = $1) AND g.status = 'finished'
           AND COALESCE((g.terms->>'stakeCents')::int, 0) > 0
-        ORDER BY g.ended_at DESC NULLS LAST, g.started_at DESC LIMIT 1`,
+        ORDER BY CASE WHEN (g.white_id = $1 AND g.result = 'white') OR (g.black_id = $1 AND g.result = 'black') THEN 0 ELSE 1 END,
+                 g.ended_at DESC NULLS LAST, g.started_at DESC LIMIT 1`,
       [userId],
     );
     const gameId = latest.rows[0]?.id;

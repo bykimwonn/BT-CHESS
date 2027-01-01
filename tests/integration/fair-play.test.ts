@@ -22,8 +22,8 @@ test('live staked telemetry is batched, attributed to the turn it happened on, a
 
   // It is white's turn with no moves played.
   const accepted = await telemetry(white, gameId, [
-    { type: 'visibility_hidden' }, { type: 'visibility_visible', durationMs: 30_000 },
-    { type: 'window_blur' }, { type: 'window_focus', durationMs: 12_000 },
+    { type: 'visibility_hidden', atPly: 0 }, { type: 'visibility_visible', durationMs: 30_000 },
+    { type: 'window_blur', atPly: 0 }, { type: 'window_focus', durationMs: 12_000 },
     { type: 'viewport_resize', detail: { significant: true, hasFocusedInput: false } },
     { type: 'viewport_resize', detail: { significant: true, hasFocusedInput: true } },
     { type: 'copy_attempt' },

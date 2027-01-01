@@ -2,6 +2,8 @@ import { z } from 'zod';
 import type { Database, Row } from '../db/client.js';
 import type { AppLogger } from '../services/logger.js';
 import { audit, notify } from '../services/audit.js';
+import { notifyAdminEmail } from '../services/admin-alert.js';
+import type { Mailer } from '../services/mailer.js';
 import { uuid } from '../services/ids.js';
 
 const CATEGORIES = ['account', 'game', 'feature', 'fair-play', 'other'] as const;
@@ -40,7 +42,7 @@ export interface SupportTicketView {
  * reference lets the player quote one code instead of re-describing the bug.
  */
 export class SupportService {
-  constructor(private readonly db: Database, private readonly log: AppLogger) {}
+  constructor(private readonly db: Database, private readonly log: AppLogger, private readonly mailer?: Mailer) {}
 
   private reference(): string {
     // UUID-derived, unambiguous alphabet (no 0/O/1/I), 6 characters.
@@ -74,6 +76,10 @@ export class SupportService {
       }
     });
     this.log.info({ reference, category: data.category, authenticated: Boolean(userId) }, 'support ticket created');
+    if (this.mailer) notifyAdminEmail(this.mailer,this.log,'New support message',[
+      `Sender: ${data.diagnostics.username ?? 'Player'} (${data.email})`,`Subject: ${data.category}`,
+      `Preview: ${data.message.replace(/\\s+/g,' ').slice(0,120)}`,
+    ],'/admin/support');
     const created = await this.db.query<Row>('SELECT created_at FROM support_tickets WHERE id = $1', [id]);
     return { reference, createdAt: created.rows[0]?.created_at ? String(created.rows[0].created_at) : new Date().toISOString() };
   }

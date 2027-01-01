@@ -6,6 +6,7 @@ import { createLogger, type AppLogger } from './logger.js';
 import { Mailer } from './mailer.js';
 import { EligibilityService } from '../eligibility/service.js';
 import { KycService } from '../kyc/service.js';
+import { NationalIdService } from '../kyc/national-id.js';
 import { SupportService } from '../support/service.js';
 import { AuthService } from '../auth/service.js';
 import { LedgerService } from '../finance/ledger.js';
@@ -32,6 +33,7 @@ export interface AppContext {
   mailer: Mailer;
   eligibility: EligibilityService;
   kyc: KycService;
+  nationalId: NationalIdService;
   support: SupportService;
   auth: AuthService;
   ledger: LedgerService;
@@ -58,7 +60,8 @@ export function createContext(db: Database, log: AppLogger = createLogger()): Ap
   const mailer = new Mailer(log);
   const eligibility = new EligibilityService(db, compliance, log);
   const kyc = new KycService(db, eligibility, log);
-  const support = new SupportService(db, log);
+  const nationalId = new NationalIdService(db, log, mailer);
+  const support = new SupportService(db, log, mailer);
   const ledger = new LedgerService(db);
   const settlement = new SettlementService(db, ledger, log);
   const games = new GameService(db, settlement, log);
@@ -67,16 +70,16 @@ export function createContext(db: Database, log: AppLogger = createLogger()): Ap
   const tournaments = new TournamentService(db, games, eligibility, log);
   const engine = new EngineService(log);
   const analysis = new AnalysisService(db, games, engine, log);
-  const fairPlayAutomation = new FairPlayAutomation(db, games, analysis, log);
-  const fairPlay = new FairPlayService(db, games, analysis, log, fairPlayAutomation);
+  const fairPlayAutomation = new FairPlayAutomation(db, games, analysis, log, mailer);
+  const fairPlay = new FairPlayService(db, games, analysis, log, fairPlayAutomation, mailer);
   const adapters = createAdapters();
   const payments = new PaymentService(db, ledger, auth, eligibility, compliance, adapters, log);
   // Payouts ask fair play whether the player has an open review on a staked win.
-  const manualMoney = new ManualMobileMoneyService(db, ledger, compliance, eligibility, auth, fairPlay);
+  const manualMoney = new ManualMobileMoneyService(db, ledger, compliance, eligibility, auth, fairPlay, mailer, log);
   const cash = new CashVoucherService(db, ledger, compliance, log);
   const admin = new AdminService(db, compliance, config, auth, games, ledger, settlement, payments, engine, analysis, mailer, log, fairPlayAutomation);
   return {
-    db, log, compliance, config, mailer, eligibility, kyc, support, auth, ledger, settlement, games,
+    db, log, compliance, config, mailer, eligibility, kyc, nationalId, support, auth, ledger, settlement, games,
     competition, tournaments, payments, manualMoney, cash, engine, analysis, fairPlay, fairPlayAutomation, admin, realtime: null,
   };
 }

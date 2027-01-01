@@ -17,6 +17,8 @@ export type FairPlayTelemetryEventType =
 export interface FairPlayTelemetryEvent {
   type: FairPlayTelemetryEventType;
   at?: string;
+  /** Ply when an away span began, captured on the client and bounded by the server. */
+  atPly?: number;
   /** How long the player was away, measured on return. */
   durationMs?: number;
   detail?: {
@@ -241,6 +243,7 @@ export interface GameSnapshot {
   drawOfferBy: string | null;
   inCheck: boolean;
   competition: CompetitionTerms | null;
+  berserk: { consent: { white:boolean; black:boolean }; activated: { white:boolean; black:boolean }; mutual:boolean; maxExposureCents:number };
   connection: 'connected' | 'reconnecting' | 'offline';
   legalMoves: string[];
 }
@@ -388,10 +391,20 @@ export interface EligibilityView {
   platform: { mode: OperatingMode; realMoneyEnabled: boolean; competitionsEnabled: boolean };
 }
 
+export type TournamentFormat = 'arena' | 'swiss';
+export type TournamentMode = 'free' | 'staked';
 export interface TournamentView {
   id: string;
   name: string;
-  mode: OperatingMode;
+  format: TournamentFormat;
+  mode: TournamentMode;
+  isSponsored: boolean;
+  sponsorTotalCents: number;
+  stakeCents: number;
+  minEntryCents: number;
+  allowBerserk: boolean;
+  totalRounds: number;
+  minUniqueOpponents: number;
   status: 'registration' | 'active' | 'finished';
   timeControl: TimeControl;
   maxPlayers: number;

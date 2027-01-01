@@ -3,6 +3,7 @@ import type { Server, Socket } from 'socket.io';
 import { SOCKET_EVENTS } from '../../shared/contracts.js';
 import { moveSchema } from '../../shared/validation.js';
 import type { AppContext } from '../services/context.js';
+import type { Row } from '../db/client.js';
 import { findSession, assertSocketOrigin, type AuthUser } from '../auth/session.js';
 import { AppError } from '../services/errors.js';
 import type { GameEvents } from './service.js';
@@ -207,6 +208,12 @@ export class RealtimeService {
     }
     if (events.terminal) {
       this.io.to(`game:${events.terminal.gameId}`).emit('game:terminal', events.terminal);
+      this.ctx.fairPlay.scheduleAutoReview(events.terminal.gameId);
+      void this.ctx.db.query<Row>('SELECT tournament_id FROM games WHERE id=$1',[events.terminal.gameId]).then((result)=>{
+        const tournamentId=result.rows[0]?.tournament_id;
+        if(tournamentId) return this.ctx.tournaments.pairArenaWaiting(String(tournamentId));
+        return undefined;
+      }).catch((error:unknown)=>this.ctx.log.warn({err:error instanceof Error?error.message:'unknown error'},'arena pairing recovery failed'));
     }
   }
 

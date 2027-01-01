@@ -6,6 +6,9 @@ import type { AuthService } from '../auth/service.js';
 import type { FairPlayService } from '../fairplay/service.js';
 import { LedgerService } from '../finance/ledger.js';
 import { audit, notify } from '../services/audit.js';
+import { notifyAdminEmail } from '../services/admin-alert.js';
+import type { Mailer } from '../services/mailer.js';
+import type { AppLogger } from '../services/logger.js';
 import { badRequest, conflict, forbidden, notFound, unavailable } from '../services/errors.js';
 import { uuid } from '../services/ids.js';
 import { formatMoney, type OperatorProviders, type PayoutFeeRuleView, type PayoutProvider, type PayoutQuoteView } from '../../shared/contracts.js';
@@ -84,7 +87,9 @@ export class ManualMobileMoneyService {
   constructor(private readonly db: Database, private readonly ledger: LedgerService, private readonly compliance: ComplianceState,
     private readonly eligibility: EligibilityService, private readonly auth: AuthService,
     /** Optional so a payout service can be built without the fair-play wiring in tests. */
-    private readonly fairPlay?: FairPlayService) {}
+    private readonly fairPlay?: FairPlayService,
+    private readonly mailer?: Mailer,
+    private readonly log?: AppLogger) {}
 
   enabled(): boolean { return env.mobileMoneyManualEnabled; }
 
@@ -329,8 +334,9 @@ export class ManualMobileMoneyService {
     const data = this.validate(input);
     const code = data.approvalCode?.trim();
     if (!code) throw badRequest('Enter the mobile-money transaction reference shown on your receipt.');
+    let created: Row;
     try {
-      return await this.db.transaction(async (tx) => {
+      created = await this.db.transaction(async (tx) => {
         await tx.query(`UPDATE users SET legal_name=$2,mobile_money_number=$3,mobile_money_provider=$4,updated_at=now() WHERE id=$1`,
           [userId, data.legalName, data.mobileMoneyNumber, data.provider]);
         const row = await tx.query<Row>(`INSERT INTO deposit_requests
@@ -344,6 +350,15 @@ export class ManualMobileMoneyService {
       if ((error as { code?: string }).code === '23505') throw conflict('That mobile-money transaction reference has already been submitted.');
       throw error;
     }
+    if (this.mailer && this.log) {
+      void this.db.query<Row>('SELECT username FROM users WHERE id=$1', [userId]).then((user) => {
+        notifyAdminEmail(this.mailer!, this.log!, 'New mobile-money deposit request', [
+          `Player: ${String(user.rows[0]?.username ?? 'Player')}`, `Provider: ${PROVIDER_LABEL[data.provider]}`,
+          `Amount: ${formatMoney(data.amountCents)}`, `Reference: ${code}`,
+        ], '/admin/payments');
+      }).catch((error: unknown) => this.log?.warn({ err: error instanceof Error ? error.message : 'unknown error' }, 'could not prepare deposit admin alert'));
+    }
+    return created;
   }
 
   /**
@@ -395,7 +410,7 @@ export class ManualMobileMoneyService {
     const payoutReference = `MMO-${uuid().replaceAll('-','').slice(0,16).toUpperCase()}`;
     const id = uuid();
     const currency = 'USD';
-    return this.db.transaction(async (tx) => {
+    const created = await this.db.transaction(async (tx) => {
       const userRows = await tx.query<Row>('SELECT status FROM users WHERE id=$1 FOR UPDATE',[userId]);
       if (!userRows.rows[0] || userRows.rows[0].status !== 'active') throw forbidden('Your account cannot request a withdrawal.');
       await tx.query(`UPDATE users SET legal_name=$2,mobile_money_number=$3,mobile_money_provider=$4,updated_at=now() WHERE id=$1`,
@@ -424,6 +439,19 @@ export class ManualMobileMoneyService {
       return {id,payout_reference:payoutReference,provider:data.provider,amount_cents:data.amountCents,
         net_send_cents:quote.netSendCents,fee_cents:quote.feeCents,is_free_tier:quote.isFreeTier,status:'pending'};
     });
+    if (this.mailer && this.log) {
+      void Promise.all([
+        this.db.query<Row>('SELECT username FROM users WHERE id=$1', [userId]),
+        this.fairPlay?.openStakedWinReviews(userId) ?? Promise.resolve([]),
+      ]).then(([user, holds]) => {
+        notifyAdminEmail(this.mailer!, this.log!, 'New mobile-money withdrawal request', [
+          `Player: ${String(user.rows[0]?.username ?? 'Player')}`, `Provider: ${PROVIDER_LABEL[data.provider]}`,
+          `Gross: ${formatMoney(data.amountCents)}`, `Net: ${formatMoney(preview.netCents)}`,
+          `Fair-play hold: ${holds.length ? 'active' : 'none'}`,
+        ], '/admin/payments');
+      }).catch((error: unknown) => this.log?.warn({ err: error instanceof Error ? error.message : 'unknown error' }, 'could not prepare withdrawal admin alert'));
+    }
+    return created;
   }
 
   async history(userId: string): Promise<{deposits:Row[];withdrawals:Row[]}> {
@@ -497,6 +525,13 @@ export class ManualMobileMoneyService {
       const result=await tx.query<Row>('SELECT * FROM withdrawal_requests WHERE id=$1 FOR UPDATE',[id]); const row=result.rows[0];
       if(!row) throw notFound('Withdrawal request not found'); if(String(row.user_id)===actorId) throw forbidden('You cannot pay your own withdrawal request.');
       if(row.status!=='pending') throw conflict('This withdrawal request has already been reviewed.');
+      const currentHold=await tx.query<Row>(`SELECT status,tier FROM player_fair_play_state WHERE user_id=$1 FOR UPDATE`,[row.user_id]);
+      const openWinReviews=await tx.query<Row>(`SELECT COUNT(*)::int AS n FROM match_reviews mr JOIN games g ON g.id=mr.game_id
+        WHERE mr.status IN ('open','reviewing') AND g.status='finished' AND COALESCE((g.terms->>'stakeCents')::int,0)>0
+        AND ((g.white_id=$1 AND g.result='white') OR (g.black_id=$1 AND g.result='black'))`,[row.user_id]);
+      const hasFairPlayHold=Number(openWinReviews.rows[0]?.n??0)>0 || currentHold.rows[0]?.status==='restricted'
+        || ['review','restrict'].includes(String(currentHold.rows[0]?.tier??''));
+      if(hasFairPlayHold&&!options.confirmFairPlay)throw conflict('This player has an active fair-play hold. Review it and explicitly confirm before paying.');
       const amount=Number(row.amount_cents), accounts=await this.ledger.ensureUserAccounts(tx,String(row.user_id),'USD');
       const external=await this.ledger.systemAccountId(tx,'USD','external');
       // The wallet deduction is the full requested amount; the operator sends

@@ -88,6 +88,8 @@ export function SettingsPage() {
   const eligibility = useQuery({ queryKey: ['me-international'], queryFn: () => api<EligibilityView>('/me/international'), enabled: tab === 'account' });
   const rail = useQuery({ queryKey: ['manual-mobile-money-config'], queryFn: () => api<RailConfig>('/payments/manual-mobile-money/config'), enabled: tab === 'account' });
   const mobileMoneyQuery = useQuery({ queryKey: ['mobile-money-profile'], enabled: Boolean(user) && tab === 'account', queryFn: () => api<{legal_name:string;mobile_money_number:string;mobile_money_provider:'ecocash'|'innbucks'}>('/me/mobile-money') });
+  const idCheck = useQuery({ queryKey: ['national-id-status'], enabled: Boolean(user) && tab === 'account', queryFn: () => api<{status:'none'|'pending'|'verified'|'rejected';rejectionReason:string|null}>('/verification/national-id') });
+  const playerPrivacy=useQuery({queryKey:['player-privacy'],enabled:Boolean(user)&&tab==='account',queryFn:()=>api<{hide_online_status:boolean;allow_direct_challenges:boolean}>('/me/player-privacy')});
   const me = useQuery({
     queryKey: ['me'],
     enabled: Boolean(user),
@@ -213,6 +215,32 @@ export function SettingsPage() {
     finally { setBusy(false); }
   };
 
+  const submitNationalId = async (file: File) => {
+    if (!['image/jpeg','image/png','image/webp'].includes(file.type)) { toast.error('Choose a JPG, PNG or WebP photo'); return; }
+    setBusy(true);
+    try {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+      let blob: Blob | null = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.78));
+      if (!blob || blob.size > 1_200_000) throw new Error('Photo is still too large. Choose a smaller image.');
+      const imageBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Could not read this photo.'));
+        reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+        reader.readAsDataURL(blob!);
+      });
+      await api('/verification/national-id', { method:'POST', body:{ imageBase64, mimeType:'image/jpeg' } });
+      await idCheck.refetch();
+      toast.success('ID photo submitted', 'Your photo will be deleted after review.');
+    } catch (error) { toast.error('Could not submit ID photo', errorMessage(error)); }
+    finally { setBusy(false); }
+  };
+
   const changePassword = async () => {
     if (password.next !== password.confirm) { toast.error('Passwords do not match'); return; }
     setBusy(true);
@@ -306,6 +334,22 @@ export function SettingsPage() {
                 {!emailVerified && <button className="btn" onClick={() => void sendVerificationEmail()} disabled={busy}>Resend verification email</button>}
               </div>
             </div>
+          </section>
+
+          <section className="card" aria-labelledby="player-privacy-title"><h2 className="card-title" id="player-privacy-title">Player privacy</h2>
+            <label className="field"><span><input type="checkbox" checked={playerPrivacy.data?.hide_online_status??false} onChange={e=>void api('/me/player-privacy',{method:'PATCH',body:{hideOnlineStatus:e.target.checked}}).then(()=>playerPrivacy.refetch())} /> Hide my online and recent activity</span></label>
+            <label className="field"><span><input type="checkbox" checked={playerPrivacy.data?.allow_direct_challenges??true} onChange={e=>void api('/me/player-privacy',{method:'PATCH',body:{allowDirectChallenges:e.target.checked}}).then(()=>playerPrivacy.refetch())} /> Allow direct challenges</span></label>
+          </section>
+          <section className="card" aria-labelledby="national-id-title">
+            <div className="card-header"><h2 className="card-title" id="national-id-title">Money tournament ID check</h2>
+              {idCheck.data?.status === 'verified' && <span className="pill pill-success">ID Verified</span>}
+            </div>
+            <p className="small soft">One-time ID check required for money tournaments. Your photo is deleted right after review. Free games never need an ID.</p>
+            {idCheck.data?.status === 'pending' ? <p className="small">Your photo is waiting for review.</p>
+              : idCheck.data?.status !== 'verified' && <label className="field"><span className="field-label">ID photo (JPG, PNG or WebP)</span>
+                <input className="input" type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) void submitNationalId(file); event.currentTarget.value = ''; }} />
+                {idCheck.data?.rejectionReason && <span className="field-error">{idCheck.data.rejectionReason}</span>}
+              </label>}
           </section>
 
           {railEnabled && <section className="card">

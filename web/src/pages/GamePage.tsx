@@ -140,7 +140,7 @@ export function GamePage() {
   // nothing to do with the result, and a finished game has nothing left to watch.
   const liveGame = !!game.snapshot && game.snapshot.status === 'active' && !game.isSpectator;
   const stakedGame = (game.snapshot?.competition?.stakeCents ?? 0) > 0;
-  const focusTelemetry = useFocusTelemetry({ gameId: id, active: liveGame, staked: stakedGame, ownTurn: !!game.isMyTurn });
+  const focusTelemetry = useFocusTelemetry({ gameId: id, active: liveGame, staked: stakedGame, ownTurn: !!game.isMyTurn, currentPly: game.snapshot?.moves.length ?? 0 });
 
   // Ping presence immediately on arrival: useGame then keeps the 5s heartbeat
   // running, but the opponent's board must not read "offline" for the first
@@ -319,6 +319,22 @@ export function GamePage() {
       {game.error && <div className="alert alert-danger" style={{ marginBottom: '1rem' }}>{game.error}</div>}
       {s.status === 'active' && !game.connected && <div className="alert alert-warning" style={{ marginBottom: '1rem' }}>Connection interrupted. The game continues on the server; reconnecting restores it.</div>}
       {s.status === 'disputed' && <div className="alert alert-warning" style={{ marginBottom: '1rem' }}>Under review by an administrator.</div>}
+      {s.status==='active' && (s.competition?.stakeCents??0)>0 && !s.berserk.mutual && s.moves.length===0 && game.viewerColor && (
+        <section className="alert" aria-label="Optional Money Berserk consent" style={{marginBottom:'1rem'}}>
+          <strong>Optional Money Berserk — agree separately</strong>
+          <p className="small">No extra money moves unless both players agree and a player activates before their first move. Each player’s extra exposure is capped at $0.30; the normal stake is unchanged. Declining has no penalty.</p>
+          <ul className="tiny"><li>One activates and wins: opponent pays $0.30</li><li>One activates and draws: opponent pays $0.05</li><li>One activates and loses: Berserker pays winner $0.10</li><li>Both activate: winner receives $0.30; draw has no extra transfer</li><li>Nobody activates: no extra transfer</li></ul>
+          {s.berserk.consent[game.viewerColor] ? <p className="small" role="status">Your consent is recorded. Waiting for the other player.</p> : <div className="row-wrap">
+            <button className="btn btn-sm btn-primary" onClick={()=>void api(`/games/${id}/berserk/consent`,{method:'POST',body:{consent:true}}).then(()=>game.refresh()).catch((error)=>toast.error('Could not enable Money Berserk',errorMessage(error)))}>I agree</button>
+            <button className="btn btn-sm" onClick={()=>void api(`/games/${id}/berserk/consent`,{method:'POST',body:{consent:false}}).then(()=>game.refresh()).catch((error)=>toast.error('Could not record choice',errorMessage(error)))}>No thanks</button>
+          </div>}
+        </section>
+      )}
+      {s.status==='active' && s.berserk.mutual && game.viewerColor && !s.berserk.activated[game.viewerColor]
+        && !s.moves.some((move)=>move.color===(game.viewerColor==='white'?'w':'b')) && <div className="alert" style={{marginBottom:'1rem'}}>
+          <strong>Mutual Money Berserk is available.</strong><p className="small">Activation halves your clock and removes your increment. Your reserved exposure is capped at $0.30.</p>
+          <button className="btn btn-sm btn-primary" onClick={()=>void api(`/games/${id}/berserk/activate`,{method:'POST',body:{}}).then(()=>game.refresh()).catch((error)=>toast.error('Could not activate Berserk',errorMessage(error)))}>⚡ Berserk</button>
+        </div>}
 
       <div className="play-grid">
         <div className="play-board-column">

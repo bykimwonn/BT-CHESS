@@ -5,6 +5,7 @@ import { audit, notify } from '../services/audit.js';
 import { uuid } from '../services/ids.js';
 import type { AppLogger } from '../services/logger.js';
 import { LedgerService, SYSTEM_ACCOUNTS, type JournalEntry } from './ledger.js';
+import { BERSERK_MAX_EXPOSURE_CENTS, berserkTransfer } from '../tournament/berserk.js';
 
 export interface SettlementOutcome {
   status: 'posted' | 'duplicate' | 'blocked' | 'skipped';
@@ -20,6 +21,8 @@ export interface SettlementGameRow extends Row {
   black_id: string;
   mode: string;
   terms: CompetitionTerms | null;
+  berserk_consent?: Record<string,boolean> | null;
+  berserk_activation?: Record<string,boolean> | null;
 }
 
 export class SettlementService {
@@ -28,6 +31,42 @@ export class SettlementService {
     private readonly ledger: LedgerService,
     private readonly log: AppLogger,
   ) {}
+
+  /** Reserve only the additional maximum Berserk exposure, never the match stake. */
+  async reserveBerserkInTx(tx:Queryable,gameId:string,whiteId:string,blackId:string):Promise<void> {
+    const white=await this.ledger.ensureUserAccounts(tx,whiteId,'USD');
+    const black=await this.ledger.ensureUserAccounts(tx,blackId,'USD');
+    await this.ledger.postTransaction({type:'berserk_reservation',reference:`BRK-RSV-${gameId}`,idempotencyKey:`berserk-reservation:${gameId}`,
+      description:'Reserve maximum additional Money Berserk exposure',currency:'USD',gameId,
+      entries:[{accountId:white.availableId,amountCents:-BERSERK_MAX_EXPOSURE_CENTS},{accountId:white.reservedId,amountCents:BERSERK_MAX_EXPOSURE_CENTS},
+        {accountId:black.availableId,amountCents:-BERSERK_MAX_EXPOSURE_CENTS},{accountId:black.reservedId,amountCents:BERSERK_MAX_EXPOSURE_CENTS}],
+      metadata:{purpose:'mutual_money_berserk_consent',maxExposureCents:BERSERK_MAX_EXPOSURE_CENTS}},tx);
+  }
+
+  private async settleBerserkInTx(tx:Queryable,game:SettlementGameRow,result:GameResult,actorId:string|null):Promise<void> {
+    if(game.berserk_consent?.white!==true || game.berserk_consent?.black!==true) return;
+    const activated=game.berserk_activation ?? {};
+    const transfer=berserkTransfer(activated.white===true,activated.black===true,result==='void'?'draw':result);
+    const white=await this.ledger.ensureUserAccounts(tx,String(game.white_id),'USD');
+    const black=await this.ledger.ensureUserAccounts(tx,String(game.black_id),'USD');
+    const accounts={white,black};
+    const entries:JournalEntry[]=[];
+    if(transfer){
+      const from=accounts[transfer.from],to=accounts[transfer.to];
+      entries.push({accountId:from.reservedId,amountCents:-transfer.cents},{accountId:to.availableId,amountCents:transfer.cents});
+    }
+    const used={white:transfer?.from==='white'?transfer.cents:0,black:transfer?.from==='black'?transfer.cents:0};
+    for(const color of ['white','black'] as const){
+      const release=BERSERK_MAX_EXPOSURE_CENTS-used[color];
+      if(release>0) entries.push({accountId:accounts[color].reservedId,amountCents:-release},{accountId:accounts[color].availableId,amountCents:release});
+    }
+    if(!entries.length) return;
+    const journal=await this.ledger.postTransaction({type:'berserk_settlement',reference:`BRK-${game.id}`,
+      idempotencyKey:`berserk-settlement:${game.id}`,description:'Money Berserk additional transfer and unused reservation release',
+      entries,currency:'USD',gameId:String(game.id),createdBy:actorId,
+      metadata:{result,whiteActivated:activated.white===true,blackActivated:activated.black===true,transfer}},tx);
+    await audit(tx,'berserk.settled','game',String(game.id),{result,transfer,ledgerTransactionId:journal.id},{type:actorId?'admin':'system',id:actorId});
+  }
 
   /** Derive payout journal lines from locked match terms. Pure and independently testable. */
   static entriesFor(
@@ -163,6 +202,8 @@ export class SettlementService {
       metadata: { result, termination, terms, winnerId },
     }, tx);
 
+    await this.settleBerserkInTx(tx,game,result,options.actorId ?? null);
+
     await tx.query(
       `UPDATE settlements SET status = 'posted', posted_at = now(), ledger_transaction_id = $2 WHERE id = $1`,
       [settlementId, journal.id],
@@ -186,7 +227,7 @@ export class SettlementService {
   /** Recovery job: settle any finished, funded game whose journal did not post. */
   async settlePending(limit = 50): Promise<{ checked: number; posted: number; blocked: number; failed: string[] }> {
     const candidates = await this.db.query<Row>(`
-      SELECT g.id, g.white_id, g.black_id, g.mode, g.terms, g.result, g.termination
+      SELECT g.id, g.white_id, g.black_id, g.mode, g.terms, g.result, g.termination, g.berserk_consent, g.berserk_activation
       FROM games g
       LEFT JOIN settlements s ON s.game_id = g.id
       WHERE g.status = 'finished' AND g.terms IS NOT NULL
@@ -200,6 +241,8 @@ export class SettlementService {
         const outcome = await this.db.transaction((tx) => this.settleInTransaction(tx, {
           id: String(row.id), white_id: String(row.white_id), black_id: String(row.black_id),
           mode: String(row.mode), terms: row.terms as CompetitionTerms,
+          berserk_consent:row.berserk_consent as Record<string,boolean>|null,
+          berserk_activation:row.berserk_activation as Record<string,boolean>|null,
         }, row.result as GameResult, String(row.termination ?? 'unknown')));
         if (outcome.status === 'posted') posted++;
         if (outcome.status === 'blocked') blocked++;

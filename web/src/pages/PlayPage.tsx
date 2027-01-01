@@ -5,7 +5,7 @@ import {
   ALLOWED_STAKES_CENTS, formatStakeCents,
   type PlatformStatus, type TimeControl,
 } from '@shared/contracts';
-import { api, errorMessage } from '../lib/api';
+import { api, cookie, errorMessage } from '../lib/api';
 import { summarizeMode } from '../lib/platformMode';
 import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
@@ -42,6 +42,8 @@ function QuickMatch() {
   const [busy, setBusy] = useState(false);
   const [queued, setQueued] = useState<{ ticketId: string; label: string } | null>(null);
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [queuedAt,setQueuedAt]=useState<number|null>(null);
+  const [elapsed,setElapsed]=useState(0);
 
   const choice = TIME_CONTROLS.find((entry) => entry.key === timeKey) ?? TIME_CONTROLS[1];
   const status = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
@@ -59,6 +61,12 @@ function QuickMatch() {
   });
 
   useEffect(() => { setTermsAccepted(false); }, [timeKey, stake]);
+  useEffect(()=>{if(!queuedAt)return;const tick=()=>setElapsed(Math.floor((Date.now()-queuedAt)/1000));tick();const timer=window.setInterval(tick,1000);return()=>window.clearInterval(timer)},[queuedAt]);
+  useEffect(()=>{
+    if(!queued)return;
+    const cancel=()=>{const csrf=cookie('rs_csrf');void fetch('/api/matchmaking',{method:'DELETE',credentials:'same-origin',keepalive:true,headers:csrf?{'X-CSRF-Token':csrf}:{}})};
+    window.addEventListener('pagehide',cancel);return()=>window.removeEventListener('pagehide',cancel);
+  },[queued]);
 
   const queueStatus = useQuery({
     queryKey: ['matchmaking-status', queued?.ticketId],
@@ -71,7 +79,7 @@ function QuickMatch() {
     const result = queueStatus.data;
     if (!queued || !result) return;
     if (result.status === 'matched' && result.gameId) {
-      setQueued(null);
+      setQueued(null);setQueuedAt(null);
       toast.success('Match found', 'Opening your game.');
       navigate(`/game/${result.gameId}`);
     } else if (result.status !== 'queued') {
@@ -80,7 +88,18 @@ function QuickMatch() {
     }
   }, [queueStatus.data, queued, toast, navigate]);
 
-  const join = async () => {
+  const chooseTime=async(key:string)=>{
+    if(queued){
+      const result=await api<{status:string;gameId?:string}>('/matchmaking',{method:'DELETE'});
+      setQueued(null);setQueuedAt(null);
+      if(result.status==='matched'&&result.gameId){navigate(`/game/${result.gameId}`);return;}
+    }
+    setTimeKey(key);
+    if(stake===0&&user)void join(key);
+  };
+
+  const join = async (requestedKey=timeKey) => {
+    if(busy)return;
     if (!user) { navigate('/auth?next=/play'); return; }
     if (stake > 0 && quote.data && !quote.data.allowed) {
       toast.error('Stakes are closed on this server', quote.data.blockers[0] ?? 'Money play has not been approved yet.');
@@ -91,16 +110,18 @@ function QuickMatch() {
       return;
     }
     setBusy(true);
+    const selected=TIME_CONTROLS.find((entry)=>entry.key===requestedKey)??choice;
     try {
       const result = await api<{ status: 'queued' | 'matched'; gameId?: string; ticketId: string }>('/matchmaking', {
         method: 'POST',
-        body: { timeControl: choice.timeControl, stakeCents: stake, ratingRange: 300, acceptedTermsHash: quote.data?.termsHash ?? undefined },
+        body: { timeControl: selected.timeControl, stakeCents: stake, ratingRange: 300, acceptedTermsHash: quote.data?.termsHash ?? undefined },
       });
       if (result.status === 'matched' && result.gameId) {
         toast.success('Match found', 'Opening your game.');
         navigate(`/game/${result.gameId}`);
       } else {
-        setQueued({ ticketId: result.ticketId, label: choice.label });
+        setQueued({ ticketId: result.ticketId, label: selected.label });
+        setQueuedAt(Date.now());
       }
     } catch (error) { toast.error('Could not join the queue', errorMessage(error)); }
     finally { setBusy(false); }
@@ -117,7 +138,7 @@ function QuickMatch() {
       <div className="stack">
         <div className="segmented" role="group" aria-label="Quick match time control">
           {TIME_CONTROLS.map((entry) => (
-            <button key={entry.key} type="button" aria-pressed={timeKey === entry.key} onClick={() => setTimeKey(entry.key)}>
+            <button key={entry.key} type="button" aria-pressed={timeKey === entry.key} disabled={busy} onClick={() => void chooseTime(entry.key)}>
               {entry.label}
             </button>
           ))}
@@ -136,19 +157,20 @@ function QuickMatch() {
         {stake > 0 && quote.isLoading && <span className="loading" />}
         {queued ? (
           <div className="alert alert-warning">
-            <strong>Waiting for an opponent ({queued.label}).</strong>
-            <div className="small">No opponent exists yet — you move to the board automatically when another real account matches.</div>
+            <strong>Searching for a player ({queued.label}) · {Math.floor(elapsed/60)}:{String(elapsed%60).padStart(2,'0')}</strong>
+            <div className="small">Search continues while you wait. The optional bot fallback is not available in this build.</div>
+            {elapsed>=12&&<div className="small" role="status">No player available right now. A [BOT] fallback is not yet configured.</div>}
             <button className="btn btn-sm" style={{ marginTop: '.5rem' }}
-              onClick={() => void api('/matchmaking', { method: 'DELETE' }).then(() => setQueued(null)).catch(() => undefined)}>
+              onClick={() => void api<{status:string;gameId?:string}>('/matchmaking', { method: 'DELETE' }).then((result) => {setQueued(null);setQueuedAt(null);if(result.status==='matched'&&result.gameId)navigate(`/game/${result.gameId}`)}).catch(() => undefined)}>
               Cancel queue
             </button>
           </div>
-        ) : (
+        ) : stake>0 ? (
           <button className="btn btn-primary btn-block" onClick={() => void join()}
-            disabled={busy || (stake > 0 && (quote.isLoading || !termsAccepted || (!!quote.data && !quote.data.allowed)))}>
-            {busy ? <span className="loading" /> : <Icon name="play" size={16} />} Find a game
+            disabled={busy || quote.isLoading || !termsAccepted || (!!quote.data && !quote.data.allowed)}>
+            {busy ? <span className="loading" /> : <Icon name="play" size={16} />} Find a staked game
           </button>
-        )}
+        ) : <p className="tiny muted">Choose a time control to start searching immediately.</p>}
         {!user && <p className="tiny muted" style={{ margin: 0 }}>Sign in to join matchmaking.</p>}
       </div>
     </section>
@@ -159,8 +181,13 @@ export function PlayPage() {
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const navigate=useNavigate();const toast=useToast();
   const status = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
   const mode = summarizeMode(status.data);
+  const [playerQuery,setPlayerQuery]=useState('');const [debouncedQuery,setDebouncedQuery]=useState('');
+  useEffect(()=>{const timer=window.setTimeout(()=>setDebouncedQuery(playerQuery.trim()),250);return()=>window.clearTimeout(timer)},[playerQuery]);
+  const playerResults=useQuery({queryKey:['player-search',debouncedQuery],queryFn:()=>api<{items:Array<{username:string;displayName:string;rating:number;presence:string}>}>(`/users/search?q=${encodeURIComponent(debouncedQuery)}&limit=10`),enabled:!!user&&debouncedQuery.length>=2,staleTime:5_000});
+  const incoming=useQuery({queryKey:['incoming-challenges'],queryFn:()=>api<{items:Array<{id:string;creator:{username:string};timeControl:TimeControl}>}>('/challenges/incoming'),enabled:!!user,refetchInterval:5_000});
 
   // `?mode=stakes` opens the staked ladder; `?mode=invite` opens the link flow.
   const requested = searchParams.get('mode');
@@ -194,6 +221,17 @@ export function PlayPage() {
         </div>
       </section>
 
+      {user&&<section className="card" aria-label="Find players" style={{marginBottom:'1rem'}}>
+        <label htmlFor="player-search"><strong>Find a player</strong></label>
+        <input id="player-search" className="input" value={playerQuery} onChange={e=>setPlayerQuery(e.target.value)} placeholder="Search username (2+ characters)" />
+        {playerResults.data?.items.map(player=><div key={player.username} className="spread" style={{padding:'.45rem 0'}}>
+          <span><a href={`/profile/${encodeURIComponent(player.username)}`}>{player.displayName} <span className="muted">@{player.username}</span></a> · {player.rating} · {player.presence==='online'?'Online':player.presence==='recent'?'Recently active':'Presence hidden'}</span>
+          <button className="btn btn-sm" onClick={()=>void api('/challenges',{method:'POST',body:{kind:'direct',opponentUsername:player.username,timeControl:TIME_CONTROLS.find(x=>x.key==='3+2')!.timeControl,stakeCents:0,rated:true}}).then(()=>toast.success('Challenge sent',`Invitation sent to ${player.username}.`)).catch(e=>toast.error('Could not challenge player',errorMessage(e)))}>Challenge</button>
+        </div>)}
+      </section>}
+      {incoming.data?.items.map(ch=><section className="alert" key={ch.id} style={{marginBottom:'.5rem'}}><strong>Challenge from {ch.creator.username}</strong> · {ch.timeControl.category}
+        <div className="row-wrap"><button className="btn btn-sm btn-primary" onClick={()=>void api<{gameId:string}>(`/challenges/${ch.id}/accept`,{method:'POST',body:{}}).then(r=>navigate(`/game/${r.gameId}`)).catch(e=>toast.error('Could not accept',errorMessage(e)))}>Accept</button><button className="btn btn-sm" onClick={()=>void api(`/challenges/${ch.id}/decline`,{method:'POST',body:{}}).then(()=>void queryClient.invalidateQueries({queryKey:['incoming-challenges']}))}>Decline</button></div>
+      </section>)}
       <div className="play-layout">
         <div className="stack">
           <CreateGameCard

@@ -62,6 +62,18 @@ function StatusBanner() {
   );
 }
 
+function HeaderPlayerSearch(){
+  const {user}=useAuth();const [q,setQ]=useState('');const [debounced,setDebounced]=useState('');
+  useEffect(()=>{const timer=window.setTimeout(()=>setDebounced(q.trim()),250);return()=>window.clearTimeout(timer)},[q]);
+  const results=useQuery({queryKey:['header-player-search',debounced],queryFn:()=>api<{items:Array<{username:string;displayName:string;rating:number;presence:string}>}>(`/users/search?q=${encodeURIComponent(debounced)}&limit=10`),enabled:!!user&&debounced.length>=2,staleTime:5_000});
+  if(!user||user.role==='admin')return null;
+  return <div className="notification-menu header-player-search"><input aria-label="Search players" className="input" style={{width:140,padding:'.4rem .55rem'}} value={q} onChange={e=>setQ(e.target.value)} placeholder="Find players" />
+    {q.trim().length>=2&&results.data&&<div className="notification-popover" role="listbox" aria-label="Player search results">{results.data.items.map(p=><Link key={p.username} className="nav-link" to={`/profile/${encodeURIComponent(p.username)}`} onClick={()=>setQ('')}>
+      {p.displayName} <span className="tiny muted">@{p.username} · {p.presence==='online'?'Online':p.presence==='recent'?'Recently active':'Presence hidden'}</span>
+    </Link>)}</div>}
+  </div>;
+}
+
 function Notifications({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => void }) {
   const { user } = useAuth();
   const { data, refetch } = useQuery({
@@ -193,6 +205,7 @@ export function Layout() {
             </>}
           </nav>
           <div className="header-actions">
+            <HeaderPlayerSearch />
             {user?.role !== 'admin' && <><span className="header-status"><DeviceStatusBar showReminders={false} /></span>
             <span className="header-install"><InstallAppButton /></span></>}
             <button className="btn btn-icon btn-ghost" onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>

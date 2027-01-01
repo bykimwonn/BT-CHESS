@@ -11,6 +11,8 @@ import type { AppLogger } from '../services/logger.js';
 import { badRequest, conflict, forbidden, notFound } from '../services/errors.js';
 import { uuid } from '../services/ids.js';
 import { audit } from '../services/audit.js';
+import { notifyAdminEmail } from '../services/admin-alert.js';
+import type { Mailer } from '../services/mailer.js';
 import type { AnalysisService } from '../engine/analysis.js';
 import type { GameService } from '../games/service.js';
 import type { FairPlayReportReason, FairPlayTelemetryEvent } from '../../shared/contracts.js';
@@ -54,6 +56,7 @@ export class FairPlayService {
     private readonly log: AppLogger,
     /** Phase 2: the statistical screen that decides what needs a person at all. */
     private readonly automation?: FairPlayAutomation,
+    private readonly mailer?: Mailer,
   ) {}
 
   /**
@@ -76,11 +79,12 @@ export class FairPlayService {
     if (!events.length) return { accepted: 0, ignored: 'empty' };
     const batch = events.slice(0, MAX_EVENTS_PER_BATCH);
 
-    // Whose turn it is comes from the persisted move list, not from the browser.
-    const ply = Number((await this.db.query<Row>(
+    // The client captures the ply when the away span starts. A delayed batch
+    // must not be attributed to the later turn; each submitted ply is bounded
+    // against the authoritative move count below.
+    const currentPly = Number((await this.db.query<Row>(
       'SELECT COUNT(*)::int AS n FROM moves WHERE game_id = $1', [String(row.id)],
     )).rows[0]?.n ?? 0);
-    const myTurn = (ply % 2 === 0 ? 'w' : 'b') === color;
 
     const delta: FocusDelta = {
       awayEvents: 0, awayMs: 0, turnSyncedSwitches: 0, splitScreenFlags: 0, copyAttempts: 0,
@@ -93,7 +97,11 @@ export class FairPlayService {
         case 'window_blur':
           // The start of an away span: the turn it began on is what matters.
           delta.awayEvents = (delta.awayEvents ?? 0) + 1;
-          if (myTurn) delta.turnSyncedSwitches = (delta.turnSyncedSwitches ?? 0) + 1;
+          const atPly = event.atPly;
+          if (Number.isInteger(atPly) && atPly! >= 0 && atPly! <= currentPly
+            && (atPly! % 2 === 0 ? 'w' : 'b') === color) {
+            delta.turnSyncedSwitches = (delta.turnSyncedSwitches ?? 0) + 1;
+          }
           accepted += 1;
           break;
         case 'visibility_visible':
@@ -170,6 +178,7 @@ export class FairPlayService {
     if (this.considered.has(gameId)) return;
     this.considered.add(gameId);
     void this.autoReview(gameId).catch((error) => {
+      this.considered.delete(gameId);
       this.log.warn({ gameId, err: (error as Error).message }, 'automatic fair-play review failed');
     });
   }
@@ -189,7 +198,7 @@ export class FairPlayService {
     }
     if (String(row.status) === 'active') throw badRequest('You can report a game once it has finished');
     const username = String((await this.db.query<Row>('SELECT username FROM users WHERE id = $1', [userId])).rows[0]?.username ?? 'player');
-    return this.db.transaction(async (tx) => {
+    const reported = await this.db.transaction(async (tx) => {
       const inserted = await tx.query<Row>(
         `INSERT INTO fair_play_signals (game_id, user_id, kind, score, detail)
          VALUES ($1,$2,'player_report',0,$3::jsonb)
@@ -216,6 +225,10 @@ export class FairPlayService {
       await audit(tx, 'fair_play.player_report', 'game', gameId, { reason: input.reason, reviewId }, { type: 'user', id: userId });
       return { reviewId };
     });
+    if (this.mailer) notifyAdminEmail(this.mailer,this.log,'New player game report',[
+      `Reporter: ${username}`,`Game: ${gameId}`,`Reason: ${REPORT_LABELS[input.reason]}`,
+    ],'/admin/fairplay');
+    return reported;
   }
 
   /** Whether the viewer can report this game, and whether they already have. */
@@ -254,13 +267,22 @@ export class FairPlayService {
         ORDER BY mr.created_at DESC LIMIT 50`,
       [userId],
     );
-    return result.rows.map((row) => ({
+    const reviews = result.rows.map((row) => ({
       reviewId: String(row.id),
       gameId: String(row.game_id),
       status: String(row.status),
       reason: String(row.reason),
       createdAt: new Date(String(row.created_at)).toISOString(),
     }));
+    const state = await this.db.query<Row>(
+      `SELECT status, tier, reason FROM player_fair_play_state
+        WHERE user_id = $1 AND (status = 'restricted' OR tier IN ('review','restrict'))`, [userId],
+    );
+    if (state.rows[0]) reviews.push({
+      reviewId: `account:${userId}`, gameId: '', status: String(state.rows[0].tier ?? state.rows[0].status),
+      reason: String(state.rows[0].reason ?? 'Account fair-play review is active'), createdAt: new Date().toISOString(),
+    });
+    return reviews;
   }
 
   /** `openStakedWinReviews` for a whole page of players, in one query. */

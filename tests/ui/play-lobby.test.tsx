@@ -90,6 +90,25 @@ describe('play lobby', () => {
     expect(screen.getByTestId('quick-match')).toBeTruthy();
   });
 
+  it('one tap on 5+0 starts free matchmaking and shows the elapsed search state', async()=>{
+    const fetchMock=vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
+      const url=String(input);
+      if(url.includes('/api/auth/session'))return json({user:{id:'u1',username:'tariro',rating:1580,role:'player'},csrfToken:'csrf',mfaEnabled:false});
+      if(url.includes('/api/status'))return json({mode:'free',realMoneyEnabled:false,competitionsEnabled:false,freeChessEnabled:true});
+      if(url.includes('/api/matchmaking')&&init?.method==='POST')return json({status:'queued',ticketId:'ticket-1'},202);
+      if(url.includes('/api/matchmaking'))return json({status:'queued',ticketId:'ticket-1'});
+      if(url.includes('/api/challenges'))return json({items:[],total:0});
+      return json({items:[],unread:0});
+    });
+    vi.stubGlobal('fetch',fetchMock);
+    renderLobby();
+    const panel=within(await screen.findByTestId('quick-match'));const button=panel.getByRole('button',{name:'5+0'});button.click();
+    await waitFor(()=>expect(fetchMock.mock.calls.some(([url,init])=>String(url).includes('/api/matchmaking')&&init?.method==='POST')).toBe(true));
+    const call=fetchMock.mock.calls.find(([url,init])=>String(url).includes('/api/matchmaking')&&init?.method==='POST');
+    expect(JSON.parse(String(call?.[1]?.body)).timeControl.baseMs).toBe(300000);
+    expect(await screen.findByText(/Searching for a player \(5\+0\)/)).toBeTruthy();
+  });
+
   it('limits quick match to a compact chip row', async () => {
     renderLobby();
     const panel = await screen.findByTestId('quick-match');

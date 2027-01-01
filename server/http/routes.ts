@@ -65,6 +65,7 @@ const fairPlayTelemetrySchema = z.object({
     ]),
     at: z.string().datetime().optional(),
     durationMs: z.number().int().min(0).max(6 * 3_600_000).optional(),
+    atPly: z.number().int().min(0).max(10_000).optional(),
     detail: z.object({
       significant: z.boolean().optional(),
       hasFocusedInput: z.boolean().optional(),
@@ -198,6 +199,7 @@ export function createApiRouter(ctx: AppContext): Router {
   const analysisLimiter = rateLimit({
     windowMs: 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false,
   });
+  const userSearchLimiter = rateLimit({windowMs:60_000,limit:30,standardHeaders:'draft-7',legacyHeaders:false});
   // Telemetry is batched by the browser (a few events per batch), so this only
   // bounds a client that is behaving badly.
   const fairPlayTelemetryLimiter = rateLimit({
@@ -466,6 +468,15 @@ export function createApiRouter(ctx: AppContext): Router {
   router.get('/auth/kyc/sessions', protectedRoute, wrap(async (req, res) => {
     res.json({ items: await ctx.kyc.sessionsFor(user(req).id), providerConfigured: ctx.kyc.settings().configured });
   }));
+  router.get('/verification/national-id', protectedRoute, wrap(async (req, res) => {
+    const result = await db.query<Row>('SELECT id_verification_status,id_verified_at,id_rejection_reason FROM users WHERE id=$1',[user(req).id]);
+    const row = result.rows[0];
+    res.json({ status:String(row?.id_verification_status ?? 'none'), verifiedAt:row?.id_verified_at ?? null, rejectionReason:row?.id_rejection_reason ?? null });
+  }));
+  router.post('/verification/national-id', protectedRoute, authLimiter, wrap(async (req, res) => {
+    const input = z.object({ imageBase64: z.string().min(1).max(1_700_000), mimeType: z.enum(['image/jpeg','image/png','image/webp']) }).parse(req.body);
+    res.status(201).json(await ctx.nationalId.submit(user(req).id, input.imageBase64, input.mimeType));
+  }));
   router.post('/auth/kyc/webhook', wrap(async (req, res) => {
     // Signature over the exact raw bytes: never re-serialise before verifying.
     const raw = typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {});
@@ -587,6 +598,14 @@ export function createApiRouter(ctx: AppContext): Router {
    * Focus telemetry from a live board. Signals only: a spectator or a finished
    * game is acknowledged and dropped, and nothing here can sanction a player.
    */
+  router.post('/games/:id/berserk/consent', protectedRoute, wrap(async (req,res)=>{
+    const input=z.object({consent:z.boolean()}).parse(req.body);
+    res.json(await ctx.games.setBerserkConsent(user(req).id,z.string().uuid().parse(req.params.id),input.consent));
+  }));
+  router.post('/games/:id/berserk/activate', protectedRoute, wrap(async (req,res)=>{
+    await ctx.games.activateBerserk(user(req).id,z.string().uuid().parse(req.params.id));
+    res.json({ok:true});
+  }));
   router.post('/games/:id/fair-play/telemetry', protectedRoute, fairPlayTelemetryLimiter, wrap(async (req, res) => {
     const gameId = z.string().uuid().parse(req.params.id);
     const input = fairPlayTelemetrySchema.parse(req.body ?? {});
@@ -1153,6 +1172,27 @@ export function createApiRouter(ctx: AppContext): Router {
     const input = z.object({ stakeCents: z.number().int().min(50).max(50_000), feeBps: z.number().int().min(0).max(2500).default(500) }).parse(req.body);
     res.json({ quote: quoteTerms(input.stakeCents, input.feeBps), explanation: formatCents(quoteTerms(input.stakeCents, input.feeBps).payoutCents) });
   }));
+  router.get('/users/search', protectedRoute, userSearchLimiter, wrap(async(req,res)=>{
+    const q=String(req.query.q??'');
+    const limit=intParam(req.query.limit,10,10);
+    res.json({items:await ctx.competition.searchUsers(user(req).id,q,limit)});
+  }));
+  router.post('/users/:id/block', protectedRoute, wrap(async(req,res)=>{
+    const target=z.string().uuid().parse(req.params.id);if(target===user(req).id)throw badRequest('You cannot block yourself');
+    await db.query(`INSERT INTO user_blocks(blocker_id,blocked_id) VALUES($1,$2) ON CONFLICT DO NOTHING`,[user(req).id,target]);res.status(201).json({blocked:true});
+  }));
+  router.delete('/users/:id/block', protectedRoute, wrap(async(req,res)=>{
+    await db.query(`DELETE FROM user_blocks WHERE blocker_id=$1 AND blocked_id=$2`,[user(req).id,z.string().uuid().parse(req.params.id)]);res.json({blocked:false});
+  }));
+  router.get('/me/player-privacy', protectedRoute, wrap(async(req,res)=>{
+    const row=await db.query<Row>(`SELECT hide_online_status,allow_direct_challenges FROM profiles WHERE user_id=$1`,[user(req).id]);res.json(row.rows[0]??{hide_online_status:false,allow_direct_challenges:true});
+  }));
+  router.patch('/me/player-privacy', protectedRoute, wrap(async(req,res)=>{
+    const input=z.object({hideOnlineStatus:z.boolean().optional(),allowDirectChallenges:z.boolean().optional()}).refine(v=>Object.keys(v).length>0).parse(req.body);
+    const updated=await db.query<Row>(`UPDATE profiles SET hide_online_status=COALESCE($2,hide_online_status),allow_direct_challenges=COALESCE($3,allow_direct_challenges),updated_at=now() WHERE user_id=$1 RETURNING hide_online_status,allow_direct_challenges`,[user(req).id,input.hideOnlineStatus??null,input.allowDirectChallenges??null]);
+    res.json(updated.rows[0]);
+  }));
+  router.get('/challenges/incoming', protectedRoute, wrap(async(req,res)=>res.json({items:await ctx.competition.incomingChallenges(user(req).id)})));
   router.get('/challenges', wrap(async (req, res) => {
     res.json(await ctx.competition.listChallenges({
       kind: typeof req.query.kind === 'string' ? req.query.kind : undefined,
@@ -1164,7 +1204,8 @@ export function createApiRouter(ctx: AppContext): Router {
     }));
   }));
   router.get('/challenges/:id', wrap(async (req, res) => {
-    res.json(await ctx.competition.getChallenge(z.string().uuid().parse(req.params.id)));
+    const viewer=await findSession(db,req.headers).catch(()=>null);
+    res.json(await ctx.competition.getChallenge(z.string().uuid().parse(req.params.id),viewer?.id));
   }));
   router.get('/invites/:token', wrap(async (req, res) => {
     res.json(await ctx.competition.getChallengeByInvite(z.string().min(20).parse(req.params.token)));
@@ -1190,6 +1231,10 @@ export function createApiRouter(ctx: AppContext): Router {
     ctx.realtime?.emitMatchFound(result.snapshot.black.userId, result.gameId);
     res.status(201).json({ gameId: result.gameId });
   }));
+  router.post('/challenges/:id/decline', protectedRoute, wrap(async(req,res)=>{
+    const id=z.string().uuid().parse(req.params.id);await ctx.competition.declineChallenge(user(req).id,id);
+    await ctx.realtime?.emitChallenge(id,'updated');res.json({status:'declined'});
+  }));
   router.delete('/challenges/:id', protectedRoute, wrap(async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
     await ctx.competition.cancelChallenge(user(req).id, id);
@@ -1212,8 +1257,7 @@ export function createApiRouter(ctx: AppContext): Router {
     }
   }));
   router.delete('/matchmaking', protectedRoute, wrap(async (req, res) => {
-    await ctx.competition.cancelMatchTicket(user(req).id);
-    res.json({ ok: true });
+    res.json(await ctx.competition.cancelMatchTicket(user(req).id));
   }));
 
   // -------------------------------------------------------------- game API
@@ -1237,7 +1281,13 @@ export function createApiRouter(ctx: AppContext): Router {
    * engine pass, and a review failure must never affect a result.
    */
   const afterGameEvents = (events: GameEvents | null | undefined) => {
-    if (events?.terminal) ctx.fairPlay.scheduleAutoReview(events.terminal.gameId);
+    if (!events?.terminal) return;
+    ctx.fairPlay.scheduleAutoReview(events.terminal.gameId);
+    void db.query<Row>('SELECT tournament_id FROM games WHERE id=$1',[events.terminal.gameId]).then((result) => {
+      const tournamentId=result.rows[0]?.tournament_id;
+      if(tournamentId) return ctx.tournaments.pairArenaWaiting(String(tournamentId));
+      return undefined;
+    }).catch((error:unknown)=>ctx.log.warn({err:error instanceof Error?error.message:'unknown error'},'arena pairing recovery failed'));
   };
   const gameAction = (path: string, fn: (id: string, userId: string) => Promise<GameEvents>) => {
     router.post(`/games/:id/${path}`, protectedRoute, wrap(async (req, res) => {
@@ -1411,6 +1461,11 @@ export function createApiRouter(ctx: AppContext): Router {
     const items = await adminPasskeys(actor.id);
     res.json({ items, remaining: items.length });
   }));
+  router.post('/admin/alerts/test', adminRoute, wrap(async (req, res) => {
+    const actor=user(req);
+    const delivery=await ctx.mailer.send(env.adminAlertEmail,'UniChess admin alert test',`Admin alert test requested by ${actor.username}.\n\nReview safely: https://btchess.vercel.app/admin`);
+    res.json({ delivered:delivery.delivered, reason:delivery.reason ?? null });
+  }));
   router.get('/admin/overview', adminRoute, wrap(async (_req, res) => res.json(await ctx.admin.overview())));
   router.get('/admin/users', adminRoute, wrap(async (req, res) => res.json({ items: await ctx.admin.users({
     search: typeof req.query.search === 'string' ? req.query.search : undefined,
@@ -1426,6 +1481,27 @@ export function createApiRouter(ctx: AppContext): Router {
     const input = adminActionSchema.extend({ status: z.enum(['active', 'suspended', 'self_excluded']) }).parse(req.body);
     await ctx.admin.setUserStatus(user(req).id, req.params.id, input.status, input.reason, input.confirm);
     res.json({ ok: true });
+  }));
+  router.get('/admin/id-verifications', adminRoute, wrap(async (_req, res) => {
+    res.setHeader('Cache-Control','no-store');
+    res.json({ items: await ctx.nationalId.queue() });
+  }));
+  router.get('/admin/id-verifications/:id/image', adminRoute, wrap(async (req, res) => {
+    const image = await ctx.nationalId.image(z.string().uuid().parse(req.params.id));
+    res.setHeader('Cache-Control','no-store, private, max-age=0');
+    res.setHeader('Pragma','no-cache');
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.type(image.mime).send(image.bytes);
+  }));
+  router.post('/admin/id-verifications/:id/approve', adminRoute, wrap(async (req, res) => {
+    const input = z.object({ nationalId: z.string().trim().min(6).max(100) }).parse(req.body);
+    await ctx.nationalId.approve(z.string().uuid().parse(req.params.id), user(req).id, input.nationalId);
+    res.json({ ok:true });
+  }));
+  router.post('/admin/id-verifications/:id/reject', adminRoute, wrap(async (req, res) => {
+    const input = z.object({ reason: z.string().trim().min(8).max(500) }).parse(req.body);
+    await ctx.nationalId.reject(z.string().uuid().parse(req.params.id), user(req).id, input.reason);
+    res.json({ ok:true });
   }));
   // Operator-recorded verification: the accountable alternative to an identity
   // vendor. Confirmation, reason and transaction-bound passkey approval are enforced.

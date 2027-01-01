@@ -1,5 +1,5 @@
 import type { AppContext } from './context.js';
-import { drainAdminAlerts } from './admin-alerts.js';
+import { drainAdminAlerts, notifyAdminEmail } from './admin-alerts.js';
 
 export type MaintenanceScope = 'full' | 'light';
 
@@ -19,6 +19,8 @@ export interface MaintenanceRun {
   adminAlerts: { sent: number; failed: number; remaining: number } | null;
   /** Finished human games copied into the anonymous opening book. */
   archive: Awaited<ReturnType<AppContext['archive']['ingestPending']>> | null;
+  /** Time controls warned about because their cycle is nearly exhausted. */
+  exhibitionsLow: string[];
 }
 
 /**
@@ -30,6 +32,7 @@ const skippedRun = (): MaintenanceRun => ({
   skipped: true, timedOutGames: 0, abandonedGames: 0, challengesExpired: 0,
   ticketsExpired: 0, cashItemsExpired: 0, tournamentsFinished: 0, tournamentsCancelled: 0,
   settlements: null, payments: null, kyc: null, adminAlerts: null, archive: null,
+  exhibitionsLow: [],
 });
 
 /**
@@ -48,7 +51,53 @@ async function executeLightMaintenance(ctx: AppContext): Promise<MaintenanceRun>
     tournamentsFinished: tournaments.finished.length,
     tournamentsCancelled: tournaments.cancelled.length,
     settlements: null, payments: null, kyc: null, adminAlerts, archive: null,
+    exhibitionsLow: [],
   };
+}
+
+/**
+ * Warn the operator when an exhibition cycle is nearly exhausted.
+ *
+ * A cycle is one shuffled pass through the whole pool, so when only a handful of
+ * games are left unshown the hall is about to repeat itself — the moment to run
+ * the offline generator again. The cooldown lives in `exhibition_inventory_alerts`
+ * so a warning is at most one per control per six hours, and it is cleared as
+ * soon as a healthy cycle starts. Best-effort: an alert must never fail a pass.
+ */
+async function sweepExhibitionInventory(ctx: AppContext): Promise<string[]> {
+  const warned: string[] = [];
+  const inventory = await ctx.exhibitions.inventory();
+  for (const [control, entry] of Object.entries(inventory)) {
+    if (!ctx.exhibitions.inventoryIsLow(entry)) {
+      await ctx.db.query('DELETE FROM exhibition_inventory_alerts WHERE time_control = $1', [control]);
+      continue;
+    }
+    const previous = await ctx.db.query<{ alerted_at: string }>(
+      'SELECT alerted_at FROM exhibition_inventory_alerts WHERE time_control = $1',
+      [control],
+    );
+    const lastAlert = previous.rows[0]?.alerted_at ? new Date(String(previous.rows[0].alerted_at)).getTime() : 0;
+    if (lastAlert && Date.now() - lastAlert < 6 * 60 * 60_000) continue;
+    warned.push(control);
+    await notifyAdminEmail({
+      subject: `Bot exhibition pool is nearly exhausted (${control})`,
+      fields: [
+        { label: 'Time control', value: control },
+        { label: 'Games left in this cycle', value: entry.remaining },
+        { label: 'Games in the pool', value: entry.pool },
+        { label: 'Action', value: 'Run npm run exhibitions:generate to add validated games offline.' },
+      ],
+      path: '/exhibitions',
+    });
+    await ctx.db.query(
+      `INSERT INTO exhibition_inventory_alerts (time_control, remaining, pool_size, alerted_at)
+       VALUES ($1, $2, $3, now())
+       ON CONFLICT (time_control) DO UPDATE
+         SET remaining = EXCLUDED.remaining, pool_size = EXCLUDED.pool_size, alerted_at = now()`,
+      [control, entry.remaining, entry.pool],
+    );
+  }
+  return warned;
 }
 
 async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
@@ -73,6 +122,14 @@ async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
     // Learning from human games happens on the clock, not on a page view: the
     // batch is small, idempotent per game, and skips anything under review.
     const archive = await ctx.archive.ingestPending(25);
+    // The exhibition pool is data, not schema: this is the pass that notices it
+    // is running out, while there is still time to regenerate it offline.
+    let exhibitionsLow: string[] = [];
+    try {
+      exhibitionsLow = await sweepExhibitionInventory(ctx);
+    } catch {
+      // A missing table during a rolling deploy must not fail the whole pass.
+    }
     if (tournaments.finished.length || tournaments.cancelled.length) ctx.realtime?.emitTournamentsChanged();
     return {
       skipped: false,
@@ -88,6 +145,7 @@ async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
       kyc,
       adminAlerts,
       archive,
+      exhibitionsLow,
     };
 }
 

@@ -111,6 +111,18 @@ export interface ChessBoardProps {
   className?: string;
   /** Hide the line of links under the board (used by the board studio, which has its own). */
   showCaption?: boolean;
+  /**
+   * Hide the "Flip board" / "Keyboard mode" row. Spectator boards — the bot
+   * exhibitions — have nothing to edit, and the controls sat between the board
+   * and the player's clock on a phone.
+   */
+  showControls?: boolean;
+  /**
+   * Piece animation for this board, in milliseconds. Undefined keeps the
+   * player's preference; 0 draws the position with no transition, which is what a
+   * catch-up jump wants.
+   */
+  animationMs?: number;
   /** A move queued for the opponent's turn. Drawn as a tint, never played locally. */
   premove?: { from: string; to: string } | null;
   /** Which colour may premove. Required for premoves to be offered at all. */
@@ -122,6 +134,7 @@ export interface ChessBoardProps {
 export function ChessBoard({
   fen, orientation = 'white', onMove, onIllegal, disabled = false,
   lastMove, legalMoves, arrows = [], allowArrows = true, className = '', showCaption = true,
+  showControls = true, animationMs,
   premove = null, premoveColor, onPremove, onCancelPremove,
 }: ChessBoardProps) {
   const prefs = usePreferences();
@@ -367,10 +380,12 @@ export function ChessBoard({
       arrowLengthReducerDenominator: 9,
       opacity: 0.86,
     },
-    showAnimations: prefs.animations && !prefs.reducedMotion,
+    // A board that plays itself supplies its own duration (shortened when the
+    // next move is close, 0 when it is catching up after a stall).
+    showAnimations: prefs.reducedMotion ? false : animationMs !== undefined ? animationMs > 0 : prefs.animations,
     // 140 ms reads as "instant but physical"; 180 ms started to feel like lag on
     // a fast blitz game.
-    animationDurationInMs: prefs.reducedMotion ? 0 : 140,
+    animationDurationInMs: prefs.reducedMotion ? 0 : (animationMs ?? 140),
     allowDragging: !disabled && !keyboardMode && (!!onMove || premovesEnabled),
     allowDragOffBoard: false,
     allowDrawingArrows: allowArrows && !disabled,
@@ -392,7 +407,7 @@ export function ChessBoard({
       return false;
     },
   }), [safeFen, boardOrientation, pieces, colors, squareStyles, prefs.showCoordinates, prefs.animations, prefs.reducedMotion, prefs.boardTheme,
-    disabled, keyboardMode, onMove, arrows, allowArrows, selected, turn, pickupColors, premoveColor, premovesEnabled, premove, onPremove, onCancelPremove]); // eslint-disable-line react-hooks/exhaustive-deps
+    disabled, keyboardMode, onMove, arrows, allowArrows, selected, turn, pickupColors, premoveColor, premovesEnabled, premove, onPremove, onCancelPremove, animationMs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const orderedSquares = useMemo(() => {
     const files = boardOrientation === 'white' ? FILES : [...FILES].reverse();
@@ -469,7 +484,7 @@ export function ChessBoard({
           screen readers without putting a toast in front of the board. */}
       <p className="sr-only" role="status" aria-live="polite">{notice}</p>
 
-      <div className="board-actions" aria-label="Board controls">
+      {showControls && <div className="board-actions" aria-label="Board controls">
         <button className="btn btn-sm" onClick={() => setBoardOrientation((v) => v === 'white' ? 'black' : 'white')}>
           <Icon name="board" size={16} /> Flip board
         </button>
@@ -477,7 +492,7 @@ export function ChessBoard({
           <Icon name="board" size={16} /> Keyboard mode
         </button>
         {keyboardMode && <span className="pill pill-teal">Arrow keys navigate · Enter selects</span>}
-      </div>
+      </div>}
 
       {keyboardMode && (
         <div className="row-wrap board-keyboard keyboard-move-entry" role="group" aria-label="Keyboard move entry" style={{ marginTop: '.75rem' }}>

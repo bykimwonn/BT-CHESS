@@ -16,7 +16,7 @@ import { useAuth } from '../app/AuthProvider';
 const DEMO_FEN = 'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
 
 const FEATURES = [
-  { icon: 'shield', title: 'Fair real-time chess', text: 'Clocks, moves and results are settled by UniChess, not by your opponent\u2019s browser. Every game is rated consistently.' },
+  { icon: 'shield', title: 'Fair real-time chess', text: 'Clocks, moves and results are settled by UniChess, not by your opponent’s browser. Every game is rated consistently.' },
   { icon: 'spark', title: 'Free puzzles & engine review', text: 'Unlimited puzzles and an instant review of your finished games, with Stockfish pointing out the moments that mattered.' },
   { icon: 'trophy', title: 'Optional cash matches', text: 'Agree a stake, see the exact 5% fee and payout before you accept, and let the winner collect when the game ends.' },
   { icon: 'puzzle', title: 'Practice that adapts', text: 'A sparring partner at eight strengths plus lessons that build on the positions you keep getting wrong.' },
@@ -30,6 +30,7 @@ export function LandingPage() {
   const [history, setHistory] = useState<string[]>([]);
   const [message, setMessage] = useState('Try a legal move on this position.');
   const status = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
+  const mode = summarizeMode(status.data);
   const legalMoves = useMemo(() => {
     try { return new Chess(fen).moves({ verbose: true }).map((m) => m.from + m.to + (m.promotion ?? '')); } catch { return []; }
   }, [fen]);
@@ -59,7 +60,7 @@ export function LandingPage() {
         <div className="hero-copy">
           <span className="eyebrow">Original competitive chess</span>
           <h1>Every move <span>accounted for.</span></h1>
-          <p className="hero-lead">Real-time chess with real opponents, free puzzles and instant game review \u2014 plus optional cash matches whose stakes are held safely until the game ends.</p>
+          <p className="hero-lead">Real-time chess with real opponents, free puzzles and instant game review — plus optional cash matches whose stakes are held safely until the game ends.</p>
           <div className="hero-actions">
             {/* Staked matches are the differentiator; free chess is the guarantee.
                 Both are one tap from here. */}
@@ -82,9 +83,11 @@ export function LandingPage() {
           </div>
           <div className="alert" style={{ marginTop: '1.5rem' }}>
             <strong>Right now:</strong>{' '}
-            {summarizeMode(status.data).realMoney
+            {/* One sentence, one source: this reads the same server flag the
+                staked card below reads, so the two can never disagree. */}
+            {mode.realMoney
               ? 'Cash matches are open.'
-              : summarizeMode(status.data).key === 'test' ? 'Practice mode — credits have no cash value.' : 'Free chess is open; cash matches are coming later.'}{' '}
+              : mode.key === 'test' ? 'Practice mode — credits have no cash value.' : 'Free chess is open; cash matches are closed.'}{' '}
             <Link to="/legal#compliance">Details</Link>.
           </div>
         </div>
@@ -136,7 +139,7 @@ export function LandingPage() {
             <h2>How a game runs</h2>
             <div className="timeline" style={{ marginTop: '1.25rem' }}>
               <div className="timeline-item"><strong>Create or accept a challenge</strong><p className="small soft">Post an open challenge, invite a friend with a link, or take one that is already waiting. Both players see identical terms before anything starts.</p></div>
-              <div className="timeline-item"><strong>Play in real time</strong><p className="small soft">If your connection drops, come back and the game is exactly where you left it \u2014 clocks and moves continue on UniChess, not in your browser.</p></div>
+              <div className="timeline-item"><strong>Play in real time</strong><p className="small soft">If your connection drops, come back and the game is exactly where you left it — clocks and moves continue on UniChess, not in your browser.</p></div>
               <div className="timeline-item"><strong>Finish on the board</strong><p className="small soft">Checkmate, a draw, resignation or a timeout ends the game. Cash matches pay the winner, or return both stakes if the game is void.</p></div>
               <div className="timeline-item"><strong>Review and export</strong><p className="small soft">Download the PGN, open the game in analysis, and see every wallet movement in your receipt history.</p></div>
             </div>

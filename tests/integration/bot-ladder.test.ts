@@ -257,16 +257,24 @@ test('exhibition boards serve a complete authoritative timeline, not a move hist
   }
 
   // Everyone sees the same board: a second viewer gets the same game and the
-  // same timeline, not a replayed-from-scratch copy.
+  // same timeline, not a replayed-from-scratch copy. (If the slot boundary falls
+  // between the two requests the cycle has legitimately moved on by one.)
   const second = await harness.client().get('/api/exhibitions/live');
   assert.deepEqual(
-    second.body.boards.map((board: { gameId: string }) => board.gameId),
-    first.body.boards.map((board: { gameId: string }) => board.gameId),
+    second.body.boards.map((board: { timeControl: string }) => board.timeControl),
+    first.body.boards.map((board: { timeControl: string }) => board.timeControl),
   );
-  assert.deepEqual(
-    second.body.boards.map((board: { timeline: unknown[] }) => board.timeline.length),
-    first.body.boards.map((board: { timeline: unknown[] }) => board.timeline.length),
-  );
+  for (const [index, board] of second.body.boards.entries()) {
+    const before = first.body.boards[index];
+    if (board.gameId === before.gameId) {
+      assert.deepEqual(board.timeline, before.timeline, `${board.timeControl}: the same recording`);
+    } else {
+      assert.ok(
+        board.cyclePosition === 0 || board.cyclePosition === before.cyclePosition + 1,
+        `${board.timeControl}: a rollover advances the cycle by exactly one game`,
+      );
+    }
+  }
 
   // Live data must never be cached into a stale board.
   const response = await guest.get('/api/exhibitions/live');
@@ -363,13 +371,22 @@ test('the schedule survives a restart: a fresh service serves the same game', as
     one.boards.map((board: { phase: string }) => board.phase),
   );
 
-  // Restarting later in the same game shows the same recording, further in.
-  const later = shared + 20_000;
+  // Restarting later in the *same* game shows the same recording, further in. The
+  // instant is chosen from the boards' own end times so the test cannot land in a
+  // result window and read that as a failure.
+  const latestInsideSlot = Math.min(...one.boards.map((board: { endsAt: number }) => board.endsAt)) - 1_000;
+  const later = Math.max(shared + 100, Math.min(shared + 20_000, latestInsideSlot));
   const three = await new ExhibitionService(harness.db, createLogger(), { now: () => later }).live();
   assert.deepEqual(
     three.boards.map((board: { gameId: string }) => board.gameId),
     one.boards.map((board: { gameId: string }) => board.gameId),
+    'a restart inside the slot serves the same game',
   );
-  const moved = three.boards.filter((board: { at: number }, index: number) => board.ply > one.boards[index].ply);
-  assert.ok(moved.length >= 1, 'a restart twenty seconds later is further into the game');
+  const advanced = three.boards.filter((board: { ply: number }, index: number) => board.ply > one.boards[index].ply);
+  if (later - shared >= 2_000) {
+    assert.ok(advanced.length >= 1, 'a restart later in the game is further into the recording');
+  }
+  for (const [index, board] of three.boards.entries()) {
+    assert.ok(board.ply >= one.boards[index].ply, 'a restart never rewinds a board');
+  }
 });

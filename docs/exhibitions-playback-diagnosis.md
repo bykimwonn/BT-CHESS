@@ -162,11 +162,20 @@ closes the cycle continues from `exhibition_cycles`.
 
 ### Flakiness the first CI run exposed
 
-The merge commit's CI failed `Integration tests` while the identical branch commit had passed.
-The cause was in the *test*, not the app: the new "live board" assertions required
-`phase === 'live'` and `result === null`, but a board spends eight seconds in its result window
-between games, so a run could land inside it. The window is now branched on explicitly, and the
-result phase, the stopped clocks, the rollover into the next game and a restart mid-game are all
-asserted deterministically with an injected clock (`new ExhibitionService(db, log, { now })`),
-instead of hoping to catch the window by timing. The `?after=` probe that used to sit there was
-ignored by the route; it is gone.
+Two merge-commit CI runs failed `Integration tests` while the identical branch commit had passed.
+Both causes were in the *tests*, not the app.
+
+1. The new "live board" assertions required `phase === 'live'` and `result === null`, but a board
+   spends eight seconds in its result window between games, so a run could land inside it. The
+   window is now branched on explicitly, and the result phase, the stopped clocks, the rollover
+   into the next game and a restart mid-game are asserted deterministically with an injected
+   clock (`new ExhibitionService(db, log, { now })`) instead of hoping to catch the window by
+   timing. The `?after=` probe that used to sit there was ignored by the route; it is gone.
+2. `ply` was compared against the payload's *top-level* `serverNow`, which is stamped after both
+   boards and the inventory queries have run. Measured locally the gap is 1–15 ms (median 4); on
+   a slower runner it is tens to hundreds of milliseconds, and with a move every ~1.1 s a move
+   lands in it often enough to fail one run in ten. The comparison now uses the board's own
+   `serverNow`, which is the instant its view was built, so it is exact.
+
+CI also now republishes failing `not ok` blocks as check-run annotations, because the runner's
+log is not reachable from this environment and the second failure was only identifiable that way.

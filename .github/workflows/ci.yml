@@ -42,8 +42,8 @@ jobs:
             exit 0
           fi
           # Each failure block carries the test name and its first assertion
-          # message; seven lines of it is enough to identify the test.
-          awk '/^not ok /{block=1; left=7} block && left>0 { print "::error::" $0; left-- } /^\.\.\./ { block=0 }' \
+          # message; twelve lines reaches past the TAP preamble to it.
+          awk '/^not ok /{block=1; left=12} block && left>0 { print "::error::" $0; left-- } /^\.\.\./ { block=0 }' \
             /tmp/integration.log | head -40
           if ! grep -q '^not ok ' /tmp/integration.log; then
             echo "::error::Integration tests failed without a TAP failure line; see the job log."

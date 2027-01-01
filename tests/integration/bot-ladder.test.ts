@@ -228,13 +228,23 @@ test('exhibition boards serve a complete authoritative timeline, not a move hist
     // `ply` is the current ply, not the length of the game — the original bug.
     const due = timeline.filter((move) => move.atMs <= first.body.serverNow).length;
     assert.equal(board.ply, due, 'ply is the move being shown right now');
-    assert.ok(board.ply < board.totalPly, 'a board in its live phase has moves still to come');
-    assert.equal(board.phase, 'live');
-    assert.equal(board.result, null, 'no result is announced before the game ends');
+    // A board can be inside its eight-second result window when this runs, so the
+    // phase decides which of the two true statements applies.
+    if (board.phase === 'live') {
+      assert.ok(board.ply < board.totalPly, 'a live board has moves still to come');
+      assert.equal(board.result, null, 'no result is announced before the game ends');
+      assert.ok(first.body.serverNow < board.endsAt);
+    } else {
+      assert.equal(board.phase, 'result');
+      assert.equal(board.ply, board.totalPly, 'a finished board holds the final position');
+      assert.ok(['white', 'black', 'draw'].includes(board.result), 'a finished board reports its result');
+      assert.ok(first.body.serverNow >= board.endsAt, 'the result card appears at the end of the game');
+    }
 
-    // The client is told how much of the game it can still play without asking again.
-    assert.equal(typeof board.remaining, 'number');
-    assert.ok(board.remaining >= 0);
+    // The board also carries its place in the shuffled cycle, so a spectator can
+    // see that the hall never repeats a game.
+    assert.equal(board.cycleRemaining, board.cycleSize - board.cyclePosition - 1);
+    assert.ok(board.cycleRemaining >= 0);
   }
 
   for (const control of ['blitz', 'rapid']) {
@@ -277,18 +287,89 @@ test('the exhibition payload never carries a human game', async (t) => {
   }
 });
 
-test('a board that has finished holds its position with stopped clocks', async (t) => {
+test('the result holds the final position with stopped clocks, then the next game starts', async (t) => {
   const harness = await createHarness();
   t.after(() => harness.close());
-  const first = await harness.client().get('/api/exhibitions/live');
-  const rapid = first.body.boards.find((board: { timeControl: string }) => board.timeControl === 'rapid');
-  assert.ok(rapid, 'the rapid board is present');
+  const { ExhibitionService } = await import('../../server/bots/exhibitions.js');
+  const { createLogger } = await import('../../server/services/logger.js');
+  const { EXHIBITION_RESULT_MS } = await import('../../shared/exhibitions.js');
 
-  // Ask for the same board as if we had been away for longer than the game: the
-  // clocks must be clamped at the end of the game, never drained past it.
-  const awayForMs = rapid.endsAt - first.body.serverNow + 5_000;
-  const later = await harness.client().get(`/api/exhibitions/live?after=${awayForMs}`);
-  assert.equal(later.status, 200, JSON.stringify(later.body));
-  const stillRapid = later.body.boards.find((board: { timeControl: string }) => board.timeControl === 'rapid');
-  assert.ok(stillRapid.clockWhiteMs >= 0 && stillRapid.clockBlackMs >= 0);
+  // A service with a clock the test owns, sharing the harness database. This is
+  // the only way to sit inside the eight-second result window on purpose.
+  const anchor = Date.now();
+  const service = new ExhibitionService(harness.db, createLogger(), { now: () => anchor });
+  const first = await service.live();
+  const blitz = first.boards.find((board: { timeControl: string }) => board.timeControl === 'blitz');
+  assert.ok(blitz, 'the blitz board is present');
+  assert.equal(blitz.phase, 'live');
+
+  const finalClock = blitz.timeline.at(-1);
+  assert.ok(finalClock, 'the recording has moves');
+
+  // 1 s after the last move the game is over but the result card is still up.
+  const afterEnd = blitz.endsAt + 1_000;
+  const ended = await new ExhibitionService(harness.db, createLogger(), { now: () => afterEnd }).live();
+  const finished = ended.boards.find((board: { timeControl: string }) => board.timeControl === 'blitz');
+  assert.equal(finished.phase, 'result');
+  assert.equal(finished.gameId, blitz.gameId, 'the finished game is still the board on show');
+  assert.equal(finished.ply, finished.totalPly, 'the board holds the final position');
+  assert.ok(['white', 'black', 'draw'].includes(finished.result));
+  assert.equal(finished.clockWhiteMs, finalClock.whiteClockMs, 'the clocks stop at the end of the game');
+  assert.equal(finished.clockBlackMs, finalClock.blackClockMs);
+
+  // Later in the same result window the position is still the final one and the
+  // clocks have not moved: a finished game never drains, and nothing is invented.
+  const heldAt = blitz.endsAt + EXHIBITION_RESULT_MS - 500;
+  const muchLater = await new ExhibitionService(harness.db, createLogger(), { now: () => heldAt }).live();
+  const held = muchLater.boards.find((board: { timeControl: string }) => board.timeControl === 'blitz');
+  assert.equal(held.gameId, blitz.gameId);
+  assert.equal(held.ply, held.totalPly);
+  assert.equal(held.clockWhiteMs, finalClock.whiteClockMs, 'seven seconds later the clock has not moved');
+  assert.equal(held.clockBlackMs, finalClock.blackClockMs);
+
+  // Past the result window the cycle advances. The schedule is contiguous, so the
+  // next game's anchor is the end of the previous slot, not the moment of asking.
+  const slotEnd = blitz.endsAt + EXHIBITION_RESULT_MS;
+  const rolloverAt = slotEnd + 1_000;
+  const rolled = await new ExhibitionService(harness.db, createLogger(), { now: () => rolloverAt }).live();
+  const next = rolled.boards.find((board: { timeControl: string }) => board.timeControl === 'blitz');
+  assert.notEqual(next.gameId, blitz.gameId, 'the next game in the cycle takes the board');
+  assert.equal(next.phase, 'live');
+  assert.equal(next.result, null);
+  const expectedPly = next.timeline.filter((move: { atMs: number }) => move.atMs <= rolloverAt).length;
+  assert.equal(next.ply, expectedPly, 'the new game is exactly as far in as the schedule says');
+  assert.ok(next.ply < next.totalPly / 2, 'and it is still near the start of the recording');
+  assert.equal(next.cyclePosition, 1, 'the cycle moved on by exactly one game');
+  assert.equal(next.cycleRemaining, next.cycleSize - 2);
+});
+
+test('the schedule survives a restart: a fresh service serves the same game', async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const { ExhibitionService } = await import('../../server/bots/exhibitions.js');
+  const { createLogger } = await import('../../server/services/logger.js');
+
+  // Two independent instances stand in for two serverless workers (or a restart):
+  // the schedule lives in the database, not in a browser and not in memory.
+  const shared = Date.now();
+  const one = await new ExhibitionService(harness.db, createLogger(), { now: () => shared }).live();
+  const two = await new ExhibitionService(harness.db, createLogger(), { now: () => shared }).live();
+  assert.deepEqual(
+    two.boards.map((board: { gameId: string }) => board.gameId),
+    one.boards.map((board: { gameId: string }) => board.gameId),
+  );
+  assert.deepEqual(
+    two.boards.map((board: { phase: string }) => board.phase),
+    one.boards.map((board: { phase: string }) => board.phase),
+  );
+
+  // Restarting later in the same game shows the same recording, further in.
+  const later = shared + 20_000;
+  const three = await new ExhibitionService(harness.db, createLogger(), { now: () => later }).live();
+  assert.deepEqual(
+    three.boards.map((board: { gameId: string }) => board.gameId),
+    one.boards.map((board: { gameId: string }) => board.gameId),
+  );
+  const moved = three.boards.filter((board: { at: number }, index: number) => board.ply > one.boards[index].ply);
+  assert.ok(moved.length >= 1, 'a restart twenty seconds later is further into the game');
 });

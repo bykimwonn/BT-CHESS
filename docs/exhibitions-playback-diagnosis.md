@@ -119,8 +119,9 @@ took, so the next person does not have to reverse-engineer it from the diff.
 - `server/bots/exhibitions.ts` replays a recording once per (game, anchor) into a `GameTrack`
   (FEN per ply, SAN list, timeline, end time) and caches it. `view()` publishes
   `initialFen`, the whole `timeline`, the *current* `ply` (the old code returned the length of
-  the game), `totalPly`, `baseMs`/`incrementMs`, `remaining`, `endsAt`, `nextStartsAt` and a
-  clock clamped at `endsAt`, so a finished board stops draining. Nothing here starts an engine.
+  the game), `totalPly`, `baseMs`/`incrementMs`, `cycleRemaining` (games left before the
+  shuffle repeats — not moves: a field called `remaining` beside `totalPly` reads like moves),
+  `endsAt`, `nextStartsAt` and a clock clamped at `endsAt`, so a finished board stops draining. Nothing here starts an engine.
 - Inventory: `shown_count` / `last_shown_at` on `exhibition_games`, a shuffled cycle per time
   control, `inventory()` reporting `{ pool, remaining, cycleSize }`, and
   `sweepExhibitionInventory()` in the maintenance pass warning the operator through the existing
@@ -158,3 +159,14 @@ took, so the next person does not have to reverse-engineer it from the diff.
 
 Server engine use for exhibitions: zero. The browser never keeps a match alive: if every tab
 closes the cycle continues from `exhibition_cycles`.
+
+### Flakiness the first CI run exposed
+
+The merge commit's CI failed `Integration tests` while the identical branch commit had passed.
+The cause was in the *test*, not the app: the new "live board" assertions required
+`phase === 'live'` and `result === null`, but a board spends eight seconds in its result window
+between games, so a run could land inside it. The window is now branched on explicitly, and the
+result phase, the stopped clocks, the rollover into the next game and a restart mid-game are all
+asserted deterministically with an injected clock (`new ExhibitionService(db, log, { now })`),
+instead of hoping to catch the window by timing. The `?after=` probe that used to sit there was
+ignored by the route; it is gone.

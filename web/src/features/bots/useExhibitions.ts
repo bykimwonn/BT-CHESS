@@ -57,22 +57,23 @@ export interface LiveBoard {
   endsAt: number;
   nextStartsAt: number;
   phase: 'live' | 'result';
-  result?: 'white' | 'black' | 'draw';
-  termination?: string;
+  result: 'white' | 'black' | 'draw' | null;
+  termination: string | null;
   opening?: string;
   serverNow: number;
   cyclePosition: number;
   cycleSize: number;
   /** Unshown games left in this cycle after this one. */
-  remaining: number;
+  cycleRemaining: number;
   /** Animation the board should use for the move that produced this position. */
   animationMs: number;
 }
 
 export interface ExhibitionInventory {
   pool: number;
-  remaining: number;
   cycleSize: number;
+  /** Unshown games left in this cycle after the current one. */
+  remaining: number;
 }
 
 interface LivePayload {
@@ -297,8 +298,8 @@ export function useExhibitions(enabled = true) {
         clockWhiteMs: position.whiteMs,
         clockBlackMs: position.blackMs,
         phase,
-        result: phase === 'result' ? board.result : undefined,
-        termination: phase === 'result' ? board.termination : undefined,
+        result: phase === 'result' ? board.result : null,
+        termination: phase === 'result' ? board.termination : null,
         animationMs: head.animationMs,
         serverNow: now,
       });

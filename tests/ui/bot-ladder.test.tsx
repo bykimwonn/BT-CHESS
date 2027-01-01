@@ -73,7 +73,7 @@ const board = {
   serverNow: NOW,
   cyclePosition: 3,
   cycleSize: 100,
-  remaining: 96,
+  cycleRemaining: 96,
   animationMs: 0,
 };
 

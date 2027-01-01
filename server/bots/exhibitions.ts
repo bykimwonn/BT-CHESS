@@ -44,8 +44,13 @@ export interface LiveBoard {
   totalPly: number;
   baseMs: number;
   incrementMs: number;
-  /** Unshown games left in this cycle after the current one. */
-  remaining: number;
+  /**
+   * Unshown games left in this cycle after the current one. Deliberately not
+   * called `remaining` on the board: the inventory uses that word for the same
+   * number, and a field named `remaining` next to `totalPly` reads like "moves
+   * left in this game", which is `totalPly - ply`.
+   */
+  cycleRemaining: number;
   turn: 'white' | 'black';
   lastMove: { from: string; to: string } | null;
   clockWhiteMs: number;
@@ -533,7 +538,7 @@ export class ExhibitionService {
       serverNow: now,
       cyclePosition: state.position,
       cycleSize: state.order.length,
-      remaining: Math.max(0, state.order.length - state.position - 1),
+      cycleRemaining: Math.max(0, state.order.length - state.position - 1),
     };
   }
 }

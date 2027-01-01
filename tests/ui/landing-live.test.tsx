@@ -47,7 +47,7 @@ const liveBoard = {
   serverNow: NOW,
   cyclePosition: 7,
   cycleSize: 100,
-  remaining: 92,
+  cycleRemaining: 92,
   animationMs: 0,
 };
 

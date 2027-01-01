@@ -1,8 +1,9 @@
 import { Chess } from 'chess.js';
 import { botById } from '../../shared/bots.js';
 import {
-  EXHIBITION_CLOCKS, EXHIBITION_CONTROLS, EXHIBITION_RESULT_MS,
-  type ExhibitionTimeControl,
+  EXHIBITION_CLOCKS, EXHIBITION_CONTROLS, EXHIBITION_INVENTORY_MIN, EXHIBITION_RESULT_MS,
+  buildTimeline, clocksAt,
+  type ExhibitionTimeControl, type TimelineMove,
 } from '../../shared/exhibitions.js';
 import { EXHIBITION_POOL } from '../seed/exhibitions.generated.js';
 import type { Database, Row } from '../db/client.js';
@@ -30,9 +31,21 @@ export interface LiveBoard {
   gameId: string;
   white: { name: string; level: number; avatar: string; botId: string };
   black: { name: string; level: number; avatar: string; botId: string };
+  /** The start position, so a client can rebuild any ply without the server. */
+  initialFen: string;
   fen: string;
+  /** Every move of this airing, played and still to come, on the server clock. */
+  timeline: TimelineMove[];
+  /** The moves already played, relative to `startedAt` (kept for older clients). */
   moves: LiveMove[];
+  /** The ply that has just been played — not the length of the game. */
   ply: number;
+  /** Total plies in the recording. */
+  totalPly: number;
+  baseMs: number;
+  incrementMs: number;
+  /** Unshown games left in this cycle after the current one. */
+  remaining: number;
   turn: 'white' | 'black';
   lastMove: { from: string; to: string } | null;
   clockWhiteMs: number;
@@ -41,8 +54,12 @@ export interface LiveBoard {
   endsAt: number;
   nextStartsAt: number;
   phase: 'live' | 'result';
-  result?: 'white' | 'black' | 'draw';
-  termination?: string;
+  /**
+   * Null while the game is in play — the field is always present so the client
+   * never has to tell "not finished yet" apart from "field missing".
+   */
+  result: 'white' | 'black' | 'draw' | null;
+  termination: string | null;
   opening?: string;
   serverNow: number;
   /** How far through the shuffled cycle this board is, for the "no repeats" proof. */
@@ -63,6 +80,26 @@ interface PoolRow {
   termination: string;
   opening: string | null;
   ply: number;
+  sans: string[] | null;
+  initial_fen: string | null;
+}
+
+/** What is left to show for one time control. */
+export interface ExhibitionInventory {
+  /** Games recorded for this control. */
+  pool: number;
+  /** Games in the current cycle that have not been shown yet. */
+  remaining: number;
+  cycleSize: number;
+}
+
+/** A recording replayed once: positions, SAN and the schedule, cached per game. */
+interface GameTrack {
+  anchorMs: number;
+  fens: string[];
+  sans: string[];
+  timeline: TimelineMove[];
+  durationMs: number;
 }
 
 const FEN_CACHE_LIMIT = 400;
@@ -90,7 +127,7 @@ export class ExhibitionService {
   private poolSeeded = false;
   private seeding: Promise<void> | null = null;
   private schedulesReady = false;
-  private fenCache = new Map<string, string[]>();
+  private tracks = new Map<string, GameTrack>();
 
   constructor(
     private db: Database,
@@ -112,8 +149,16 @@ export class ExhibitionService {
     if (this.poolSeeded) return 0;
     if (this.seeding) { await this.seeding; return 0; }
     this.seeding = (async () => {
-      const count = await this.db.query<Row>('SELECT COUNT(*)::int AS n FROM exhibition_games');
-      if (Number(count.rows[0]?.n ?? 0) > 0) {
+      // Counted per *supported* control: production still holds rows generated
+      // before 1+0 bullet was retired, and those must not be mistaken for a pool
+      // that covers the controls actually being shown.
+      const count = await this.db.query<Row>(
+        `SELECT time_control, COUNT(*)::int AS n FROM exhibition_games
+          WHERE time_control = ANY($1::text[]) GROUP BY time_control`,
+        [EXHIBITION_CONTROLS],
+      );
+      const present = new Set(count.rows.filter((row) => Number(row.n) > 0).map((row) => String(row.time_control)));
+      if (EXHIBITION_CONTROLS.every((control) => present.has(control))) {
         this.poolSeeded = true;
         return;
       }
@@ -137,6 +182,8 @@ export class ExhibitionService {
         ply: game.ply,
         duration_ms: game.durationMs,
         sequence_hash: game.sequenceHash,
+        sans: game.sans ?? null,
+        initial_fen: game.initialFen ?? null,
       }));
       let inserted = 0;
       for (let offset = 0; offset < rows.length; offset += SEED_BATCH) {
@@ -144,13 +191,15 @@ export class ExhibitionService {
         const written = await this.db.query(
           `INSERT INTO exhibition_games
              (id, time_control, white_bot, black_bot, white_level, black_level, result,
-              termination, opening, moves, ply, duration_ms, sequence_hash)
+              termination, opening, moves, ply, duration_ms, sequence_hash, sans, initial_fen)
            SELECT r.id, r.time_control, r.white_bot, r.black_bot, r.white_level, r.black_level,
-                  r.result, r.termination, r.opening, r.moves, r.ply, r.duration_ms, r.sequence_hash
+                  r.result, r.termination, r.opening, r.moves, r.ply, r.duration_ms, r.sequence_hash,
+                  r.sans, r.initial_fen
              FROM jsonb_to_recordset($1::jsonb) AS r(
                id uuid, time_control text, white_bot text, black_bot text,
                white_level integer, black_level integer, result text, termination text,
-               opening text, moves jsonb, ply integer, duration_ms bigint, sequence_hash text
+               opening text, moves jsonb, ply integer, duration_ms bigint, sequence_hash text,
+               sans jsonb, initial_fen text
              )
            ON CONFLICT (sequence_hash) DO NOTHING`,
           [JSON.stringify(batch)],
@@ -192,7 +241,12 @@ export class ExhibitionService {
     this.schedulesReady = true;
   }
 
-  async live(): Promise<{ serverNow: number; boards: LiveBoard[]; pool: Record<string, number> }> {
+  async live(): Promise<{
+    serverNow: number;
+    boards: LiveBoard[];
+    pool: Record<string, number>;
+    inventory: Record<string, ExhibitionInventory>;
+  }> {
     await this.ensurePool();
     const boards: LiveBoard[] = [];
     for (const control of EXHIBITION_CONTROLS) {
@@ -200,11 +254,54 @@ export class ExhibitionService {
       if (board) boards.push(board);
     }
     const counts = await this.db.query<Row>(
-      'SELECT time_control, COUNT(*)::int AS n FROM exhibition_games GROUP BY time_control',
+      'SELECT time_control, COUNT(*)::int AS n FROM exhibition_games WHERE time_control = ANY($1::text[]) GROUP BY time_control',
+      [EXHIBITION_CONTROLS],
     );
     const pool: Record<string, number> = {};
     for (const row of counts.rows) pool[String(row.time_control)] = Number(row.n);
-    return { serverNow: this.now(), boards, pool };
+    const inventory: Record<string, ExhibitionInventory> = {};
+    for (const control of EXHIBITION_CONTROLS) {
+      const state = await this.loadCycle(control);
+      inventory[control] = {
+        pool: pool[control] ?? 0,
+        remaining: state ? Math.max(0, state.order.length - state.position - 1) : 0,
+        cycleSize: state?.order.length ?? 0,
+      };
+    }
+    return { serverNow: this.now(), boards, pool, inventory };
+  }
+
+  /**
+   * How much unshown material each control has left.
+   *
+   * The maintenance pass uses this to warn the operator before the hall starts
+   * repeating itself: a cycle is a shuffled pass through the whole pool, so
+   * `remaining` is the honest answer to "how much is left before repeats".
+   * Database-only work; nothing here plays chess.
+   */
+  async inventory(): Promise<Record<string, ExhibitionInventory>> {
+    const counts = await this.db.query<Row>(
+      'SELECT time_control, COUNT(*)::int AS n FROM exhibition_games WHERE time_control = ANY($1::text[]) GROUP BY time_control',
+      [EXHIBITION_CONTROLS],
+    );
+    const pool: Record<string, number> = {};
+    for (const row of counts.rows) pool[String(row.time_control)] = Number(row.n);
+    const result: Record<string, ExhibitionInventory> = {};
+    for (const control of EXHIBITION_CONTROLS) {
+      const state = await this.loadCycle(control);
+      result[control] = {
+        pool: pool[control] ?? 0,
+        remaining: state ? Math.max(0, state.order.length - state.position - 1) : 0,
+        cycleSize: state?.order.length ?? 0,
+      };
+    }
+    return result;
+  }
+
+  /** True when a control is close enough to the end of its cycle to warn about. */
+  inventoryIsLow(entry: ExhibitionInventory | undefined): boolean {
+    if (!entry) return true;
+    return entry.remaining < EXHIBITION_INVENTORY_MIN;
   }
 
   /**
@@ -284,6 +381,7 @@ export class ExhibitionService {
              anchor_at = EXCLUDED.anchor_at, updated_at = now()`,
       [timeControl, JSON.stringify(order), anchor],
     );
+    await this.markShown(order[0]);
     return { order, position: 0, anchorAt: anchor };
   }
 
@@ -305,6 +403,7 @@ export class ExhibitionService {
         WHERE time_control = $1`,
       [timeControl, nextPosition, nextAnchor],
     );
+    await this.markShown(state.order[nextPosition]);
     return { order: state.order, position: nextPosition, anchorAt: nextAnchor };
   }
 
@@ -325,85 +424,116 @@ export class ExhibitionService {
       termination: String(row.termination),
       opening: row.opening ? String(row.opening) : null,
       ply: Number(row.ply),
+      sans: Array.isArray(row.sans) ? (row.sans as unknown[]).map(String) : null,
+      initial_fen: row.initial_fen ? String(row.initial_fen) : null,
     };
   }
 
-  private fens(game: PoolRow): string[] {
-    const cached = this.fenCache.get(game.id);
-    if (cached) return cached;
-    const chess = new Chess();
-    const list = [chess.fen()];
-    for (const move of game.moves) {
+  /**
+   * Replay a recording once and place it on the airing's clock.
+   *
+   * Positions, SAN and the schedule are derived here — never in the browser and
+   * never by an engine. The result is cached per game *and* per anchor, so every
+   * request for the same airing is a map lookup and two spectators can never
+   * disagree about where the board is.
+   */
+  private track(game: PoolRow, anchor: number): GameTrack {
+    const cached = this.tracks.get(game.id);
+    if (cached && cached.anchorMs === anchor) return cached;
+
+    const chess = new Chess(game.initial_fen ?? undefined);
+    const fens: string[] = [chess.fen()];
+    const sans: string[] = [];
+    const playable: Array<{ uci: string; ms: number }> = [];
+    for (let index = 0; index < game.moves.length; index += 1) {
+      const move = game.moves[index]!;
+      const from = move.uci.slice(0, 2);
+      const to = move.uci.slice(2, 4);
+      let played;
       try {
-        chess.move({
-          from: move.uci.slice(0, 2),
-          to: move.uci.slice(2, 4),
-          promotion: move.uci.length > 4 ? move.uci[4] : undefined,
-        });
-      } catch { break; }
-      list.push(chess.fen());
+        played = chess.move({ from, to, promotion: move.uci.length > 4 ? move.uci[4] : undefined });
+      } catch {
+        // A corrupt recording stops at the last legal ply instead of showing a
+        // position that never existed. The generator refuses to write these.
+        break;
+      }
+      sans.push(game.sans?.[index] ?? played.san);
+      playable.push({ uci: move.uci, ms: move.ms });
+      fens.push(chess.fen());
     }
-    if (this.fenCache.size > FEN_CACHE_LIMIT) this.fenCache.clear();
-    this.fenCache.set(game.id, list);
-    return list;
+
+    const clock = EXHIBITION_CLOCKS[game.time_control];
+    const timeline = buildTimeline({ moves: playable, sans, clock, startedAt: anchor });
+    const durationMs = timeline.length ? timeline[timeline.length - 1]!.atMs - anchor : 0;
+    const track: GameTrack = { anchorMs: anchor, fens, sans, timeline, durationMs };
+    if (this.tracks.size > FEN_CACHE_LIMIT) this.tracks.clear();
+    this.tracks.set(game.id, track);
+    return track;
   }
 
-  /** Everything about the board is derived here: position, clocks, phase. */
-  private view(game: PoolRow, anchor: number, now: number, state: { position: number; order: string[] }): LiveBoard {
-    const clocks = EXHIBITION_CLOCKS[game.time_control];
-    const duration = Number(game.duration_ms);
-    const elapsed = Math.max(0, now - anchor);
-    const played = Math.min(elapsed, duration);
-    const fens = this.fens(game);
-
-    let whiteMs = clocks.baseMs;
-    let blackMs = clocks.baseMs;
-    const visible: LiveMove[] = [];
-    let consumed = 0;
-    let lastMoveEnd = 0;
-    for (const move of game.moves) {
-      const after = consumed + move.ms;
-      if (after > played) break;
-      const isWhite = visible.length % 2 === 0;
-      if (isWhite) { whiteMs = whiteMs - move.ms + clocks.incrementMs; blackMs += clocks.incrementMs; }
-      else { blackMs = blackMs - move.ms + clocks.incrementMs; whiteMs += clocks.incrementMs; }
-      visible.push({ uci: move.uci, at: after });
-      consumed = after;
-      lastMoveEnd = after;
+  /**
+   * Note that a game is on air. Called when a cycle slot starts, never per
+   * request: the guard makes two concurrent instances agree on one airing, and
+   * it also lets a re-aired game be counted again on its next cycle.
+   */
+  private async markShown(gameId: string | undefined): Promise<void> {
+    if (!gameId) return;
+    try {
+      await this.db.query(
+        `UPDATE exhibition_games
+            SET shown_count = shown_count + 1, last_shown_at = now()
+          WHERE id = $1
+            AND (last_shown_at IS NULL OR last_shown_at < now() - interval '30 seconds')`,
+        [gameId],
+      );
+    } catch (error) {
+      // Inventory bookkeeping must never fail a viewer's request.
+      this.log.warn({ err: error }, 'exhibition inventory could not be recorded');
     }
+  }
 
-    // The side to move is thinking right now, so its clock ticks down live.
-    const thinking = Math.max(0, played - lastMoveEnd);
-    const whiteToMove = visible.length % 2 === 0;
-    if (whiteToMove) whiteMs = Math.max(0, whiteMs - thinking);
-    else blackMs = Math.max(0, blackMs - thinking);
-
-    const phase: 'live' | 'result' = elapsed >= duration ? 'result' : 'live';
-    const last = visible[visible.length - 1];
+  /** Everything about the board is derived here: position, timeline, clocks, phase. */
+  private view(game: PoolRow, anchor: number, now: number, state: { position: number; order: string[] }): LiveBoard {
+    const clock = EXHIBITION_CLOCKS[game.time_control];
+    const track = this.track(game, anchor);
+    const endsAt = anchor + track.durationMs;
+    // A finished game holds its final position: the clocks stop, they do not
+    // keep draining through the result card.
+    const at = Math.min(now, endsAt);
+    const position = clocksAt(track.timeline, clock, anchor, at);
+    const phase: 'live' | 'result' = now >= endsAt ? 'result' : 'live';
+    const fen = track.fens[Math.min(position.ply, track.fens.length - 1)] ?? track.fens[0]!;
+    const last = position.lastMove;
 
     return {
       timeControl: game.time_control,
-      label: clocks.label,
+      label: clock.label,
       gameId: game.id,
       white: sideView(game.white_bot, game.white_level),
       black: sideView(game.black_bot, game.black_level),
-      fen: fens[Math.min(visible.length, fens.length - 1)],
-      moves: visible,
-      ply: game.ply,
-      turn: whiteToMove ? 'white' : 'black',
+      initialFen: track.fens[0]!,
+      fen,
+      timeline: track.timeline,
+      moves: track.timeline.slice(0, position.ply).map((move) => ({ uci: move.uci, at: move.atMs - anchor })),
+      ply: position.ply,
+      totalPly: track.timeline.length,
+      baseMs: clock.baseMs,
+      incrementMs: clock.incrementMs,
+      turn: position.turn,
       lastMove: last ? { from: last.uci.slice(0, 2), to: last.uci.slice(2, 4) } : null,
-      clockWhiteMs: whiteMs,
-      clockBlackMs: blackMs,
+      clockWhiteMs: position.whiteMs,
+      clockBlackMs: position.blackMs,
       startedAt: anchor,
-      endsAt: anchor + duration,
-      nextStartsAt: anchor + duration + EXHIBITION_RESULT_MS,
+      endsAt,
+      nextStartsAt: endsAt + EXHIBITION_RESULT_MS,
       phase,
-      result: phase === 'result' ? game.result : undefined,
-      termination: phase === 'result' ? game.termination : undefined,
+      result: phase === 'result' ? game.result : null,
+      termination: phase === 'result' ? game.termination : null,
       opening: game.opening ?? undefined,
       serverNow: now,
       cyclePosition: state.position,
       cycleSize: state.order.length,
+      remaining: Math.max(0, state.order.length - state.position - 1),
     };
   }
 }

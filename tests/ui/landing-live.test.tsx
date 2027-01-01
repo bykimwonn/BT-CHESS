@@ -21,9 +21,18 @@ const liveBoard = {
   gameId: '11111111-1111-4111-8111-111111111111',
   white: { name: 'Nomsa', level: 12, avatar: '\u{1F985}', botId: 'bot-12' },
   black: { name: 'Tendai', level: 16, avatar: '\u{1F42F}', botId: 'bot-16' },
+  initialFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
   fen: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+  // The timeline is what the client plays; the server only ever sends the facts.
+  timeline: [
+    { uci: 'e2e4', san: 'e4', ply: 1, atMs: NOW - 5_500, whiteClockMs: 594_000, blackClockMs: 600_000 },
+    { uci: 'e7e5', san: 'e5', ply: 2, atMs: NOW + 4_000, whiteClockMs: 594_000, blackClockMs: 596_000 },
+  ],
   moves: [{ uci: 'e2e4', at: 0 }],
   ply: 1,
+  totalPly: 2,
+  baseMs: 600_000,
+  incrementMs: 0,
   turn: 'black',
   lastMove: { from: 'e2', to: 'e4' },
   clockWhiteMs: 594_000,
@@ -38,6 +47,8 @@ const liveBoard = {
   serverNow: NOW,
   cyclePosition: 7,
   cycleSize: 100,
+  remaining: 92,
+  animationMs: 0,
 };
 
 let boards: unknown[] = [liveBoard];
@@ -82,7 +93,7 @@ describe('landing page live strip', () => {
         });
       }
       if (url.includes('/api/exhibitions/live')) {
-        return json({ serverNow: Date.now(), boards, pool: { bullet: 100, blitz: 100, rapid: 100 } });
+        return json({ serverNow: Date.now(), boards, pool: { blitz: 100, rapid: 100 } });
       }
       return json({ items: [], unread: 0 });
     }));

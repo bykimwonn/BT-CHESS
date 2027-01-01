@@ -1,15 +1,22 @@
 /**
  * Offline generator for the bot exhibition pool.
  *
- *   npm run exhibitions:generate                  # top up to 100 games per control
- *   npm run exhibitions:generate -- --count 40    # append 40 more per control
- *   npm run exhibitions:generate -- --seed 7      # reproducible batch
+ *   npm run exhibitions:generate                     # top up to 100 games per control
+ *   npm run exhibitions:generate -- --count 40       # append 40 more per control
+ *   npm run exhibitions:generate -- --seed 7         # reproducible batch
+ *   npm run exhibitions:generate -- --count 0        # re-validate what is committed
  *
  * This runs on a developer machine, never on the app server. It plays real legal
  * games with a small self-contained searcher (the app's browser Stockfish is not
  * available in a build step, and the server must never start an engine), records
  * every move with the time it "took", and refuses to emit a game whose move
  * sequence already exists.
+ *
+ * Every game is written only after a full replay: the move list must be legal,
+ * the SAN of each ply is recorded, the start and final positions are stored, and
+ * the declared result has to agree with the final board. A recording that fails
+ * any of that is dropped rather than shipped — the server replays these rows and
+ * a corrupt one would freeze a board.
  *
  * Strength is not the point here — the exhibition is a show. What matters is
  * that each game is legal, varied, decisive often enough to be interesting, and
@@ -21,13 +28,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BOTS, botByLevel } from '../shared/bots.js';
 import {
-  EXHIBITION_CLOCKS, type ExhibitionTimeControl, type PoolGame, type PoolMove,
+  EXHIBITION_CLOCKS, EXHIBITION_CONTROLS, type ExhibitionTimeControl, type PoolGame, type PoolMove,
 } from '../shared/exhibitions.js';
 
 type TimeControl = ExhibitionTimeControl;
 
 const TIME_CONTROLS: Record<TimeControl, { baseMs: number; incrementMs: number }> = {
-  bullet: EXHIBITION_CLOCKS.bullet,
   blitz: EXHIBITION_CLOCKS.blitz,
   rapid: EXHIBITION_CLOCKS.rapid,
 };
@@ -163,7 +169,7 @@ function playGame(timeControl: TimeControl, whiteLevel: number, blackLevel: numb
     clocks[chess.turn() === 'w' ? 'b' : 'w'] += incrementMs;
   }
 
-  const basePerMove = timeControl === 'bullet' ? 900 : timeControl === 'blitz' ? 1_600 : 2_600;
+  const basePerMove = timeControl === 'blitz' ? 1_600 : 2_600;
   let guard = 0;
   while (!chess.isGameOver() && guard < 180) {
     guard += 1;
@@ -171,7 +177,7 @@ function playGame(timeControl: TimeControl, whiteLevel: number, blackLevel: numb
     const level = side === 'w' ? whiteLevel : blackLevel;
     const remaining = clocks[side];
     // The flag fell before the move: the mover loses on time, which is a normal
-    // way for a bullet game to end.
+    // way for a short game to end.
     if (remaining <= 0) {
       return { moves, result: side === 'w' ? 'black' : 'white', termination: 'timeout', opening: openingName, durationMs: sumMs(moves) };
     }
@@ -223,13 +229,16 @@ function sumMs(moves: PoolMove[]): number {
   return moves.reduce((total, move) => total + move.ms, 0);
 }
 
-type RawGame = Omit<PoolGame, 'sequenceHash'>;
+/** Exported (with `validateRecording`) so a unit test can prove the gate works. */
+export type RawGame = Omit<PoolGame, 'sequenceHash'>;
 
 function main() {
   const args = process.argv.slice(2);
   const target = argValue(args, '--count');
   const seedArg = argValue(args, '--seed');
-  const perControl = Math.max(1, Number(target ?? 100));
+  // `--count 0` re-validates and rewrites what is already committed without
+  // playing a single new game.
+  const perControl = Math.max(0, Number(target ?? 100));
   const random = rngFrom(Number(seedArg ?? Date.now() % 100000));
 
   const root = path.resolve(import.meta.dirname, '..');
@@ -244,7 +253,7 @@ function main() {
   const seen = new Set(existing.map(hashOf));
 
   const games: RawGame[] = [...existing];
-  const controls: TimeControl[] = ['bullet', 'blitz', 'rapid'];
+  const controls: TimeControl[] = [...EXHIBITION_CONTROLS];
 
   for (const timeControl of controls) {
     const already = existing.filter((game) => game.timeControl === timeControl).length;
@@ -283,10 +292,30 @@ function main() {
   }
 
   fs.mkdirSync(path.dirname(jsonPath), { recursive: true });
-  // Re-hash every game so the JSON and the compiled module agree exactly.
-  const withHashes = games.map((game) => ({ ...game, sequenceHash: hashOf({ moves: game.moves }) }));
-  const unique = dedupe(withHashes);
-  fs.writeFileSync(jsonPath, `${JSON.stringify({ version: 1, generatedAt: new Date().toISOString(), games: unique }, null, 0)}\n`);
+  // Retired controls (1+0 bullet) are dropped from the pool: the hall no longer
+  // schedules them, and a checked-in game that is never shown is dead weight.
+  const supported = games.filter((game) => (controls as string[]).includes(game.timeControl));
+  // Re-hash and re-validate every game so the JSON and the compiled module agree
+  // exactly, and so a corrupt recording can never reach a deployment.
+  const validated: Array<RawGame & { sequenceHash: string }> = [];
+  const rejected: string[] = [];
+  for (const game of supported) {
+    const checked = validateRecording(game, Number(seedArg ?? 0));
+    if (typeof checked === 'string') { rejected.push(checked); continue; }
+    validated.push({ ...checked, sequenceHash: hashOf({ moves: checked.moves }) });
+  }
+  if (rejected.length) {
+    console.warn(`rejected ${rejected.length} recording(s):`);
+    for (const reason of rejected.slice(0, 10)) console.warn(`  - ${reason}`);
+  }
+  const unique = dedupe(validated);
+  fs.writeFileSync(jsonPath, `${JSON.stringify({
+    version: 2,
+    generator: 'exhibitions-v2',
+    generatedAt: new Date().toISOString(),
+    settings: { seed: Number(seedArg ?? 0), perControl, controls },
+    games: unique,
+  }, null, 0)}\n`);
 
   const lines = unique.map((game) => `  ${JSON.stringify(game)},`);
   const module = `/* GENERATED FILE — do not edit by hand.
@@ -309,6 +338,54 @@ ${lines.join('\n')}
   const decisive = unique.filter((game) => game.result !== 'draw').length;
   console.log(`decisive: ${decisive}/${unique.length} (${Math.round((decisive / Math.max(1, unique.length)) * 100)}%)`);
   console.log(`bots used: ${new Set(unique.flatMap((game) => [game.whiteBot, game.blackBot])).size}/${BOTS.length}`);
+}
+
+/**
+ * Replay a recording and prove it is a real game before it is allowed into the
+ * pool. Returns the enriched game, or a string explaining the refusal.
+ *
+ * This is the only place a game can be rejected, and it runs on a developer
+ * machine: the server trusts what it reads, so the trust has to be earned here.
+ */
+export function validateRecording(game: RawGame, seed: number): RawGame | string {
+  if (!TIME_CONTROLS[game.timeControl]) return `unsupported time control ${String(game.timeControl)}`;
+  if (!Array.isArray(game.moves) || game.moves.length < 12) return 'fewer than 12 plies';
+  // An odd number of plies is legal: a game can end on White's move (mate, or a
+  // flag fall while Black was on the move). Nothing here assumes parity.
+  const chess = new Chess();
+  const sans: string[] = [];
+  let total = 0;
+  for (const [index, move] of game.moves.entries()) {
+    if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(move.uci)) return `ply ${index + 1}: not a UCI move (${move.uci})`;
+    if (!Number.isFinite(move.ms) || move.ms < 0) return `ply ${index + 1}: bad think time`;
+    try {
+      sans.push(chess.move({
+        from: move.uci.slice(0, 2),
+        to: move.uci.slice(2, 4),
+        promotion: move.uci.length > 4 ? move.uci[4] : undefined,
+      }).san);
+    } catch {
+      return `ply ${index + 1}: illegal move ${move.uci}`;
+    }
+    total += move.ms;
+  }
+  // The result has to agree with the board: a checkmate belongs to its winner.
+  if (chess.isCheckmate()) {
+    const winner = chess.turn() === 'w' ? 'black' : 'white';
+    if (game.result !== winner) return `checkmate but result is ${game.result}`;
+  }
+  if (!['white', 'black', 'draw'].includes(game.result)) return `unknown result ${String(game.result)}`;
+  if (game.result === 'draw' && chess.isCheckmate()) return 'draw declared on a checkmate';
+  return {
+    ...game,
+    moves: game.moves.map((move) => ({ uci: move.uci, ms: Math.round(move.ms) })),
+    ply: game.moves.length,
+    durationMs: total,
+    sans,
+    initialFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+    finalFen: chess.fen(),
+    generation: { generator: 'exhibitions-v2', seed },
+  };
 }
 
 function hashOf(game: { moves: Array<{ uci: string }> }): string {

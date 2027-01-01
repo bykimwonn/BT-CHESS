@@ -1,26 +1,28 @@
 import { useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Chess } from 'chess.js';
-import { EXHIBITION_CONTROLS, type ExhibitionTimeControl } from '@shared/exhibitions';
+import { EXHIBITION_CLOCKS, EXHIBITION_CONTROLS, type ExhibitionTimeControl } from '@shared/exhibitions';
 import { PageHeader } from '../components/PageHeader';
 import { ChessBoard } from '../features/chess/ChessBoard';
 import { ExhibitionBoard } from '../components/ExhibitionBoard';
 import { clockText, useExhibitions, type LiveBoard } from '../features/bots/useExhibitions';
 
 /**
- * The exhibition hall: three bot matches, running on the server's schedule.
+ * The exhibition hall: the bot matches that are running right now.
  *
  * There is deliberately nothing to press. No play, no pause, no seek bar — the
- * board shows what has happened so far, the clocks tick from the server's anchor
- * time, and when a match ends the result is shown briefly and the next one takes
- * the board. Everyone watching sees the same thing.
+ * moves arrive as a timeline and play themselves, the clocks tick from the same
+ * timeline, and when a match ends the result holds for a few seconds before the
+ * next one takes the board. Everyone watching sees the same thing, and closing a
+ * browser has no effect on anybody else's board.
  */
+
+const CONTROL_NAME: Record<ExhibitionTimeControl, string> = { blitz: 'Blitz', rapid: 'Rapid' };
 
 export function ExhibitionsPage() {
   const [params, setParams] = useSearchParams();
   const requested = params.get('board') as ExhibitionTimeControl | null;
-  const focus: ExhibitionTimeControl = requested && EXHIBITION_CONTROLS.includes(requested) ? requested : 'blitz';
-  const { boards, pool, loading, error, refresh } = useExhibitions(true);
+  const focus: ExhibitionTimeControl = requested && EXHIBITION_CONTROLS.includes(requested) ? requested : EXHIBITION_CONTROLS[0]!;
+  const { boards, pool, inventory, loading, error, refresh } = useExhibitions();
 
   const board = boards.find((entry) => entry.timeControl === focus) ?? boards[0] ?? null;
 
@@ -29,7 +31,7 @@ export function ExhibitionsPage() {
       <PageHeader
         eyebrow="Live now"
         title="Bot exhibitions"
-        description="Three bot matches, running all day. Every board is a bot exhibition — not a human game — and everyone watching sees the same position and the same clocks."
+        description="Bot matches, running all day. Every board is a bot exhibition — not a human game — and everyone watching sees the same moves and the same clocks."
       />
 
       <div className="segmented exhibition-tabs" role="group" aria-label="Choose a board">
@@ -40,7 +42,7 @@ export function ExhibitionsPage() {
             aria-pressed={focus === control}
             onClick={() => setParams({ board: control }, { replace: true })}
           >
-            {control === 'bullet' ? 'Bullet 1+0' : control === 'blitz' ? 'Blitz 3+2' : 'Rapid 10+0'}
+            {CONTROL_NAME[control]} {EXHIBITION_CLOCKS[control].label}
           </button>
         ))}
       </div>
@@ -57,34 +59,41 @@ export function ExhibitionsPage() {
 
       {board && <FocusedBoard board={board} />}
 
-      <div className="exhibition-grid">
-        {boards.map((entry) => <ExhibitionBoard key={entry.timeControl} board={entry} compact />)}
-      </div>
+      {boards.length > 1 && (
+        <div className="exhibition-grid">
+          {boards.filter((entry) => entry.timeControl !== board?.timeControl)
+            .map((entry) => <ExhibitionBoard key={entry.timeControl} board={entry} compact />)}
+        </div>
+      )}
 
       <p className="tiny muted">
         Games are pre-played by developer tooling and replayed here on a shared schedule
-        {Object.keys(pool).length ? ` (${Object.values(pool).reduce((sum, value) => sum + value, 0)} games in the pool)` : ''}.
-        A game cannot repeat until every game in its pool has been shown.
+        {pool ? ` (${Object.values(pool).reduce((sum, value) => sum + value, 0)} games in the pool)` : ''}.
+        A game cannot repeat until every game in its pool has been shown
+        {inventory[board?.timeControl ?? ''] ? ` — ${inventory[board!.timeControl].remaining} left in this cycle` : ''}.
       </p>
     </div>
   );
 }
 
+/**
+ * The featured board, laid out like a real broadcast: the opponent and their
+ * clock above the board, the player and their clock below it, and the right half
+ * of the card doing something useful — the move list and the game's facts.
+ */
 function FocusedBoard({ board }: { board: LiveBoard }) {
-  const sans = useMemo(() => {
-    const chess = new Chess();
-    const list: string[] = [];
-    for (const move of board.moves) {
-      try {
-        list.push(chess.move({
-          from: move.uci.slice(0, 2),
-          to: move.uci.slice(2, 4),
-          promotion: move.uci.length > 4 ? move.uci[4] : undefined,
-        }).san);
-      } catch { break; }
+  const sans = useMemo(
+    () => board.timeline.slice(0, board.ply).map((move) => move.san).filter(Boolean),
+    [board.timeline, board.ply],
+  );
+  // Pairs of plies, so the list reads like a score sheet: "1. e4 e5".
+  const rows = useMemo(() => {
+    const pairs: Array<{ number: number; white: string; black: string }> = [];
+    for (let index = 0; index < sans.length; index += 2) {
+      pairs.push({ number: index / 2 + 1, white: sans[index] ?? '', black: sans[index + 1] ?? '' });
     }
-    return list;
-  }, [board.moves]);
+    return pairs;
+  }, [sans]);
 
   const whiteToMove = board.turn === 'white';
   const showingResult = board.phase === 'result';
@@ -95,42 +104,66 @@ function FocusedBoard({ board }: { board: LiveBoard }) {
 
   return (
     <section className="card exhibition-focus" data-testid="exhibition-focus">
-      <div className="spread" style={{ flexWrap: 'wrap', gap: '.5rem' }}>
-        <div className="row" style={{ gap: '.5rem' }}>
-          <span className="live-pill"><span className="live-dot" /> LIVE</span>
-          <span className="pill">{board.label}</span>
-          <span className="tiny muted">Bot exhibition · {board.opening ?? 'Irregular'}</span>
-        </div>
-        <span className="tiny muted">Game {board.cyclePosition + 1} of {board.cycleSize} this cycle</span>
-      </div>
-
-      <div className="exhibition-players">
-        <div className="exhibition-player">
-          <span className="avatar" aria-hidden="true">{board.white.avatar}</span>
-          <div><strong>{board.white.name}</strong><div className="tiny muted">Level {board.white.level} bot</div></div>
-          <span className={`clock clock-lg ${whiteToMove && !showingResult ? 'clock-active' : ''}`}>{clockText(board.clockWhiteMs)}</span>
-        </div>
+      <div className="exhibition-stage">
         <div className="exhibition-player">
           <span className="avatar" aria-hidden="true">{board.black.avatar}</span>
-          <div><strong>{board.black.name}</strong><div className="tiny muted">Level {board.black.level} bot</div></div>
+          <div><strong>{board.black.name}</strong><div className="tiny muted">Level {board.black.level} bot · Black</div></div>
           <span className={`clock clock-lg ${!whiteToMove && !showingResult ? 'clock-active' : ''}`}>{clockText(board.clockBlackMs)}</span>
         </div>
-      </div>
 
-      <div className="exhibition-focus-board">
-        <ChessBoard fen={board.fen} disabled lastMove={board.lastMove} allowArrows={false} showCaption={false} />
-      </div>
-
-      {showingResult ? (
-        <div className="exhibition-result big" role="status">
-          <strong>{resultText}</strong>
-          <span className="small soft">{board.termination ?? 'finished'} · next match in {Math.ceil(remainingMs / 1000)}s</span>
+        {/* `data-ply` / `data-game` make the board observable from the outside:
+            support can see which ply a spectator is actually on. */}
+        <div className="exhibition-focus-board" data-ply={board.ply} data-game={board.gameId}>
+          <ChessBoard
+            fen={board.fen}
+            disabled
+            lastMove={board.lastMove}
+            allowArrows={false}
+            showCaption={false}
+            showControls={false}
+            animationMs={board.animationMs}
+          />
         </div>
-      ) : (
-        <p className="exhibition-moves small soft">
-          {sans.length ? sans.slice(-12).join(' ') : 'The first move is coming up…'}
-        </p>
-      )}
+
+        <div className="exhibition-player">
+          <span className="avatar" aria-hidden="true">{board.white.avatar}</span>
+          <div><strong>{board.white.name}</strong><div className="tiny muted">Level {board.white.level} bot · White</div></div>
+          <span className={`clock clock-lg ${whiteToMove && !showingResult ? 'clock-active' : ''}`}>{clockText(board.clockWhiteMs)}</span>
+        </div>
+      </div>
+
+      <aside className="exhibition-side" aria-label="Match details">
+        <div className="row" style={{ gap: '.4rem', flexWrap: 'wrap' }}>
+          <span className="live-pill"><span className="live-dot" aria-hidden="true" /> {showingResult ? 'RESULT' : 'LIVE'}</span>
+          <span className="pill">{board.label}</span>
+        </div>
+        <div className="tiny muted">
+          <span className="exhibition-tag">BOT EXHIBITION</span>
+          {' · '}{board.opening ?? 'Irregular'} · Game {board.cyclePosition + 1} of {board.cycleSize} this cycle
+        </div>
+
+        {showingResult ? (
+          <div className="exhibition-result big" role="status">
+            <strong>{resultText}</strong>
+            <span className="small soft">{board.termination ?? 'finished'} · next match in {Math.ceil(remainingMs / 1000)}s</span>
+          </div>
+        ) : (
+          <div className="exhibition-status small soft">
+            {sans.length ? `${sans[sans.length - 1]} played — ${whiteToMove ? board.white.name : board.black.name} to move` : 'The first move is coming up…'}
+          </div>
+        )}
+
+        <div className="exhibition-score" data-testid="exhibition-score" aria-label="Move list">
+          {rows.length === 0 && <span className="tiny muted">No moves yet.</span>}
+          {rows.map((row) => (
+            <div className="exhibition-score-row" key={row.number}>
+              <span className="exhibition-score-number">{row.number}.</span>
+              <span>{row.white}</span>
+              <span>{row.black}</span>
+            </div>
+          ))}
+        </div>
+      </aside>
     </section>
   );
 }

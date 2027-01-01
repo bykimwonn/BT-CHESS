@@ -1,5 +1,4 @@
 import { useMemo } from 'react';
-import { Chess } from 'chess.js';
 import { Link } from 'react-router-dom';
 import { ChessBoard } from '../features/chess/ChessBoard';
 import { clockText, type LiveBoard } from '../features/bots/useExhibitions';
@@ -8,26 +7,21 @@ import { clockText, type LiveBoard } from '../features/bots/useExhibitions';
  * One exhibition board.
  *
  * It is a board, not a video: no scrubber, no play button, nothing to seek. The
- * position comes from the server's schedule, the clocks tick locally from the
- * server's anchor, and the only control is "open this match".
+ * moves come from the server's timeline and are played locally at their own
+ * timestamps, the clocks tick from the same timeline, and the only control is
+ * "open this match".
+ *
+ * The board is a spectator surface, so it carries no editing controls — the
+ * "Flip board" and "Keyboard mode" row used to sit between the board and the
+ * player's clock, which read as a mistake on a phone.
  */
 
 export function ExhibitionBoard({ board, compact = false }: { board: LiveBoard; compact?: boolean }) {
-  const sanList = useMemo(() => {
-    const chess = new Chess();
-    const list: string[] = [];
-    for (const move of board.moves) {
-      try {
-        const played = chess.move({
-          from: move.uci.slice(0, 2),
-          to: move.uci.slice(2, 4),
-          promotion: move.uci.length > 4 ? move.uci[4] : undefined,
-        });
-        list.push(played.san);
-      } catch { break; }
-    }
-    return list;
-  }, [board.moves]);
+  // The SAN is part of the recording, so no replay is needed to name a move.
+  const sanList = useMemo(
+    () => board.timeline.slice(0, board.ply).map((move) => move.san).filter(Boolean),
+    [board.timeline, board.ply],
+  );
 
   const whiteToMove = board.turn === 'white';
   const showingResult = board.phase === 'result';
@@ -40,7 +34,8 @@ export function ExhibitionBoard({ board, compact = false }: { board: LiveBoard; 
       <header className="exhibition-head">
         <span className="live-pill"><span className="live-dot" aria-hidden="true" /> {showingResult ? 'RESULT' : 'LIVE'}</span>
         <span className="pill">{board.label}</span>
-        <span className="tiny muted">Bot exhibition</span>
+        {/* The label the brief asks for, in the place a viewer looks for it. */}
+        <span className="tiny muted exhibition-tag">BOT EXHIBITION</span>
       </header>
 
       <div className="exhibition-names">
@@ -48,13 +43,15 @@ export function ExhibitionBoard({ board, compact = false }: { board: LiveBoard; 
         <span className={`clock ${whiteToMove && !showingResult ? 'clock-active' : ''}`}>{clockText(board.clockWhiteMs)}</span>
       </div>
 
-      <div className={`exhibition-board ${compact ? 'is-compact' : ''}`}>
+      <div className={`exhibition-board ${compact ? 'is-compact' : ''}`} data-ply={board.ply} data-game={board.gameId}>
         <ChessBoard
           fen={board.fen}
           disabled
           lastMove={board.lastMove}
           allowArrows={false}
           showCaption={false}
+          showControls={false}
+          animationMs={board.animationMs}
           orientation="white"
         />
       </div>

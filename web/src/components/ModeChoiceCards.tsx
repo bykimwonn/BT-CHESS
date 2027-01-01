@@ -4,6 +4,7 @@ import type { EligibilityView, PlatformStatus } from '@shared/contracts';
 import { countryName } from '@shared/countries';
 import { api } from '../lib/api';
 import { useAuth } from '../app/AuthProvider';
+import { summarizeMode } from '../lib/platformMode';
 import { Icon } from './Icon';
 
 /**
@@ -19,6 +20,11 @@ export function ModeChoiceCards({ compact = false }: { compact?: boolean }) {
   const eligibility = useQuery({ queryKey: ['eligibility'], queryFn: () => api<EligibilityView>('/eligibility'), staleTime: 60_000 });
 
   const moneyAllowed = !!status.data?.realMoneyEnabled && !!eligibility.data?.moneyMatches.allowed;
+  // The platform flag and the viewer's own eligibility are different questions.
+  // The hero and this card must never answer the *same* question differently, so
+  // both read the platform flag through `summarizeMode` and this card says which
+  // of the two is the reason cash is unavailable.
+  const platformMoney = summarizeMode(status.data).realMoney;
   const demoStakes = status.data?.mode === 'test';
   const jurisdiction = eligibility.data?.verifiedEligibilityJurisdiction
     ? countryName(eligibility.data.verifiedEligibilityJurisdiction)
@@ -56,9 +62,11 @@ export function ModeChoiceCards({ compact = false }: { compact?: boolean }) {
         </ul>
         {!moneyAllowed && (
           <div className="alert alert-warning" style={{ padding: '.65rem .8rem' }}>
-            <strong>Real money is closed here.</strong>
+            <strong>{platformMoney ? 'Verify your account to play for cash.' : 'Cash matches are closed here.'}</strong>
             <div className="tiny muted">
-              {user ? jurisdiction : 'Sign in to check your verified jurisdiction.'} You can still run the full
+              {platformMoney
+                ? `${user ? jurisdiction : 'Sign in to check your verified jurisdiction.'} Cash matches are open on this platform, but joining one needs a verified jurisdiction, age and payment approval.`
+                : `${user ? jurisdiction : 'Sign in to check your verified jurisdiction.'} The platform has not enabled cash play yet.`} You can still run the full
               pot arithmetic and play demo stakes now — the API refuses cash play until licensing, age and
               payment approvals are verified.
             </div>

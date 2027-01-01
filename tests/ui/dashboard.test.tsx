@@ -38,9 +38,18 @@ const liveBoard = {
   gameId: '11111111-1111-4111-8111-111111111111',
   white: { name: 'Sipho', level: 4, avatar: '\u{1F981}', botId: 'bot-04' },
   black: { name: 'Rudo', level: 8, avatar: '\u{1F985}', botId: 'bot-08' },
+  initialFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
   fen: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+  // The timeline is what the client plays; the server only ever sends the facts.
+  timeline: [
+    { uci: 'e2e4', san: 'e4', ply: 1, atMs: NOW - 3_500, whiteClockMs: 176_000, blackClockMs: 180_000 },
+    { uci: 'e7e5', san: 'e5', ply: 2, atMs: NOW + 3_000, whiteClockMs: 176_000, blackClockMs: 178_000 },
+  ],
   moves: [{ uci: 'e2e4', at: 0 }],
   ply: 1,
+  totalPly: 2,
+  baseMs: 180_000,
+  incrementMs: 0,
   turn: 'black',
   lastMove: { from: 'e2', to: 'e4' },
   clockWhiteMs: 176_000,
@@ -55,6 +64,8 @@ const liveBoard = {
   serverNow: NOW,
   cyclePosition: 3,
   cycleSize: 100,
+  remaining: 97,
+  animationMs: 0,
 };
 
 /** What `/api/exhibitions/live` answers; a test can empty it to prove the retry state. */
@@ -132,7 +143,7 @@ describe('signed-in dashboard', () => {
         return json({ items: [{ id: 'p1', fen: 'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4', rating: 1420, theme: 'fork' }] });
       }
       if (url.includes('/api/exhibitions/live')) {
-        return json({ serverNow: Date.now(), boards: exhibitionBoards, pool: { bullet: 100, blitz: 100, rapid: 100 } });
+        return json({ serverNow: Date.now(), boards: exhibitionBoards, pool: { blitz: 100, rapid: 100 } });
       }
       if (url.includes('/api/challenges') && method === 'POST' && url.includes('/accept')) {
         accepted.push(url);

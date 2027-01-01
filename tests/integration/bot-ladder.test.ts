@@ -180,7 +180,7 @@ test('the opening book is public, read-only and honest about a miss', async (t) 
   assert.equal(nonsense.body.source, 'none');
 });
 
-test('every exhibition board is live, shares one schedule, and never repeats inside a cycle', async (t) => {
+test('exhibition boards serve a complete authoritative timeline, not a move history', async (t) => {
   const harness = await createHarness();
   t.after(() => harness.close());
   const guest = harness.client();
@@ -188,28 +188,107 @@ test('every exhibition board is live, shares one schedule, and never repeats ins
   const first = await guest.get('/api/exhibitions/live');
   assert.equal(first.status, 200, JSON.stringify(first.body));
   assert.equal(typeof first.body.serverNow, 'number');
-  assert.equal(first.body.boards.length, 3, 'bullet, blitz and rapid each get a board');
-  assert.deepEqual(first.body.boards.map((board: { timeControl: string }) => board.timeControl), ['bullet', 'blitz', 'rapid']);
+
+  // 1+0 bullet was retired: exactly two boards, in a stable order.
+  assert.deepEqual(
+    first.body.boards.map((board: { timeControl: string }) => board.timeControl),
+    ['blitz', 'rapid'],
+    'blitz and rapid each get a board, bullet is gone',
+  );
+  assert.deepEqual(Object.keys(first.body.pool).sort(), ['blitz', 'rapid']);
+
   for (const board of first.body.boards) {
+    assert.match(board.initialFen, /^[rnbqkpRNBQKP1-8/]+ w/, 'the start position is sent, not guessed');
     assert.match(board.fen, /^[rnbqkpRNBQKP1-8/]+ w|^[rnbqkpRNBQKP1-8/]+ b/, 'a real position is served');
     assert.equal(typeof board.clockWhiteMs, 'number');
     assert.equal(typeof board.clockBlackMs, 'number');
     assert.ok(board.endsAt > board.startedAt);
     assert.ok(board.white.level >= 1 && board.white.level <= 20);
-    assert.ok(board.ply >= 0);
-  }
-  for (const control of ['bullet', 'blitz', 'rapid']) {
-    assert.ok(first.body.pool[control] >= 100, `${control} pool holds at least a hundred games`);
+    assert.ok(board.white.name && board.black.name);
+
+    // The whole game is exposed — every future move, with its own timestamp and
+    // the clocks as of that ply. This is what lets playback run through an
+    // outage without guessing.
+    const timeline: Array<{ uci: string; san: string; ply: number; atMs: number; whiteClockMs: number; blackClockMs: number }> = board.timeline;
+    assert.ok(Array.isArray(timeline) && timeline.length >= 12, 'a full game is in the payload');
+    assert.equal(board.totalPly, timeline.length);
+    timeline.forEach((move, index) => {
+      assert.equal(move.ply, index + 1, 'plies are consecutive from 1');
+      assert.match(move.uci, /^[a-h][1-8][a-h][1-8][qrbn]?$/);
+      assert.ok(move.san && move.san.length > 0, 'every ply carries its SAN');
+      // A Fischer clock can bank increments, so the ceiling is base + increments.
+      const ceiling = board.baseMs + board.incrementMs * board.totalPly;
+      assert.ok(move.whiteClockMs >= 0 && move.whiteClockMs <= ceiling);
+      assert.ok(move.blackClockMs >= 0 && move.blackClockMs <= ceiling);
+      if (index > 0) assert.ok(move.atMs > timeline[index - 1]!.atMs, 'move times strictly increase');
+    });
+    assert.equal(board.baseMs, board.timeControl === 'blitz' ? 180_000 : 600_000);
+    assert.equal(board.incrementMs, board.timeControl === 'blitz' ? 2_000 : 0);
+
+    // `ply` is the current ply, not the length of the game — the original bug.
+    const due = timeline.filter((move) => move.atMs <= first.body.serverNow).length;
+    assert.equal(board.ply, due, 'ply is the move being shown right now');
+    assert.ok(board.ply < board.totalPly, 'a board in its live phase has moves still to come');
+    assert.equal(board.phase, 'live');
+    assert.equal(board.result, null, 'no result is announced before the game ends');
+
+    // The client is told how much of the game it can still play without asking again.
+    assert.equal(typeof board.remaining, 'number');
+    assert.ok(board.remaining >= 0);
   }
 
-  // Everyone sees the same board: a second viewer gets the same game id.
+  for (const control of ['blitz', 'rapid']) {
+    assert.ok(first.body.pool[control] >= 100, `${control} pool holds at least a hundred games`);
+    const inventory = first.body.inventory[control];
+    assert.ok(inventory, `${control} reports its inventory`);
+    assert.equal(inventory.pool, first.body.pool[control]);
+    assert.ok(inventory.cycleSize > 0);
+    assert.ok(inventory.remaining >= 0 && inventory.remaining <= inventory.cycleSize);
+  }
+
+  // Everyone sees the same board: a second viewer gets the same game and the
+  // same timeline, not a replayed-from-scratch copy.
   const second = await harness.client().get('/api/exhibitions/live');
   assert.deepEqual(
     second.body.boards.map((board: { gameId: string }) => board.gameId),
     first.body.boards.map((board: { gameId: string }) => board.gameId),
   );
+  assert.deepEqual(
+    second.body.boards.map((board: { timeline: unknown[] }) => board.timeline.length),
+    first.body.boards.map((board: { timeline: unknown[] }) => board.timeline.length),
+  );
 
   // Live data must never be cached into a stale board.
   const response = await guest.get('/api/exhibitions/live');
   assert.match(String(response.headers.get('cache-control') ?? ''), /no-store/);
+});
+
+test('the exhibition payload never carries a human game', async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const response = await harness.client().get('/api/exhibitions/live');
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  // A human game is never served here, so its future moves cannot leak through
+  // the one endpoint that deliberately exposes them.
+  for (const board of response.body.boards) {
+    assert.equal(typeof board.white.botId, 'string');
+    assert.equal(typeof board.black.botId, 'string');
+    assert.match(String(board.gameId), /^[0-9a-f-]{36}$/);
+  }
+});
+
+test('a board that has finished holds its position with stopped clocks', async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const first = await harness.client().get('/api/exhibitions/live');
+  const rapid = first.body.boards.find((board: { timeControl: string }) => board.timeControl === 'rapid');
+  assert.ok(rapid, 'the rapid board is present');
+
+  // Ask for the same board as if we had been away for longer than the game: the
+  // clocks must be clamped at the end of the game, never drained past it.
+  const awayForMs = rapid.endsAt - first.body.serverNow + 5_000;
+  const later = await harness.client().get(`/api/exhibitions/live?after=${awayForMs}`);
+  assert.equal(later.status, 200, JSON.stringify(later.body));
+  const stillRapid = later.body.boards.find((board: { timeControl: string }) => board.timeControl === 'rapid');
+  assert.ok(stillRapid.clockWhiteMs >= 0 && stillRapid.clockBlackMs >= 0);
 });

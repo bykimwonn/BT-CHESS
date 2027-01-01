@@ -462,6 +462,55 @@ async function run() {
       check(`no horizontal overflow at 390px on ${route}`, size.scrollWidth <= size.innerWidth + 1, size);
     }
 
+    // The dock floats over the page, so a board that sits under it looks clipped by
+    // the bar. Both board-first pages must clear it: on load, and after the board
+    // is scrolled into view (the shell reserves the bar's height for that).
+    // A fresh, signed-out phone context: pageA is signed in as an admin, and the
+    // dock belongs to the visitor's layout.
+    const phoneContext = await browser.newContext({
+      viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2,
+    });
+    try {
+      const phone = await phoneContext.newPage();
+      for (const route of ['/', '/exhibitions']) {
+        const selector = route === '/' ? '.hero-board' : '.exhibition-focus-board';
+        await phone.goto(`${base}${route}`, { waitUntil: 'domcontentloaded' });
+        await phone.locator(selector).first().waitFor({ timeout: 20_000 });
+        await phone.waitForTimeout(800);
+        const geometry = await phone.evaluate((boardSelector) => {
+          const dock = document.querySelector('.dock-nav');
+          const board = document.querySelector(boardSelector);
+          if (!dock || !board) return null;
+          const boardRect = board.getBoundingClientRect();
+          return {
+            dockVisible: getComputedStyle(dock).display !== 'none',
+            dockTop: Math.round(dock.getBoundingClientRect().top),
+            boardTop: Math.round(boardRect.top),
+            boardBottom: Math.round(boardRect.bottom),
+          };
+        }, selector);
+        check(`${route}: the dock never covers the board on load`, Boolean(geometry)
+          && geometry.dockVisible
+          && (geometry.boardBottom <= geometry.dockTop || geometry.boardTop >= geometry.dockTop), geometry);
+
+        await phone.evaluate((boardSelector) => {
+          document.querySelector(boardSelector)?.scrollIntoView({ block: 'center' });
+        }, selector);
+        await phone.waitForTimeout(300);
+        const centred = await phone.evaluate((boardSelector) => {
+          const dock = document.querySelector('.dock-nav');
+          const board = document.querySelector(boardSelector);
+          return {
+            boardBottom: Math.round(board.getBoundingClientRect().bottom),
+            dockTop: Math.round(dock.getBoundingClientRect().top),
+          };
+        }, selector);
+        check(`${route}: a board scrolled into view sits clear of the dock`, centred.boardBottom <= centred.dockTop, centred);
+      }
+    } finally {
+      await phoneContext.close();
+    }
+
     await pageA.goto(`${base}/game/${gameId}`, { waitUntil: 'domcontentloaded' });
     const gameSize = await overflow(pageA);
     check('no horizontal overflow at 390px on the live game screen', gameSize.scrollWidth <= gameSize.innerWidth + 1, gameSize);

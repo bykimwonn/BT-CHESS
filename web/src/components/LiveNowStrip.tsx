@@ -17,7 +17,6 @@ export function LiveNowStrip({
   subtitle,
   bare = false,
   className = '',
-  intervalMs = 5_000,
   testId = 'live-now',
 }: {
   heading?: string;
@@ -25,11 +24,10 @@ export function LiveNowStrip({
   /** Render without the card shell, for pages that own their own grid area. */
   bare?: boolean;
   className?: string;
-  intervalMs?: number;
   testId?: string;
 }) {
   const isMobile = useMediaQuery('(max-width: 767px)');
-  const exhibitions = useExhibitions(true, intervalMs);
+  const exhibitions = useExhibitions(true);
   const boards = isMobile ? exhibitions.boards.slice(0, 1) : exhibitions.boards;
 
   const shell = [bare ? 'watch-live' : 'card live-now', className].filter(Boolean).join(' ');

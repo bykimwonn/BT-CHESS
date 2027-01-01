@@ -309,28 +309,64 @@ export function createApiRouter(ctx: AppContext): Router {
     });
   }));
 
+  // /api/status is hit by the landing page, the lobby and every mode switch,
+  // and its body is entirely global (no per-request data). It now has three
+  // layers: a 30s in-instance single-flight cache, a hard deadline on the DB
+  // flags read (defaults on a cold/hung pool instead of a 500), and a short
+  // edge cache — so the common case never invokes a function at all. The
+  // engine probe is raced the same way: a status page must never hang 10s on
+  // a Stockfish spawn (the live bug: 10.48s then HTTP 500 on Vercel).
+  let statusCache: { at: number; body: PlatformStatus } | null = null;
+  let statusInflight: Promise<PlatformStatus> | null = null;
+  const STATUS_CACHE_MS = 30_000;
+  const STATUS_FLAGS_TIMEOUT_MS = 2_000;
+  const loadPlatformStatus = (): Promise<PlatformStatus> => {
+    if (statusCache && Date.now() - statusCache.at < STATUS_CACHE_MS) return Promise.resolve(statusCache.body);
+    if (!statusInflight) {
+      statusInflight = (async (): Promise<PlatformStatus> => {
+        let timer: NodeJS.Timeout | null = null;
+        const flagsDeadline = new Promise<{ feeBps: number; freePlayEnabled: boolean }>((resolve) => {
+          timer = setTimeout(() => resolve({ feeBps: 500, freePlayEnabled: true }), STATUS_FLAGS_TIMEOUT_MS);
+        });
+        let flags: { feeBps: number; freePlayEnabled: boolean };
+        try {
+          flags = await Promise.race([ctx.config.statusFlags(), flagsDeadline]);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+        const engine = await ctx.engine.healthFast(1_500);
+        const kyc = ctx.kyc.settings();
+        return {
+          mode: ctx.compliance.testMode ? 'test' : ctx.compliance.realMoneyEnabled ? 'real' : 'free',
+          freeChessEnabled: true,
+          competitionsEnabled: ctx.compliance.competitionsEnabled,
+          realMoneyEnabled: ctx.compliance.realMoneyEnabled,
+          realMoneyBlockers: ctx.compliance.blockers,
+          feeBps: flags.feeBps,
+          testFundsEnabled: env.testFundsEnabled && ctx.compliance.testMode,
+          providerHealth: ctx.payments.health(),
+          engine: { available: engine.available, name: engine.name, version: engine.version, license: engine.license },
+          legalNotice: ctx.compliance.notice,
+          ledgerBaseCurrency: LEDGER_BASE_CURRENCY,
+          freePlayGlobal: flags.freePlayEnabled,
+          // One server-side truth for every screen: the age/identity provider is
+          // either configured and usable, or the whole KYC surface stays hidden.
+          kycEnabled: kyc.configured,
+          kycProvider: kyc.provider,
+        };
+      })()
+        .then((body) => {
+          statusCache = { at: Date.now(), body };
+          return body;
+        })
+        .finally(() => { statusInflight = null; });
+    }
+    return statusInflight;
+  };
+
   router.get('/status', wrap(async (_req, res) => {
-    const [feeBps, engine] = await Promise.all([ctx.config.commissionBps(), ctx.engine.health()]);
-    const kyc = ctx.kyc.settings();
-    const body: PlatformStatus = {
-      mode: ctx.compliance.testMode ? 'test' : ctx.compliance.realMoneyEnabled ? 'real' : 'free',
-      freeChessEnabled: true,
-      competitionsEnabled: ctx.compliance.competitionsEnabled,
-      realMoneyEnabled: ctx.compliance.realMoneyEnabled,
-      realMoneyBlockers: ctx.compliance.blockers,
-      feeBps,
-      testFundsEnabled: env.testFundsEnabled && ctx.compliance.testMode,
-      providerHealth: ctx.payments.health(),
-      engine: { available: engine.available, name: engine.name, version: engine.version, license: engine.license },
-      legalNotice: ctx.compliance.notice,
-      ledgerBaseCurrency: LEDGER_BASE_CURRENCY,
-      freePlayGlobal: await ctx.eligibility.globalFreePlayEnabled(),
-      // One server-side truth for every screen: the age/identity provider is
-      // either configured and usable, or the whole KYC surface stays hidden.
-      kycEnabled: kyc.configured,
-      kycProvider: kyc.provider,
-    };
-    res.json(body);
+    res.setHeader('cache-control', 'public, max-age=15, s-maxage=45, stale-while-revalidate=60');
+    res.json(await loadPlatformStatus());
   }));
 
   router.get('/payments/providers', wrap(async (_req, res) => {

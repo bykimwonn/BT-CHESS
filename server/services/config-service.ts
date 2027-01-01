@@ -10,6 +10,34 @@ export class ConfigService {
     return result.rows;
   }
 
+  /**
+   * The two flags /api/status publishes, in ONE round trip.
+   *
+   * Status used to make two sequential config queries (plus an engine spawn)
+   * on every call; on a cold serverless instance each round trip can cost a
+   * fresh pool connection, which is how the lobby's most-hit endpoint timed
+   * out at 10s while /api/health stayed fine. This read is informational:
+   * a database hiccup falls back to the seeded defaults (500 bps, free play
+   * on) instead of failing the whole status payload — /api/health is the
+   * surface that reports database trouble. Quoting paths still use the
+   * strict commissionBps() above.
+   */
+  async statusFlags(): Promise<{ feeBps: number; freePlayEnabled: boolean }> {
+    try {
+      const result = await this.db.query<Row>(
+        "SELECT key, value FROM platform_config WHERE key IN ('commission_bps', 'global_free_play_enabled')",
+      );
+      const byKey = new Map(result.rows.map((row) => [String(row.key), row.value]));
+      const fee = Number(byKey.get('commission_bps') ?? 500);
+      return {
+        feeBps: Number.isInteger(fee) && fee >= 0 && fee <= 2500 ? fee : 500,
+        freePlayEnabled: Boolean(byKey.get('global_free_play_enabled') ?? true),
+      };
+    } catch {
+      return { feeBps: 500, freePlayEnabled: true };
+    }
+  }
+
   async commissionBps(): Promise<number> {
     const result = await this.db.query<Row>("SELECT value FROM platform_config WHERE key = 'commission_bps'");
     const value = Number(result.rows[0]?.value ?? 500);

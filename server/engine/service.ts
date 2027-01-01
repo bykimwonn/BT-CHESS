@@ -168,11 +168,22 @@ function parseInfo(line: string): AnalysisLine | null {
   };
 }
 
+export interface EngineHealth {
+  available: boolean;
+  name: string | null;
+  version: string | null;
+  license: string;
+  source: string;
+  error?: string;
+}
+
 export class EngineService {
   private active = 0;
   private waiting: Array<() => void> = [];
   private readonly enginePath: string;
   private healthCache: { available: boolean; name: string | null; version: string | null; error?: string } | null = null;
+  /** One probe at a time: concurrent first-callers used to spawn rival engines. */
+  private healthProbe: Promise<EngineHealth> | null = null;
 
   constructor(private readonly log: AppLogger) {
     this.enginePath = require('stockfish').findEngine('lite-single') as string;
@@ -198,26 +209,69 @@ export class EngineService {
     this.active = Math.max(0, this.active - 1);
   }
 
-  async health(): Promise<{ available: boolean; name: string | null; version: string | null; license: string; source: string; error?: string }> {
-    if (this.healthCache) return { ...this.healthCache, license: ENGINE_DISTRIBUTION.licence, source: ENGINE_DISTRIBUTION.upstream };
+  private shapeHealth(cache: NonNullable<EngineService['healthCache']>): EngineHealth {
+    return { ...cache, license: ENGINE_DISTRIBUTION.licence, source: ENGINE_DISTRIBUTION.upstream };
+  }
+
+  /** Last probe result, without probing. The pre-probe default is "not known yet", never a hang. */
+  healthSnapshot(): EngineHealth {
+    return this.shapeHealth(this.healthCache ?? { available: false, name: null, version: null });
+  }
+
+  async health(): Promise<EngineHealth> {
+    if (this.healthCache) return this.shapeHealth(this.healthCache);
     if (!env.engineEnabled) {
       this.healthCache = { available: false, name: null, version: null, error: 'ENGINE_ENABLED=false' };
-      return this.health();
+      return this.shapeHealth(this.healthCache);
     }
-    await this.acquire();
-    const session = new UciSession(this.enginePath);
+    // Single-flight: two screens opening together must not spawn two engines —
+    // on a phone (and on serverless) the second spawn is how a working engine
+    // turned into a 10-second timeout.
+    if (!this.healthProbe) {
+      this.healthProbe = this.probeHealth().finally(() => { this.healthProbe = null; });
+    }
+    return this.healthProbe;
+  }
+
+  /**
+   * Health for latency-sensitive callers (/api/status): answer from the last
+   * probe immediately, and never wait longer than `timeoutMs` for the first one.
+   * The probe keeps running in the background, so the next caller gets the real
+   * answer. A status page must not be able to hang on an engine spawn.
+   */
+  async healthFast(timeoutMs = 1_500): Promise<EngineHealth> {
+    if (this.healthCache || !env.engineEnabled) return this.health();
+    const probe = this.health();
+    let timer: NodeJS.Timeout | null = null;
+    const waited = new Promise<EngineHealth>((resolve) => {
+      timer = setTimeout(() => resolve(this.healthSnapshot()), timeoutMs);
+    });
     try {
+      return await Promise.race([probe, waited]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  private async probeHealth(): Promise<EngineHealth> {
+    let session: UciSession | null = null;
+    let acquired = false;
+    try {
+      await this.acquire();
+      acquired = true;
+      session = new UciSession(this.enginePath);
       await session.handshake();
       const name = session.engineName();
       const match = /Stockfish\s+([\d.]+)/.exec(name);
       this.healthCache = { available: true, name, version: match?.[1] ?? null };
     } catch (error) {
+      // Includes acquire() queue-full/timeout: a health probe reports, it never throws.
       this.healthCache = { available: false, name: null, version: null, error: (error as Error).message };
     } finally {
-      session.close();
-      this.release();
+      session?.close();
+      if (acquired) this.release();
     }
-    return { ...this.healthCache, license: ENGINE_DISTRIBUTION.licence, source: ENGINE_DISTRIBUTION.upstream };
+    return this.shapeHealth(this.healthCache);
   }
 
   async analyse(request: AnalysisRequest): Promise<AnalysisResult> {

@@ -14,6 +14,22 @@ test('platform status publishes one server-side KYC flag for every screen', asyn
   assert.equal(status.body.kycEnabled, settings.configured);
   assert.equal(status.body.kycProvider, settings.provider);
   assert.equal(typeof status.body.kycEnabled, 'boolean');
+  // The body is global, so the edge may serve it briefly: most lobby loads
+  // should never invoke the function (or its cold pool) for this at all.
+  assert.match(status.headers.get('cache-control') ?? '', /s-maxage=45/);
+});
+
+test('platform status falls back to defaults instead of failing on a bad config row', async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const client = harness.client();
+  // A corrupt commission value used to throw out of the whole status payload
+  // (HTTP 500 on the lobby's most-hit endpoint). Status is informational:
+  // fall back to the seeded default and let /api/health report DB/config trouble.
+  await harness.db.query(`UPDATE platform_config SET value = '"banana"'::jsonb WHERE key = 'commission_bps'`);
+  const status = await client.get('/api/status');
+  assert.equal(status.status, 200);
+  assert.equal(status.body.feeBps, 500);
 });
 
 test('puzzle practice stats count first attempts, not replays', async (t) => {

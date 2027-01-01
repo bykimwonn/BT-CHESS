@@ -113,15 +113,22 @@ export async function runMigrations(db: Database, directory?: string): Promise<M
     checksum TEXT NOT NULL,
     applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`);
+  // One SELECT for the whole applied set. This runs on every serverless cold
+  // start, and the old per-file SELECT made it ~30 sequential round trips —
+  // a visible slice of the multi-second first-request latency on Vercel.
+  const appliedRows = await db.query<{ version: string; checksum: string }>(
+    'SELECT version, checksum FROM schema_migrations',
+  );
+  const appliedChecksums = new Map(appliedRows.rows.map((row) => [String(row.version), String(row.checksum)]));
   const applied: string[] = [];
   const skipped: string[] = [];
   for (const file of files) {
     const version = file.replace(/\.sql$/, '');
     const sql = fs.readFileSync(path.join(dir, file), 'utf8');
     const checksum = crypto.createHash('sha256').update(sql).digest('hex');
-    const existing = await db.query<{ checksum: string }>('SELECT checksum FROM schema_migrations WHERE version = $1', [version]);
-    if (existing.rows.length) {
-      if (existing.rows[0].checksum !== checksum) {
+    const existing = appliedChecksums.get(version);
+    if (existing !== undefined) {
+      if (existing !== checksum) {
         throw new Error(`Migration ${version} checksum changed; never edit an applied migration`);
       }
       skipped.push(version);

@@ -157,6 +157,57 @@ export function botLevelLabel(profile: BotProfile): string {
 }
 
 /**
+ * Which bot stands in when nobody was available for a quick match.
+ *
+ * This is a table, not a formula, because it is a product decision rather than a
+ * measurement: the bots are a fixed node budget with no calibrated strength, so
+ * any claim that level N "is" rating R would be invented. The table says "for a
+ * player around this rating, this is the bot worth offering" and nothing more.
+ *
+ * Bands are inclusive lower bounds and are read top to bottom, so the first band
+ * whose `minRating` the player has reached wins. It is exported so the ladder,
+ * the lobby and the tests all read the same numbers.
+ */
+export const BOT_FALLBACK_BANDS: ReadonlyArray<{ minRating: number; level: number }> = [
+  { minRating: 0, level: 3 },
+  { minRating: 900, level: 4 },
+  { minRating: 975, level: 5 },
+  { minRating: 1050, level: 6 },
+  { minRating: 1125, level: 8 },
+  { minRating: 1200, level: 9 },
+  { minRating: 1275, level: 10 },
+  { minRating: 1350, level: 11 },
+  { minRating: 1425, level: 12 },
+  { minRating: 1500, level: 13 },
+  { minRating: 1575, level: 14 },
+  { minRating: 1650, level: 15 },
+  { minRating: 1725, level: 16 },
+  { minRating: 1800, level: 17 },
+  { minRating: 1900, level: 18 },
+  { minRating: 2000, level: 19 },
+  { minRating: 2100, level: 20 },
+];
+
+/** The level a fallback game offers for a player's rating. */
+export function botLevelForRating(rating: number): number {
+  const safe = Number.isFinite(rating) ? rating : 1200;
+  let level = BOT_FALLBACK_BANDS[0].level;
+  for (const band of BOT_FALLBACK_BANDS) {
+    if (safe >= band.minRating) level = band.level;
+  }
+  return Math.min(LAST_BOT_LEVEL, Math.max(FIRST_BOT_LEVEL, level));
+}
+
+/** The bot offered when the queue is empty, with copy that never claims an Elo. */
+export function botFallbackFor(rating: number): { bot: BotProfile; note: string } {
+  const bot = botByLevel(botLevelForRating(rating)) ?? BOTS[0];
+  return {
+    bot,
+    note: `${bot.avatar} ${bot.name}, ${botLevelLabel(bot).toLowerCase()} — picked for the level you play at, not a measured rating.`,
+  };
+}
+
+/**
  * Score a candidate for the weighted choice. `sharpness` shrinks the score
  * differences a bot can perceive: a weak bot barely notices that one move is
  * better, so it wanders; a strong one treats a small edge as decisive.

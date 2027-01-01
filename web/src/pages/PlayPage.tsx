@@ -5,6 +5,8 @@ import {
   ALLOWED_STAKES_CENTS, formatCents, formatStakeCents,
   type PlatformStatus, type TimeControl,
 } from '@shared/contracts';
+import { QUICK_CONTROLS } from '@shared/matchmaking';
+import { botFallbackFor } from '@shared/bots';
 import { api, errorMessage } from '../lib/api';
 import { summarizeMode } from '../lib/platformMode';
 import { useMediaQuery } from '../lib/useMediaQuery';
@@ -15,6 +17,9 @@ import { QuoteDisclosure, type CompetitionQuote } from '../components/Competitio
 import { CreateGameCard } from '../components/CreateGameCard';
 import { OpenChallenges } from '../components/OpenChallenges';
 import { LiveNowStrip } from '../components/LiveNowStrip';
+import { IncomingChallenges } from '../features/match/IncomingChallenges';
+import { PlayerSearch } from '../features/match/PlayerSearch';
+import { useQuickMatch } from '../features/match/useQuickMatch';
 
 /**
  * The lobby.
@@ -28,26 +33,59 @@ import { LiveNowStrip } from '../components/LiveNowStrip';
 /** Three stakes plus Free: enough to choose, not a wall of buttons. */
 const QUICK_STAKES = [100, 500, 1000] as const;
 
-const TIME_CONTROLS: Array<{ key: string; label: string; timeControl: TimeControl }> = [
-  { key: '1+0', label: '1+0', timeControl: { category: 'bullet', baseMs: 60_000, incrementMs: 0 } },
-  { key: '3+2', label: '3+2', timeControl: { category: 'blitz', baseMs: 180_000, incrementMs: 2_000 } },
-  { key: '5+0', label: '5+0', timeControl: { category: 'blitz', baseMs: 300_000, incrementMs: 0 } },
-  { key: '10+0', label: '10+0', timeControl: { category: 'rapid', baseMs: 600_000, incrementMs: 0 } },
-];
+/** The four one-tap controls come from the shared shape so the server, the tests and this screen agree. */
+const TIME_CONTROLS = QUICK_CONTROLS.map((entry) => ({
+  key: entry.key,
+  label: entry.key,
+  timeControl: { category: entry.category, baseMs: entry.baseMs, incrementMs: entry.incrementMs } as TimeControl,
+}));
 
+function controlFor(key: string): TimeControl {
+  const found = TIME_CONTROLS.find((entry) => entry.key === key) ?? TIME_CONTROLS[1];
+  return found.timeControl;
+}
+
+function clock(ms: number): string {
+  const total = Math.floor(ms / 1_000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+/**
+ * One-tap quick match.
+ *
+ * Tapping a control *is* the action: the ticket is created by that tap, there is
+ * no "find a game" button in between, because the extra tap is the difference
+ * between finding an opponent and losing them. The exceptions are deliberate:
+ *
+ * - a **staked** game keeps its confirm step, because money must never be entered
+ *   by a single tap;
+ * - a **signed-out** visitor is offered the two honest choices (sign in, or play a
+ *   bot locally) rather than a queue they cannot join.
+ *
+ * After twelve seconds the bot offer appears *underneath* a queue that keeps
+ * running. Tapping it asks the server to cancel, and the server may answer "a
+ * human was matched with you" — in which case that game opens and no bot starts.
+ */
 function QuickMatch() {
   const { user } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
-  const [timeKey, setTimeKey] = useState('3+2');
+  const [timeKey, setTimeKey] = useState<string>('3+2');
   const [stake, setStake] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [queued, setQueued] = useState<{ ticketId: string; label: string } | null>(null);
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [guestChoice, setGuestChoice] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
 
   const choice = TIME_CONTROLS.find((entry) => entry.key === timeKey) ?? TIME_CONTROLS[1];
   const status = useQuery({ queryKey: ['platform-status'], queryFn: () => api<PlatformStatus>('/status'), staleTime: 60_000 });
   const stakingEnabled = !!status.data?.competitionsEnabled || status.data?.mode === 'test';
+  const me = useQuery({
+    queryKey: ['me-summary'],
+    queryFn: () => api<{ rating?: number | null }>('/me'),
+    enabled: Boolean(user),
+    staleTime: 60_000,
+    retry: false,
+  });
 
   const quote = useQuery({
     queryKey: ['quick-quote', timeKey, stake],
@@ -62,27 +100,41 @@ function QuickMatch() {
 
   useEffect(() => { setTermsAccepted(false); }, [timeKey, stake]);
 
-  const queueStatus = useQuery({
-    queryKey: ['matchmaking-status', queued?.ticketId],
-    queryFn: () => api<{ status: string; gameId?: string }>('/matchmaking'),
-    enabled: !!queued,
-    refetchInterval: queued ? 2_000 : false,
+  const queue = useQuickMatch({
+    onMatched: (gameId) => {
+      toast.success('Match found', 'Opening your game.');
+      navigate(`/game/${gameId}`);
+    },
+    onEnded: (reason) => {
+      if (reason === 'expired') toast.info('Queue expired', 'Your entry timed out. Tap a control to try again.');
+    },
   });
 
-  useEffect(() => {
-    const result = queueStatus.data;
-    if (!queued || !result) return;
-    if (result.status === 'matched' && result.gameId) {
-      setQueued(null);
-      toast.success('Match found', 'Opening your game.');
-      navigate(`/game/${result.gameId}`);
-    } else if (result.status !== 'queued') {
-      setQueued(null);
-      toast.info('Matchmaking ended', 'Your queue entry is no longer active.');
-    }
-  }, [queueStatus.data, queued, toast, navigate]);
+  const searching = queue.state.status === 'queued';
+  const offer = botFallbackFor(me.data?.rating ?? 1200);
 
-  const join = async () => {
+  const joinNow = async (key: string, stakeCents: number) => {
+    await queue.join({ timeControl: controlFor(key), stakeCents, acceptedTermsHash: quote.data?.termsHash ?? undefined });
+  };
+
+  /** A tap on a control: join, or switch queues, never both at once. */
+  const tap = async (key: string) => {
+    if (!user) { setGuestChoice(key); return; }
+    if (stake > 0) {
+      // Staked play keeps its review step; the tap only chooses the control.
+      setTimeKey(key);
+      return;
+    }
+    if (searching && key === timeKey) return;
+    if (searching) {
+      const left = await queue.leave();
+      if (left?.status === 'matched') return; // a human got there first
+    }
+    setTimeKey(key);
+    await joinNow(key, 0);
+  };
+
+  const confirmStake = async () => {
     if (!user) { navigate('/auth?next=/play'); return; }
     if (stake > 0 && quote.data && !quote.data.allowed) {
       toast.error('Stakes are closed on this server', quote.data.blockers[0] ?? 'Money play has not been approved yet.');
@@ -92,34 +144,62 @@ function QuickMatch() {
       toast.error('Accept the competition terms', 'Confirm the exact terms before entering the queue.');
       return;
     }
-    setBusy(true);
-    try {
-      const result = await api<{ status: 'queued' | 'matched'; gameId?: string; ticketId: string }>('/matchmaking', {
-        method: 'POST',
-        body: { timeControl: choice.timeControl, stakeCents: stake, ratingRange: 300, acceptedTermsHash: quote.data?.termsHash ?? undefined },
-      });
-      if (result.status === 'matched' && result.gameId) {
-        toast.success('Match found', 'Opening your game.');
-        navigate(`/game/${result.gameId}`);
-      } else {
-        setQueued({ ticketId: result.ticketId, label: choice.label });
-      }
-    } catch (error) { toast.error('Could not join the queue', errorMessage(error)); }
-    finally { setBusy(false); }
+    await joinNow(timeKey, stake);
   };
+
+  /**
+   * "Play a bot instead", after the queue has had its twelve seconds.
+   *
+   * The cancel is the gate, not a formality: if it answers `matched`, a human was
+   * paired in the moment before the tap and their game is opened instead.
+   */
+  const playBot = async () => {
+    setStarting(true);
+    try {
+      const left = await queue.leave();
+      if (left?.status === 'matched') return;
+      const created = await api<{ gameId: string }>('/bots/games', {
+        method: 'POST',
+        body: {
+          botId: offer.bot.id,
+          colour: Math.random() < 0.5 ? 'white' : 'black',
+          source: 'quick_fallback',
+          timeControl: controlFor(timeKey),
+        },
+      });
+      toast.info(`Playing ${offer.bot.name}`, 'Unrated: nothing here moves a rating, a ladder crown or a balance.');
+      navigate(`/bots/${offer.bot.id}?game=${created.gameId}&source=quick_fallback`);
+    } catch (error) {
+      toast.error('Could not start the bot game', errorMessage(error));
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const guestControl = guestChoice ? TIME_CONTROLS.find((entry) => entry.key === guestChoice) ?? choice : choice;
+  const guestOffer = botFallbackFor(1200);
 
   return (
     <section className="card quick-match" id="quick-match" data-testid="quick-match">
       <div className="card-header">
         <div>
           <h2 className="card-title">Quick match</h2>
-          <p className="card-subtitle">Rating-aware pairing with another real account.</p>
+          <p className="card-subtitle">
+            {stake > 0 ? 'Staked pairing: review the terms, then confirm.' : 'Tap a time control. The queue starts immediately.'}
+          </p>
         </div>
       </div>
       <div className="stack">
-        <div className="segmented" role="group" aria-label="Quick match time control">
+        <div className="segmented segmented-lg" role="group" aria-label="Quick match time control">
           {TIME_CONTROLS.map((entry) => (
-            <button key={entry.key} type="button" aria-pressed={timeKey === entry.key} onClick={() => setTimeKey(entry.key)}>
+            <button
+              key={entry.key}
+              type="button"
+              aria-pressed={timeKey === entry.key}
+              aria-busy={queue.busy && timeKey === entry.key}
+              onClick={() => void tap(entry.key)}
+              disabled={queue.busy && queue.state.status !== 'queued'}
+            >
               {entry.label}
             </button>
           ))}
@@ -137,22 +217,59 @@ function QuickMatch() {
         {stake > 0 && quote.data && <QuoteDisclosure quote={quote.data} showAccept accepted={termsAccepted} onAccept={setTermsAccepted} />}
         {stake > 0 && <p className="tiny muted" style={{ margin: 0 }}>Real money · 18+ verified players only · authorised where we operate.</p>}
         {stake > 0 && quote.isLoading && <span className="loading" />}
-        {queued ? (
-          <div className="alert alert-warning">
-            <strong>Waiting for an opponent ({queued.label}).</strong>
-            <div className="small">No opponent exists yet — you move to the board automatically when another real account matches.</div>
-            <button className="btn btn-sm" style={{ marginTop: '.5rem' }}
-              onClick={() => void api('/matchmaking', { method: 'DELETE' }).then(() => setQueued(null)).catch(() => undefined)}>
-              Cancel queue
-            </button>
+
+        {searching ? (
+          <div className="searching-panel" role="status" aria-live="polite" data-testid="quick-match-searching">
+            <div className="searching-head">
+              <span className="loading" aria-hidden="true" />
+              <strong>Looking for an opponent ({choice.label})</strong>
+              <span className="tabular muted" aria-label={`Waiting ${clock(queue.elapsedMs)}`}>{clock(queue.elapsedMs)}</span>
+            </div>
+            <p className="tiny muted" style={{ margin: '.35rem 0 .6rem' }}>
+              You are in the queue for real players. Leaving the page removes you from it.
+            </p>
+            <button className="btn btn-sm" onClick={() => void queue.leave()}>Cancel</button>
           </div>
+        ) : queue.state.status === 'matched' ? (
+          <div className="alert alert-success" role="status">Match found. Opening your game…</div>
         ) : (
-          <button className="btn btn-primary btn-block" onClick={() => void join()}
-            disabled={busy || (stake > 0 && (quote.isLoading || !termsAccepted || (!!quote.data && !quote.data.allowed)))}>
-            {busy ? <span className="loading" /> : <Icon name="play" size={16} />} Find a game
+          <button
+            className="btn btn-primary btn-block"
+            onClick={() => void (stake > 0 ? confirmStake() : tap(timeKey))}
+            disabled={queue.busy || (stake > 0 && (quote.isLoading || !termsAccepted || (!!quote.data && !quote.data.allowed)))}
+          >
+            {queue.busy ? <span className="loading" /> : <Icon name="play" size={16} />}
+            {stake > 0 ? `Find a game · ${formatStakeCents(stake)}` : `Play ${choice.label} now`}
           </button>
         )}
-        {!user && <p className="tiny muted" style={{ margin: 0 }}>Sign in to join matchmaking.</p>}
+
+        {searching && queue.botOfferAvailable && (
+          <div className="bot-offer" data-testid="quick-match-bot-offer">
+            <p style={{ margin: 0 }}>
+              No player available right now. Play a <strong>[BOT]</strong> at {choice.label}?
+            </p>
+            <p className="tiny muted" style={{ margin: '.25rem 0 .5rem' }}>{offer.note} The queue keeps running until you tap.</p>
+            <button className="btn btn-sm btn-accent" disabled={starting} onClick={() => void playBot()}>
+              {starting ? <span className="loading" /> : `Play ${offer.bot.avatar} ${offer.bot.name}`}
+            </button>
+          </div>
+        )}
+
+        {queue.error && <p className="tiny" role="alert" style={{ margin: 0 }}>{queue.error}</p>}
+
+        {!user && guestChoice && (
+          <div className="alert alert-warning" data-testid="quick-match-guest">
+            <strong>Sign in to play a real opponent.</strong>
+            <div className="tiny muted">Guest games are never rated, ranked or recorded.</div>
+            <div className="row" style={{ gap: '.4rem', marginTop: '.5rem', flexWrap: 'wrap' }}>
+              <Link className="btn btn-sm btn-primary" to="/auth?next=/play">Sign in to play humans</Link>
+              <Link className="btn btn-sm" to={`/bots/${guestOffer.bot.id}?local=1&control=${encodeURIComponent(guestControl.key)}`}>
+                Play a bot at {guestControl.key}
+              </Link>
+            </div>
+          </div>
+        )}
+        {!user && !guestChoice && <p className="tiny muted" style={{ margin: 0 }}>Tap a control to see your options.</p>}
       </div>
     </section>
   );
@@ -253,8 +370,24 @@ export function PlayPage() {
             shows exactly that, and keeps the lobby and the dashboard identical. */}
         <LiveNowStrip bare heading="Watch live" testId="play-live" />
 
+        {/* Invitations sit above the queue: an unanswered invite expires in five
+            minutes, and a player who came back to the lobby should see it first. */}
+        <div id="invitations" className="lobby-invitations">
+          <IncomingChallenges />
+        </div>
+
         <div className="quick-play">
           <QuickMatch />
+        </div>
+
+        <div className="lobby-search card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Challenge a player</h2>
+              <p className="card-subtitle">Find someone by name and invite them to a game.</p>
+            </div>
+          </div>
+          <PlayerSearch />
         </div>
 
         <div className="challenges">

@@ -1597,6 +1597,90 @@ html[data-wallpaper='on'] .app-shell { position: relative; z-index: 1; }
 .wallpaper-slider { display: grid; gap: .2rem; }
 .wallpaper-slider input[type='range'] { width: 100%; accent-color: var(--accent); }
 
+/* ------------------------------------------------------------- quick match
+ * One-tap pairing: the controls are the action, so they are larger than a
+ * normal segmented control, and the queue state replaces the button rather than
+ * sitting beside it. */
+.segmented-lg { display: flex; width: 100%; }
+.segmented-lg button { flex: 1 1 0; justify-content: center; padding: .55rem .5rem; font-size: .95rem; }
+.segmented-sm button { padding: .3rem .5rem; font-size: .78rem; }
+
+.searching-panel {
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-2);
+  padding: .75rem .85rem;
+}
+.searching-head { display: flex; align-items: center; gap: .5rem; font-size: .92rem; }
+.searching-head strong { flex: 1 1 auto; }
+.searching-head .tabular { font-variant-numeric: tabular-nums; font-weight: 750; }
+
+.bot-offer {
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  padding: .7rem .85rem;
+  background: var(--surface);
+}
+
+/* ------------------------------------------------------------ player search */
+.player-search { position: relative; width: 100%; }
+.player-search-field {
+  display: flex; align-items: center; gap: .45rem;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface-2); padding: .15rem .55rem;
+}
+.player-search-field .input {
+  border: 0; background: transparent; padding: .45rem 0; flex: 1 1 auto; min-width: 0;
+}
+.player-search-field .input:focus { outline: none; }
+.search-results {
+  list-style: none; margin: .45rem 0 0; padding: 0;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
+  max-height: 320px; overflow: auto;
+}
+.search-result {
+  display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: .5rem;
+  padding: .5rem .65rem; border-bottom: 1px solid var(--border);
+}
+.search-result:last-child { border-bottom: 0; }
+.search-result-name { display: flex; flex-direction: column; gap: .05rem; min-width: 0; }
+.search-result-name strong { overflow: hidden; text-overflow: ellipsis; }
+.challenge-form {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: .4rem; flex-wrap: wrap;
+  padding: .45rem; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border);
+}
+.presence { font-size: .7rem; font-weight: 700; white-space: nowrap; }
+.presence-online { color: var(--success); }
+.presence-recent { color: var(--text-muted); }
+.presence-hidden { color: var(--text-muted); opacity: .75; }
+
+.header-search { position: relative; }
+.header-search-popover {
+  position: absolute; right: 0; top: calc(100% + .4rem); z-index: 40;
+  width: min(340px, 90vw); padding: .6rem;
+  border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface); box-shadow: var(--shadow-strong, 0 18px 40px rgba(0,0,0,.35));
+}
+.mobile-nav-search { padding: .5rem .25rem; }
+.lobby-search { margin-top: 0; }
+
+/* -------------------------------------------------------- invitations */
+.incoming-challenges .incoming-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.incoming-item {
+  display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap;
+  padding: .55rem .65rem; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border);
+}
+.challenge-badge { white-space: nowrap; }
+.lobby-invitations:empty { display: none; }
+.profile-actions { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+
+@media (max-width: 640px) {
+  .search-result { grid-template-columns: 1fr auto; }
+  .search-result .presence { grid-column: 2; grid-row: 1; justify-self: end; }
+  .search-result .btn { grid-column: 2; grid-row: 2; }
+  .incoming-item { flex-direction: column; align-items: flex-start; }
+}
+
 /* ------------------------------------------------ history rows as phone cards */
 .history-table .cell-actions .row { gap: .35rem; }
 

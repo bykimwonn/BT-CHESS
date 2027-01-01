@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Color } from 'chess.js';
 import { botById, type BotProfile, type LadderView } from '@shared/bots';
@@ -22,6 +22,7 @@ interface StartResponse {
   gameId: string;
   bot: { id: string; name: string; level: number; avatar: string };
   playerColor: 'white' | 'black';
+  source?: 'ladder' | 'quick_fallback' | 'practice';
 }
 
 interface FinishResponse {
@@ -29,6 +30,7 @@ interface FinishResponse {
   crownAwarded: boolean;
   alreadyFinished: boolean;
   ladder: LadderView;
+  source?: 'ladder' | 'quick_fallback' | 'practice';
 }
 
 export function BotGamePage() {
@@ -36,18 +38,47 @@ export function BotGamePage() {
   const bot = botById(botId);
   const { user, loading } = useAuth();
   const queryClient = useQueryClient();
+  const [searchParams] = useSearchParams();
+  // Two ways in besides the ladder:
+  //   ?game=<id>  a game the lobby already started (the quick-match fallback)
+  //   ?local=1    a guest game that never reaches the server at all
+  const preCreatedGameId = searchParams.get('game');
+  const guestLocal = searchParams.get('local') === '1';
 
   const ladder = useQuery({ queryKey: ['bot-ladder', user?.id ?? 'guest'], queryFn: () => api<LadderView>('/bots') });
   const view = ladder.data?.bots.find((entry) => entry.id === botId);
 
   const [colour, setColour] = useState<'white' | 'black'>('white');
-  const [started, setStarted] = useState<StartResponse | null>(null);
+  // `gameId` is null for a guest game, which exists only in this tab.
+  const [started, setStarted] = useState<(Omit<StartResponse, 'gameId'> & { gameId: string | null }) | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [finish, setFinish] = useState<FinishResponse | null>(null);
   const [finishError, setFinishError] = useState<string | null>(null);
   const starting = useRef(false);
 
   const locked = view?.state === 'locked';
+
+  // A fallback game already exists; opening it must not create another one.
+  const opened = useQuery({
+    queryKey: ['bot-game', preCreatedGameId],
+    queryFn: () => api<{ gameId: string; playerColor: 'white' | 'black'; source: string; status: string }>(
+      `/bots/games/${preCreatedGameId}`,
+    ),
+    enabled: Boolean(user && preCreatedGameId),
+    retry: false,
+  });
+
+  useEffect(() => {
+    if (!preCreatedGameId || !opened.data) return;
+    setStarted({
+      gameId: opened.data.gameId,
+      bot: { id: bot?.id ?? botId, name: bot?.name ?? 'Bot', level: bot?.level ?? 1, avatar: bot?.avatar ?? '🤖' },
+      playerColor: opened.data.playerColor,
+      source: 'quick_fallback',
+    });
+    setFinish(null);
+    setFinishError(null);
+  }, [preCreatedGameId, opened.data, bot, botId]);
 
   const start = useCallback(async () => {
     if (!user || !bot || starting.current) return;
@@ -66,7 +97,8 @@ export function BotGamePage() {
   }, [bot, colour, user]);
 
   const onFinished = useCallback(async (moves: string[], _outcome: BotOutcome) => {
-    if (!started) return;
+    // A guest game has no server row, and must not try to create one.
+    if (!started?.gameId) return;
     setFinishError(null);
     try {
       const result = await api<FinishResponse>(`/bots/games/${started.gameId}/finish`, {
@@ -105,12 +137,30 @@ export function BotGamePage() {
 
       {loading && <div className="card"><span className="loading" /> Loading…</div>}
 
-      {!loading && !user && (
+      {!loading && !user && !guestLocal && (
         <div className="card">
           <h1>{bot.avatar} {bot.name}</h1>
           <p className="soft">Sign in to play the ladder — crowns are saved to your account.</p>
-          <Link className="btn btn-primary" to={`/auth?next=/bots/${bot.id}`}>Sign in to play</Link>
+          <div className="row" style={{ gap: '.5rem', flexWrap: 'wrap' }}>
+            <Link className="btn btn-primary" to={`/auth?next=/bots/${bot.id}`}>Sign in to play</Link>
+            {/* A guest may still play: nothing from this game is stored, ranked or counted. */}
+            <Link className="btn" to={`/bots/${bot.id}?local=1`}>Play without an account</Link>
+          </div>
         </div>
+      )}
+
+      {!loading && !user && guestLocal && !started && (
+        <section className="card bot-intro">
+          <div className="bot-avatar large" aria-hidden="true">{bot.avatar}</div>
+          <h1>{bot.name} <span className="pill">Guest game</span></h1>
+          <p className="soft">{bot.description}</p>
+          <p className="tiny muted">
+            Nothing in a guest game is saved, rated, ranked or counted — sign in if you want your wins to matter.
+          </p>
+          <button className="btn btn-primary btn-block" onClick={() => setStarted({ gameId: null, bot: { id: bot.id, name: bot.name, level: bot.level, avatar: bot.avatar }, playerColor: colour, source: 'practice' })}>
+            Start a guest game
+          </button>
+        </section>
       )}
 
       {!loading && user && locked && (
@@ -143,7 +193,7 @@ export function BotGamePage() {
 
       {started && (
         <BotBoard
-          key={started.gameId}
+          key={started.gameId ?? 'guest'}
           profile={bot}
           gameId={started.gameId}
           playerColor={started.playerColor === 'black' ? 'b' : 'w'}
@@ -151,7 +201,8 @@ export function BotGamePage() {
           finish={finish}
           finishError={finishError}
           onAgain={() => { setStarted(null); setFinish(null); }}
-          ladder={ladder.data ?? null}
+          ladder={started.source === 'ladder' ? ladder.data ?? null : null}
+          source={started.source ?? 'ladder'}
         />
       )}
     </div>
@@ -159,19 +210,21 @@ export function BotGamePage() {
 }
 
 function BotBoard({
-  profile, gameId, playerColor, onFinished, finish, finishError, onAgain, ladder,
+  profile, gameId, playerColor, onFinished, finish, finishError, onAgain, ladder, source,
 }: {
   profile: BotProfile;
-  gameId: string;
+  gameId: string | null;
   playerColor: Color;
   onFinished: (moves: string[], outcome: BotOutcome) => void;
   finish: FinishResponse | null;
   finishError: string | null;
   onAgain: () => void;
   ladder: LadderView | null;
+  source: 'ladder' | 'quick_fallback' | 'practice';
 }) {
   const toast = useToast();
-  const game = useBotGame({ profile, gameId, playerColor, onFinished, crownGame: true });
+  // Only a ladder game can earn a crown; the hook is told so explicitly.
+  const game = useBotGame({ profile, gameId, playerColor, onFinished, crownGame: source === 'ladder' });
   const orientation = playerColor === 'w' ? 'white' : 'black';
 
   const legalMoves = useMemo(() => {
@@ -191,6 +244,12 @@ function BotBoard({
   return (
     <div className="bot-game-layout">
       <div className="bot-game-board">
+        {source === 'quick_fallback' && (
+          <div className="alert alert-info" role="status" data-testid="bot-fallback-note">
+            <strong>[BOT] {profile.name}</strong> stood in because no player was free. Unrated: no rating change,
+            no ladder crown, no effect on your balance.
+          </div>
+        )}
         <div className="player-strip">
           <span className="avatar" aria-hidden="true">{profile.avatar}</span>
           <div>
@@ -242,14 +301,19 @@ function BotBoard({
             {finishError && <p className="alert alert-danger">{finishError}</p>}
             {finish && (
               <p className="small">
-                {finish.crownAwarded
-                  ? `Crown earned. ${finish.ladder.defeated} of ${finish.ladder.total} bots defeated.`
-                  : finish.alreadyFinished
-                    ? 'This game was already scored — no second crown.'
-                    : finish.result === 'win'
-                      ? 'Crown already held for this bot.'
-                      : 'No crown this time.'}
+                {finish.source && finish.source !== 'ladder'
+                  ? 'Fallback game: no crown, no rating, and nothing added to your ladder.'
+                  : finish.crownAwarded
+                    ? `Crown earned. ${finish.ladder.defeated} of ${finish.ladder.total} bots defeated.`
+                    : finish.alreadyFinished
+                      ? 'This game was already scored — no second crown.'
+                      : finish.result === 'win'
+                        ? 'Crown already held for this bot.'
+                        : 'No crown this time.'}
               </p>
+            )}
+            {!gameId && (
+              <p className="small">Guest game: nothing was saved. Sign in to keep a result.</p>
             )}
             <div className="row" style={{ gap: '.5rem', flexWrap: 'wrap' }}>
               {finish?.crownAwarded && nextBot && (

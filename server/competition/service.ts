@@ -8,10 +8,15 @@ import {
 import {
   challengeCreateSchema, matchmakingSchema, normalizeTimeControl, quoteSchema,
 } from '../../shared/validation.js';
+import {
+  DIRECT_CHALLENGE_PENDING_LIMIT, DIRECT_CHALLENGE_REPEAT_MS, DIRECT_CHALLENGE_TTL_MS,
+  DIRECT_RATED_PAIR_DAILY_CAP, OPEN_CHALLENGE_TTL_MS, QUICK_MATCH_STALE_MS,
+  type CancelMatchResult,
+} from '../../shared/matchmaking.js';
 import type { Database, Queryable, Row } from '../db/client.js';
 import type { ComplianceState } from '../config/compliance.js';
 import { env } from '../config/env.js';
-import { badRequest, conflict, forbidden, notFound } from '../services/errors.js';
+import { badRequest, conflict, forbidden, isUniqueViolation, notFound } from '../services/errors.js';
 import { audit, notify } from '../services/audit.js';
 import { uuid, randomToken, sha256 } from '../services/ids.js';
 import type { AppLogger } from '../services/logger.js';
@@ -21,6 +26,7 @@ import type { ConfigService } from '../services/config-service.js';
 import type { GameService } from '../games/service.js';
 import type { LedgerService } from '../finance/ledger.js';
 import type { EligibilityService } from '../eligibility/service.js';
+import type { PlayerDirectoryService } from '../users/directory.js';
 
 interface QuoteContext {
   context: 'challenge' | 'matchmaking';
@@ -44,6 +50,8 @@ export class CompetitionService {
     private readonly eligibility: EligibilityService,
     private readonly compliance: ComplianceState,
     private readonly log: AppLogger,
+    /** Blocks, opt-outs and presence. */
+    private readonly directory: PlayerDirectoryService,
   ) {}
 
   private modeFor(stakeCents: number): OperatingMode {
@@ -232,6 +240,12 @@ export class CompetitionService {
 
   async createChallenge(userId: string, input: unknown): Promise<{ challenge: ChallengeView; inviteUrl: string | null; quote: Awaited<ReturnType<CompetitionService['quote']>> }> {
     const data = challengeCreateSchema.parse(input);
+    // A direct challenge is a nudge to a friend, not a staked contract. The rule
+    // is checked before anything about money or eligibility, because it is about
+    // the shape of the request: no balance, however large, makes it valid.
+    if (data.kind === 'direct' && data.stakeCents > 0) {
+      throw badRequest('Direct challenges cannot carry a stake. Post an open challenge instead.');
+    }
     const timeControl = normalizeTimeControl(data.timeControl);
     const quote = await this.quote({
       context: 'challenge', kind: data.kind, opponentUsername: data.opponentUsername,
@@ -251,16 +265,56 @@ export class CompetitionService {
     if (Number(openCount.rows[0]?.n ?? 0) >= 5) throw conflict('Too many open challenges. Cancel one first.');
 
     let opponentId: string | null = null;
+    let rated = data.rated;
     if (data.kind === 'direct') {
       const result = await this.db.query<Row>('SELECT id, status FROM users WHERE lower(username) = lower($1)', [data.opponentUsername]);
       if (!result.rows.length) throw notFound('Opponent not found');
       if (String(result.rows[0].id) === userId) throw conflict('You cannot challenge yourself');
       if (result.rows[0].status !== 'active') throw forbidden('That account is not active');
       opponentId = String(result.rows[0].id);
+
+      // Blocks, opt-outs and closed accounts all answer with the same refusal, so
+      // that being blocked is not something a challenger can measure.
+      await this.directory.assertCanChallenge(userId, opponentId);
+
+      const pending = await this.db.query<Row>(
+        `SELECT COUNT(*)::int AS n FROM challenges
+          WHERE creator_id = $1 AND kind = 'direct' AND status = 'open' AND expires_at > now()`,
+        [userId],
+      );
+      if (Number(pending.rows[0]?.n ?? 0) >= DIRECT_CHALLENGE_PENDING_LIMIT) {
+        throw conflict('You already have several invitations waiting. Give them a moment to be answered.');
+      }
+      // Asking the same person over and over is a way of using the invite as a
+      // notification, so the same pair may only be invited once per window.
+      const repeat = await this.db.query<Row>(
+        `SELECT created_at FROM challenges
+          WHERE creator_id = $1 AND opponent_id = $2 AND kind = 'direct'
+            AND created_at > now() - ($3::bigint || ' milliseconds')::interval
+          ORDER BY created_at DESC LIMIT 1`,
+        [userId, opponentId, DIRECT_CHALLENGE_REPEAT_MS],
+      );
+      if (repeat.rows.length) {
+        throw conflict('You just invited this player. Wait a few minutes before asking again.');
+      }
+      // Rating farming: after a few rated direct games in a day, the same pair's
+      // rematches are still real games, they just stop moving the ratings.
+      if (rated) {
+        const counted = await this.db.query<Row>(
+          `SELECT COUNT(*)::int AS n FROM games g
+             JOIN challenges c ON c.id = g.challenge_id
+            WHERE c.kind = 'direct' AND c.rated AND g.status = 'finished'
+              AND g.started_at > now() - interval '24 hours'
+              AND ((g.white_id = $1 AND g.black_id = $2) OR (g.white_id = $2 AND g.black_id = $1))`,
+          [userId, opponentId],
+        );
+        if (Number(counted.rows[0]?.n ?? 0) >= DIRECT_RATED_PAIR_DAILY_CAP) rated = false;
+      }
     }
     const challengeId = uuid();
     const inviteToken = data.kind === 'open' ? null : randomToken(24);
-    const expiresAt = new Date(Date.now() + (data.kind === 'direct' ? 30 : 20) * 60_000);
+    const ttl = data.kind === 'direct' ? DIRECT_CHALLENGE_TTL_MS : OPEN_CHALLENGE_TTL_MS;
+    const expiresAt = new Date(Date.now() + ttl);
     await this.db.transaction(async (tx) => {
       await tx.query(
         `INSERT INTO challenges
@@ -271,7 +325,7 @@ export class CompetitionService {
         [challengeId, userId, opponentId, data.kind, inviteToken ? sha256(inviteToken) : null,
           JSON.stringify(timeControl), data.stakeCents, quote.feeBps,
           JSON.stringify(quote.terms), quote.termsHash, data.ratingRange, data.creatorColor,
-          data.rated, data.allowBerserk && data.stakeCents > 0, data.allowBerserk && data.stakeCents > 0,
+          rated, data.allowBerserk && data.stakeCents > 0, data.allowBerserk && data.stakeCents > 0,
           expiresAt.toISOString()],
       );
       if (quote.terms && quote.termsHash) {
@@ -290,7 +344,7 @@ export class CompetitionService {
       }
       await audit(tx, 'challenge.created', 'challenge', challengeId, {
         kind: data.kind, stakeCents: data.stakeCents, mode: quote.mode, termsHash: quote.termsHash,
-        rated: data.rated,
+        rated, opponentId,
       }, { type: 'user', id: userId });
     });
     const challenge = await this.getChallenge(challengeId, userId);
@@ -301,10 +355,23 @@ export class CompetitionService {
     };
   }
 
-  async getChallenge(challengeId: string, _viewerId?: string): Promise<ChallengeView> {
+  /**
+   * One challenge, if the caller may see it.
+   *
+   * A direct challenge is between two named people, so it is only visible to
+   * them. Omitting the viewer is how the server itself reads a row (a broadcast
+   * needs the payload); a route always passes the session id, and `''` for a
+   * visitor, so a stranger gets the same 404 as for an id that does not exist.
+   */
+  async getChallenge(challengeId: string, viewerId?: string): Promise<ChallengeView> {
     const result = await this.db.query<Row>('SELECT * FROM challenges WHERE id = $1', [challengeId]);
     if (!result.rows.length) throw notFound('Challenge not found');
-    return this.viewFromRow(result.rows[0]);
+    const row = result.rows[0];
+    if (viewerId !== undefined && String(row.kind) === 'direct') {
+      const allowed = viewerId !== '' && (String(row.creator_id) === viewerId || String(row.opponent_id ?? '') === viewerId);
+      if (!allowed) throw notFound('Challenge not found');
+    }
+    return this.viewFromRow(row);
   }
 
   async getChallengeByInvite(token: string): Promise<ChallengeView> {
@@ -343,7 +410,9 @@ export class CompetitionService {
   } = {}): Promise<{ items: ChallengeView[]; total: number; limit: number; offset: number }> {
     await this.expireChallenges();
     const params: unknown[] = [];
-    const clauses: string[] = [`c.status = 'open'`];
+    // The open board is for games anyone may accept. A direct challenge names one
+    // opponent and belongs in that player's inbox, not in the public feed.
+    const clauses: string[] = [`c.status = 'open'`, `c.kind <> 'direct'`];
     if (filters.kind) { params.push(filters.kind); clauses.push(`c.kind = $${params.length}`); }
     if (filters.timeCategory) { params.push(filters.timeCategory); clauses.push(`c.time_control->>'category' = $${params.length}`); }
     if (filters.stakeCents !== undefined) { params.push(filters.stakeCents); clauses.push(`c.stake_cents = $${params.length}`); }
@@ -380,6 +449,60 @@ export class CompetitionService {
     );
     if (!result.rowCount) throw conflict('Challenge could not be cancelled');
     await audit(this.db, 'challenge.cancelled', 'challenge', challengeId, {}, { type: 'user', id: userId });
+  }
+
+  /**
+   * The direct challenges waiting for this player.
+   *
+   * Expiry is swept first so the inbox is a list of things that can still be
+   * accepted, and the client can render it straight from one response — which is
+   * also what makes "recover pending challenges after a refresh" work with no
+   * stored client state.
+   */
+  async incomingChallenges(userId: string): Promise<{ items: ChallengeView[]; count: number }> {
+    await this.expireChallenges();
+    const result = await this.db.query<Row>(
+      `SELECT * FROM challenges
+        WHERE opponent_id = $1 AND kind = 'direct' AND status = 'open' AND expires_at > now()
+        ORDER BY expires_at ASC
+        LIMIT 20`, [userId],
+    );
+    const items = await Promise.all(result.rows.map((row) => this.viewFromRow(row)));
+    return { items, count: items.length };
+  }
+
+  /**
+   * The target politely says no.
+   *
+   * Only the invited player may decline, and only while the challenge is still
+   * open: the row lock plus the status guard means a decline and an expiry (or a
+   * decline and an accept) cannot both be recorded.
+   */
+  async declineChallenge(userId: string, challengeId: string): Promise<void> {
+    const creatorId = await this.db.transaction(async (tx) => {
+      const found = await tx.query<Row>('SELECT * FROM challenges WHERE id = $1 FOR UPDATE', [challengeId]);
+      const challenge = found.rows[0];
+      if (!challenge) throw notFound('Challenge not found');
+      if (String(challenge.opponent_id ?? '') !== userId) throw forbidden('Only the invited player can decline this challenge');
+      if (challenge.status !== 'open') throw conflict('This challenge is no longer open');
+      if (new Date(String(challenge.expires_at)).getTime() <= Date.now()) {
+        await tx.query(`UPDATE challenges SET status = 'expired' WHERE id = $1 AND status = 'open'`, [challengeId]);
+        throw conflict('This challenge has expired');
+      }
+      const updated = await tx.query(
+        `UPDATE challenges SET status = 'declined' WHERE id = $1 AND status = 'open'`,
+        [challengeId],
+      );
+      if (!updated.rowCount) throw conflict('This challenge is no longer open');
+      await tx.query(`UPDATE game_invitations SET status = 'revoked' WHERE challenge_id = $1 AND status = 'pending'`, [challengeId]);
+      await audit(tx, 'challenge.declined', 'challenge', challengeId, {}, { type: 'user', id: userId });
+      return String(challenge.creator_id);
+    });
+    await notify(this.db, creatorId, {
+      type: 'challenge_declined', title: 'Invitation declined',
+      body: 'They cannot play right now. Open a challenge and someone else can accept it.',
+      link: '/play',
+    });
   }
 
   async expireChallenges(): Promise<number> {
@@ -453,11 +576,31 @@ export class CompetitionService {
       if (new Date(String(challenge.expires_at)).getTime() <= Date.now()) throw conflict('This challenge has expired');
       if (String(challenge.creator_id) === userId) throw conflict('You cannot accept your own challenge');
       if (challenge.opponent_id && String(challenge.opponent_id) !== userId) throw forbidden('This challenge is for a different player');
+      if (challenge.kind === 'direct') {
+        // A direct challenge is between the two named players and carries no
+        // stake. Both rules are re-checked at accept time, not only at creation:
+        // a block may have happened while the invitation was waiting.
+        if (!challenge.opponent_id) throw forbidden('This invitation has no recipient');
+        if (Number(challenge.stake_cents) > 0) throw forbidden('Direct challenges cannot carry a stake');
+        const blocked = await this.directory.blockedBetween(String(challenge.creator_id), userId, tx);
+        if (blocked) throw forbidden('This challenge can no longer be accepted');
+      }
       if (challenge.kind === 'private') {
         if (!input.inviteToken || sha256(input.inviteToken) !== String(challenge.invite_token_hash)) {
           throw forbidden('A valid private invitation is required');
         }
       }
+      // Both players must be free. Accepting an invitation while already on a
+      // board would start a second game the player cannot be at, and would also
+      // strand the first one's clock.
+      const busy = await tx.query<Row>(
+        `SELECT 1 AS busy FROM games
+          WHERE (white_id = ANY($1::uuid[]) OR black_id = ANY($1::uuid[]))
+            AND status IN ('active', 'waiting')
+          LIMIT 1`,
+        [[String(challenge.creator_id), userId]],
+      );
+      if (busy.rows.length) throw conflict('One of the players is already in a game. Finish it first.');
       const stake = Number(challenge.stake_cents);
       const terms = (challenge.terms as CompetitionTerms | null) ?? null;
       if (terms && input.acceptedTermsHash !== String(challenge.terms_hash)) {
@@ -510,6 +653,7 @@ export class CompetitionService {
           }
         }
         await tx.query(`UPDATE game_invitations SET status = 'accepted', accepted_at = now() WHERE challenge_id = $1`, [challengeId]);
+        await this.clearQueues(tx, [whiteId, blackId]);
         return { ...created, creatorId: String(challenge.creator_id) };
       }
       const { whiteId, blackId } = this.assignColors(challenge, userId);
@@ -518,6 +662,9 @@ export class CompetitionService {
         timeControl: challenge.time_control as TimeControl, challengeId, terms: null,
       }, tx);
       await tx.query(`UPDATE game_invitations SET status = 'accepted', accepted_at = now() WHERE challenge_id = $1`, [challengeId]);
+      // Both players are now in a game, so neither may stay in a queue where a
+      // second pairing could pick them up a second later.
+      await this.clearQueues(tx, [whiteId, blackId]);
       return { ...created, creatorId: String(challenge.creator_id) };
     });
     await notify(this.db, result.creatorId, {
@@ -544,16 +691,43 @@ export class CompetitionService {
     await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [this.bucketLockKey(ticket)]);
   }
 
+  /**
+   * Take both players out of the queue.
+   *
+   * Called when a game starts, from whatever started it. Without it a player who
+   * accepted a challenge could be paired by the sweep a second later, and would
+   * then be sitting in two games at once.
+   */
+  private async clearQueues(tx: Queryable, userIds: Array<string | null | undefined>): Promise<void> {
+    const ids = userIds.filter((id): id is string => typeof id === 'string' && id.length > 0);
+    if (!ids.length) return;
+    await tx.query(
+      `UPDATE matchmaking_tickets SET status = 'cancelled' WHERE user_id = ANY($1::uuid[]) AND status = 'queued'`,
+      [ids],
+    );
+  }
+
+  /**
+   * An opponent worth matching with.
+   *
+   * A ticket only counts while its tab is still saying something. Polling is the
+   * heartbeat, and a ticket that has gone quiet for `QUICK_MATCH_STALE_MS` is
+   * treated as gone: matching with it would put a real player into a game against
+   * a closed tab, which is the one outcome quick match must never produce.
+   */
   private async findCandidate(tx: Queryable, ticket: Row): Promise<Row | undefined> {
     const result = await tx.query<Row>(`
       SELECT * FROM matchmaking_tickets
       WHERE status = 'queued' AND id <> $1 AND user_id <> $2
         AND time_category = $3 AND stake_cents = $4 AND terms_hash IS NOT DISTINCT FROM $5
-        AND expires_at > now() AND ABS(rating - $6) <= $7
+        AND expires_at > now()
+        AND last_heartbeat_at > now() - ($8::bigint || ' milliseconds')::interval
+        AND ABS(rating - $6) <= $7
       ORDER BY ABS(rating - $6), created_at ASC
       FOR UPDATE SKIP LOCKED LIMIT 1`,
       [String(ticket.id), String(ticket.user_id), String(ticket.time_category), Number(ticket.stake_cents),
-        ticket.terms_hash ?? null, Number(ticket.rating), Number(ticket.rating_range ?? 300)],
+        ticket.terms_hash ?? null, Number(ticket.rating), Number(ticket.rating_range ?? 300),
+        QUICK_MATCH_STALE_MS],
     );
     return result.rows[0];
   }
@@ -641,12 +815,24 @@ export class CompetitionService {
       throw badRequest('You must review and accept the exact disclosed competition terms');
     }
     await this.assertEligible(userId, data.stakeCents);
+    // A player already on a board cannot also be looking for one: the sweep would
+    // hand them a second game they are not at.
+    const playing = await this.db.query<Row>(
+      `SELECT id FROM games
+        WHERE (white_id = $1 OR black_id = $1) AND status IN ('active', 'waiting')
+        LIMIT 1`, [userId],
+    );
+    if (playing.rows.length) {
+      throw conflict('You are already in a game. Finish it before joining the queue.');
+    }
     const ticketId = uuid();
     const profile = await this.db.query<Row>('SELECT rating FROM profiles WHERE user_id = $1', [userId]);
     const rating = Number(profile.rows[0]?.rating ?? 1500);
     const expiresAt = new Date(Date.now() + 10 * 60_000);
 
-    const outcome = await this.db.transaction(async (tx) => {
+    let outcome: { status: 'queued'; ticketId: string } | { status: 'matched'; ticketId: string; gameId: string };
+    try {
+      outcome = await this.db.transaction(async (tx) => {
       // Serialize compatible queue mutations so simultaneous arrivals cannot each
       // observe an empty queue and remain stuck. Locks are released at transaction end.
       await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
@@ -658,8 +844,8 @@ export class CompetitionService {
       });
       await tx.query(
         `INSERT INTO matchmaking_tickets
-          (id, user_id, rating, time_category, stake_cents, terms, terms_hash, time_control, rating_range, status, expires_at)
-         VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8::jsonb,$10,'queued',$9)`,
+          (id, user_id, rating, time_category, stake_cents, terms, terms_hash, time_control, rating_range, status, expires_at, last_heartbeat_at)
+         VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8::jsonb,$10,'queued',$9,now())`,
         [ticketId, userId, rating, timeControl.category, data.stakeCents,
           JSON.stringify(quote.terms), quote.termsHash, JSON.stringify(timeControl), expiresAt.toISOString(), data.ratingRange],
       );
@@ -672,7 +858,19 @@ export class CompetitionService {
         quote.termsHash ?? null, data.ratingRange,
       );
       return { status: 'matched' as const, gameId, ticketId };
-    });
+      });
+    } catch (error) {
+      // Two taps in two buckets (5+0 and 10+0 at the same instant) can reach the
+      // INSERT together. `matchmaking_one_active_idx` is the rule, so the loser
+      // reports the ticket that already exists instead of failing the request.
+      if (!isUniqueViolation(error, 'matchmaking_one_active_idx')) throw error;
+      const current = await this.matchTicketStatus(userId);
+      if (!current.ticketId) throw error;
+      if (current.status === 'matched' && current.gameId) {
+        return { status: 'matched' as const, gameId: current.gameId, ticketId: current.ticketId, quote };
+      }
+      return { status: 'queued' as const, ticketId: current.ticketId, quote };
+    }
     return { ...outcome, quote };
   }
 
@@ -687,6 +885,14 @@ export class CompetitionService {
       `SELECT * FROM matchmaking_tickets WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`,
       [userId],
     );
+    // Polling is also the presence signal the matcher reads. Stamping it before
+    // the sweep means a player who is still watching is always a candidate.
+    if (result.rows[0] && String(result.rows[0].status) === 'queued') {
+      await this.db.query(
+        `UPDATE matchmaking_tickets SET last_heartbeat_at = now()
+          WHERE id = $1 AND status = 'queued'`, [String(result.rows[0].id)],
+      );
+    }
     const row = result.rows[0];
     if (!row) return { status: null };
     if (String(row.status) === 'queued') {
@@ -736,6 +942,39 @@ export class CompetitionService {
     await this.db.query(
       `UPDATE matchmaking_tickets SET status = 'cancelled' WHERE user_id = $1 AND status = 'queued'`, [userId],
     );
+  }
+
+  /**
+   * Leave the queue, or discover that leaving is too late.
+   *
+   * This is the request the "play a bot instead" button makes, so it must answer
+   * one question atomically: has a human already been matched with me? The ticket
+   * row is locked for the length of the check, and the sweep that pairs players
+   * locks the same row, so exactly one of these happens:
+   *
+   * - the cancellation wins and the answer is `cancelled` (no game exists);
+   * - the pairing wins and the answer is `matched` with the game id, which the
+   *   caller must open instead of starting a bot game.
+   */
+  async cancelOrMatchTicket(userId: string): Promise<CancelMatchResult> {
+    return this.db.transaction(async (tx) => {
+      const found = await tx.query<Row>(
+        `SELECT * FROM matchmaking_tickets WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+        [userId],
+      );
+      const ticket = found.rows[0];
+      if (!ticket) return { status: 'cancelled' as const };
+      if (String(ticket.status) === 'matched' && ticket.matched_game_id) {
+        return { status: 'matched' as const, gameId: String(ticket.matched_game_id) };
+      }
+      const cancelled = await tx.query(
+        `UPDATE matchmaking_tickets SET status = 'cancelled' WHERE id = $1 AND status = 'queued'`,
+        [String(ticket.id)],
+      );
+      if (cancelled.rowCount) return { status: 'cancelled' as const };
+      // Not queued any more and not matched: it expired or was cancelled already.
+      return { status: 'cancelled' as const };
+    });
   }
 
   async cleanupTickets(): Promise<number> {

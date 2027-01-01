@@ -13,6 +13,7 @@ import { LedgerService } from '../finance/ledger.js';
 import { SettlementService } from '../finance/settlement.js';
 import { GameService } from '../games/service.js';
 import { CompetitionService } from '../competition/service.js';
+import { PlayerDirectoryService } from '../users/directory.js';
 import { createAdapters } from '../payments/registry.js';
 import { PaymentService } from '../payments/service.js';
 import { ManualMobileMoneyService } from '../payments/manual.js';
@@ -45,6 +46,8 @@ export interface AppContext {
   settlement: SettlementService;
   games: GameService;
   competition: CompetitionService;
+  /** Player search, presence, blocks and the privacy choices behind them. */
+  directory: PlayerDirectoryService;
   tournaments: TournamentService;
   tournamentMoney: TournamentMoneyService;
   nationalId: NationalIdService;
@@ -84,7 +87,8 @@ export function createContext(db: Database, log: AppLogger = createLogger()): Ap
   const settlement = new SettlementService(db, ledger, log);
   const games = new GameService(db, settlement, log);
   const auth = new AuthService(db, ledger, mailer, log, eligibility);
-  const competition = new CompetitionService(db, ledger, games, auth, config, eligibility, compliance, log);
+  const directory = new PlayerDirectoryService(db);
+  const competition = new CompetitionService(db, ledger, games, auth, config, eligibility, compliance, log, directory);
   const tournamentMoney = new TournamentMoneyService(db, ledger, log);
   const tournaments = new TournamentService(db, games, eligibility, log, ledger, config, compliance, tournamentMoney, settlement);
   const nationalId = new NationalIdService(db, log);
@@ -104,7 +108,7 @@ export function createContext(db: Database, log: AppLogger = createLogger()): Ap
   const archive = new ArchiveService(db, log);
   return {
     db, log, compliance, config, mailer, eligibility, kyc, support, auth, ledger, settlement, games,
-    competition, tournaments, tournamentMoney, nationalId, fraud, payments, manualMoney, cash, engine, analysis, fairPlay, fairPlayAutomation, admin,
+    competition, directory, tournaments, tournamentMoney, nationalId, fraud, payments, manualMoney, cash, engine, analysis, fairPlay, fairPlayAutomation, admin,
     bots, exhibitions, archive, realtime: null,
   };
 }

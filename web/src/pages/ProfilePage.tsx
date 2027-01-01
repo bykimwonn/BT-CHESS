@@ -1,8 +1,11 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { QUICK_CONTROLS } from '@shared/matchmaking';
+import type { TimeControl } from '@shared/contracts';
 import { api, errorMessage } from '../lib/api';
 import { useAuth } from '../app/AuthProvider';
+import { useToast } from '../app/ToastProvider';
 import { SkeletonProfile } from '../components/Skeleton';
 import { countryFlag, countryName, formatLocalDateTime } from '@shared/countries';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
@@ -57,6 +60,97 @@ function ResultBar({ wins, draws, losses }: { wins: number; draws: number; losse
     </div>
   );
 }
+
+/**
+ * Invite this player, or stop hearing from them.
+ *
+ * The rate control is free and rated, and there is no stake field anywhere: a
+ * direct challenge that carried money would be a contract neither player had
+ * reviewed. Blocking is silent by design — the other player is not told.
+ */
+function ProfilePlayerActions({ username }: { username: string }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [timeKey, setTimeKey] = useState('5+0');
+  const [rated, setRated] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const blocked = useQuery({
+    queryKey: ['blocks'],
+    queryFn: () => api<{ items: string[] }>('/blocks'),
+    staleTime: 30_000,
+    retry: false,
+  });
+  const isBlocked = (blocked.data?.items ?? []).some((name) => name.toLowerCase() === username.toLowerCase());
+  const control = CHALLENGE_CONTROLS.find((entry) => entry.key === timeKey) ?? CHALLENGE_CONTROLS[0];
+
+  const invite = async () => {
+    setBusy(true);
+    try {
+      await api('/challenges', {
+        method: 'POST',
+        body: {
+          kind: 'direct', opponentUsername: username, timeControl: control.timeControl,
+          stakeCents: 0, rated, ratingRange: 300, creatorColor: 'random',
+        },
+      });
+      toast.success('Invitation sent', `${username} has five minutes to answer.`);
+      setOpen(false);
+    } catch (error) {
+      toast.error('Could not send the invitation', errorMessage(error));
+    } finally { setBusy(false); }
+  };
+
+  const toggleBlock = async () => {
+    setBusy(true);
+    try {
+      if (isBlocked) {
+        await api(`/blocks/${encodeURIComponent(username)}`, { method: 'DELETE' });
+        toast.success('Player unblocked', `${username} can find and challenge you again.`);
+      } else {
+        await api('/blocks', { method: 'POST', body: { username } });
+        toast.success('Player blocked', `${username} can no longer find or challenge you.`);
+      }
+      void queryClient.invalidateQueries({ queryKey: ['blocks'] });
+    } catch (error) {
+      toast.error('That did not work', errorMessage(error));
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="profile-actions">
+      <button className="btn btn-sm btn-primary" onClick={() => setOpen((value) => !value)} aria-expanded={open}>
+        <Icon name="play" size={14} /> Challenge
+      </button>
+      <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void toggleBlock()}>
+        {isBlocked ? 'Unblock' : 'Block'}
+      </button>
+      {isBlocked && <span className="tiny muted">You will not see this player in search.</span>}
+      {open && (
+        <div className="challenge-form" role="group" aria-label={`Invite ${username}`}>
+          <div className="segmented segmented-sm">
+            {CHALLENGE_CONTROLS.map((entry) => (
+              <button key={entry.key} type="button" aria-pressed={entry.key === timeKey} onClick={() => setTimeKey(entry.key)}>
+                {entry.key}
+              </button>
+            ))}
+          </div>
+          <label className="checkbox tiny">
+            <input type="checkbox" checked={rated} onChange={(event) => setRated(event.target.checked)} /> Rated
+          </label>
+          <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => void invite()}>
+            {busy ? <span className="loading" /> : 'Send invite'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const CHALLENGE_CONTROLS = QUICK_CONTROLS.map((entry) => ({
+  key: entry.key,
+  timeControl: { category: entry.category, baseMs: entry.baseMs, incrementMs: entry.incrementMs } as TimeControl,
+}));
 
 export function ProfilePage() {
   const { username = '' } = useParams();
@@ -121,6 +215,9 @@ export function ProfilePage() {
               <strong>You vs @{data.username}:</strong> {headToHead.wins}W – {headToHead.draws}D – {headToHead.losses}L
               <span className="tiny muted"> · from {headToHead.total} game{headToHead.total === 1 ? '' : 's'} in the last 50</span>
             </div>}
+            {viewer && viewer.username.toLowerCase() !== data.username.toLowerCase() && (
+              <ProfilePlayerActions username={data.username} />
+            )}
           </div>
         </section>
 

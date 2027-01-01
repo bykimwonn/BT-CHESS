@@ -213,7 +213,15 @@ export class RealtimeService {
   async emitChallenge(challengeId: string, event: 'created' | 'updated' | 'matched' = 'updated'): Promise<void> {
     try {
       const challenge = await this.ctx.competition.getChallenge(challengeId);
-      this.io.to('lobby').emit(event === 'created' ? SOCKET_EVENTS.challengeCreated : SOCKET_EVENTS.challengeUpdated, challenge);
+      const name = event === 'created' ? SOCKET_EVENTS.challengeCreated : SOCKET_EVENTS.challengeUpdated;
+      // A direct challenge names one player and is invisible to everyone else,
+      // so it goes to the two people it concerns and never to the lobby room.
+      if (challenge.kind === 'direct') {
+        this.io.to(`user:${challenge.creator.id}`).emit(name, challenge);
+        if (challenge.opponent) this.io.to(`user:${challenge.opponent.id}`).emit(name, challenge);
+        return;
+      }
+      this.io.to('lobby').emit(name, challenge);
     } catch (error) {
       this.ctx.log.warn({ challengeId, err: (error as Error).message }, 'challenge broadcast failed');
     }

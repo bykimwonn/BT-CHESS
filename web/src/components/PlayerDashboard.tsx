@@ -7,6 +7,7 @@ import { Icon } from '../components/Icon';
 import { ChessBoard } from '../features/chess/ChessBoard';
 import { summarizeMode } from '../lib/platformMode';
 import { CreateGameCard } from './CreateGameCard';
+import { LiveNowStrip } from './LiveNowStrip';
 import { OpenChallenges } from './OpenChallenges';
 
 interface HistoryRow {
@@ -92,6 +93,14 @@ export function PlayerDashboard() {
         <CreateGameCard />
         <OpenChallenges compact />
       </div>
+
+      {/* The boards the platform runs itself. They belong here as well as on the
+          lobby: this is the page a signed-in player lands on. */}
+      <LiveNowStrip
+        heading="Live now"
+        subtitle="Bot exhibitions, played on the server's shared schedule."
+        testId="dashboard-live"
+      />
 
       <div className="dashboard-row">
         <section className="card" data-testid="recent-games">

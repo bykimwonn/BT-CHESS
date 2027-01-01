@@ -75,8 +75,16 @@ test('a phone gets its fifty pixels back', () => {
 });
 
 test('the lobby is ordered for a thumb and the create form is a drawer on a phone', () => {
-  const order = ['lobby-hero', 'quick-actions', 'watch-live', 'quick-play', 'challenges', 'create'].map((name) => playPage.indexOf(`className="${name}`));
+  // The live strip is a shared component now, so it is found by its tag; every
+  // other section is still a named grid area in the page itself.
+  const markers = [
+    'className="lobby-hero', 'className="quick-actions', '<LiveNowStrip',
+    'className="quick-play', 'className="challenges', 'className="create',
+  ];
+  const order = markers.map((marker) => playPage.indexOf(marker));
   for (const index of order) assert.ok(index > 0, 'every lobby section is present');
+  assert.match(playPage, /<LiveNowStrip bare heading="Watch live"/, 'the live strip keeps its lobby heading');
+  assert.match(css, /\.watch-live \{ grid-area: watch; \}/, 'and the strip still fills the watch area on a laptop');
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'greeting → actions → live → quick match → challenges → create');
   assert.match(playPage, /isMobile && \(\s*<button[\s\S]{0,600}\+ Create Game/, 'the create drawer is phone-only');
   assert.match(playPage, /createOpen \? '' : 'is-collapsed'/, 'and collapsed until asked for');

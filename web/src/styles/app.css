@@ -1670,6 +1670,18 @@ html[data-wallpaper='on'] .app-shell { position: relative; z-index: 1; }
 .watch-grid.many { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .watch-empty { display: grid; justify-items: start; }
 
+/* ------------------------------------------------------------ live now card */
+/* The same strip on the dashboard and the public landing page: a card that
+   holds the boards, with the LIVE pill and one link to the full hall. */
+.live-now { display: grid; gap: .1rem; min-width: 0; }
+.live-now .card-header { align-items: center; margin-bottom: .55rem; gap: .5rem .75rem; flex-wrap: wrap; }
+.live-now-actions { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; }
+.live-now .card-header > div { min-width: 0; }
+.live-now .card-subtitle { max-width: 46ch; }
+.live-now .watch-grid.many { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.live-now .watch-empty { justify-items: start; }
+.live-now .watch-empty strong { font-size: .9rem; }
+
 /* ----------------------------------------------------- exhibition boards */
 .exhibition-card { display: grid; gap: .45rem; padding: .75rem; }
 .exhibition-head { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }

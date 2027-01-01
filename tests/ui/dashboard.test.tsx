@@ -31,6 +31,35 @@ const stakedChallenge = {
   requiresAcceptance: true,
 };
 
+const NOW = Date.now();
+const liveBoard = {
+  timeControl: 'blitz',
+  label: 'Blitz 3+2',
+  gameId: '11111111-1111-4111-8111-111111111111',
+  white: { name: 'Sipho', level: 4, avatar: '\u{1F981}', botId: 'bot-04' },
+  black: { name: 'Rudo', level: 8, avatar: '\u{1F985}', botId: 'bot-08' },
+  fen: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+  moves: [{ uci: 'e2e4', at: 0 }],
+  ply: 1,
+  turn: 'black',
+  lastMove: { from: 'e2', to: 'e4' },
+  clockWhiteMs: 176_000,
+  clockBlackMs: 180_000,
+  startedAt: NOW - 4_000,
+  endsAt: NOW + 120_000,
+  nextStartsAt: NOW + 128_000,
+  phase: 'live',
+  result: null,
+  termination: null,
+  opening: 'King\u2019s Pawn',
+  serverNow: NOW,
+  cyclePosition: 3,
+  cycleSize: 100,
+};
+
+/** What `/api/exhibitions/live` answers; a test can empty it to prove the retry state. */
+let exhibitionBoards: unknown[] = [liveBoard];
+
 function LocationProbe() {
   const location = useLocation();
   return <span data-testid="location">{location.pathname}</span>;
@@ -66,6 +95,7 @@ function renderDashboard() {
 describe('signed-in dashboard', () => {
   beforeEach(() => {
     accepted = [];
+    exhibitionBoards = [liveBoard];
     window.localStorage.clear();
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -101,6 +131,9 @@ describe('signed-in dashboard', () => {
       if (url.includes('/api/puzzles')) {
         return json({ items: [{ id: 'p1', fen: 'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4', rating: 1420, theme: 'fork' }] });
       }
+      if (url.includes('/api/exhibitions/live')) {
+        return json({ serverNow: Date.now(), boards: exhibitionBoards, pool: { bullet: 100, blitz: 100, rapid: 100 } });
+      }
       if (url.includes('/api/challenges') && method === 'POST' && url.includes('/accept')) {
         accepted.push(url);
         return json({ gameId: 'g-new' }, 201);
@@ -130,6 +163,25 @@ describe('signed-in dashboard', () => {
     await waitFor(() => expect(screen.getByTestId('open-challenges')).toBeTruthy());
     expect(container.querySelectorAll('[data-testid="create-game"]').length).toBe(1);
     expect(container.querySelectorAll('[data-testid="open-challenges"]').length).toBe(1);
+  });
+
+  it('shows the exhibition board on the dashboard, not just on the lobby', async () => {
+    renderDashboard();
+    const strip = await screen.findByTestId('dashboard-live');
+    await waitFor(() => expect(within(strip).getByTestId('exhibition-blitz')).toBeTruthy());
+    expect(within(strip).getByText(/Sipho/)).toBeTruthy();
+    expect(within(strip).getByText(/Rudo/)).toBeTruthy();
+    // The strip and the board each carry the pill.
+    expect(within(strip).getAllByText(/LIVE/).length).toBeGreaterThan(1);
+    expect(within(strip).getByRole('link', { name: /All boards/ }).getAttribute('href')).toBe('/exhibitions');
+  });
+
+  it('offers a retry instead of an empty strip when no board is running', async () => {
+    exhibitionBoards = [];
+    renderDashboard();
+    const strip = await screen.findByTestId('dashboard-live');
+    await waitFor(() => expect(within(strip).getByText(/No live games right now/)).toBeTruthy());
+    expect(within(strip).getByRole('button', { name: 'Refresh' })).toBeTruthy();
   });
 
   it('drops the duplicate stake cards and dead buttons', async () => {

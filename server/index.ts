@@ -171,6 +171,11 @@ async function main(): Promise<void> {
     ctx = createContext(db, log);
     ctx.games.useDurablePresence = true;
     ctx.schema = await describeSchema(db);
+    // The exhibition pool is data, not schema. Loading it at boot means a fresh
+    // database has boards to show before the first visitor asks, instead of
+    // making that visitor's poll do the seeding. Database-only work: no engine
+    // is started, and maintenance retries if this attempt fails.
+    void ctx.exhibitions.warm().catch((error) => log.warn({ err: error }, 'exhibition warm-up failed'));
     if (ctx.schema.state === 'behind') {
       log.warn({ current: ctx.schema.current, expected: ctx.schema.expected }, 'database schema is behind this build');
     }

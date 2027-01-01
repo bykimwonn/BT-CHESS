@@ -41,6 +41,10 @@ export async function getVercelRuntime(): Promise<VercelRuntime> {
       const ctx = createContext(db, log);
       ctx.schema = schema;
       ctx.games.useDurablePresence = true;
+      // Seed the exhibition pool during the cold start rather than inside the
+      // first viewer's poll. Not awaited: it must never delay or fail a request,
+      // and the maintenance pass retries it after every response anyway.
+      void ctx.exhibitions.warm().catch((error) => log.warn({ err: error }, 'exhibition warm-up failed'));
       const app = createHttpApp(ctx, log, { serveWeb: false });
       return { app, db, ctx };
     })().catch((error) => {

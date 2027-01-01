@@ -67,9 +67,29 @@ interface PoolRow {
 
 const FEN_CACHE_LIMIT = 400;
 
+/**
+ * Rows per seeding statement.
+ *
+ * The pool used to be inserted one row per round trip. On a serverless function
+ * talking to a managed Postgres across the network that is 300 round trips, and
+ * a cold instance could be frozen before the last one — which left the pool
+ * empty, the boards blank and every later request retrying the same slow loop.
+ * One statement per batch removes the round trips and makes the whole thing fit
+ * comfortably inside a single request.
+ */
+const SEED_BATCH = 100;
+
+/** The pool row id is derived from the sequence hash, so re-seeding is a no-op. */
+function poolId(sequenceHash: string): string {
+  return sequenceHash
+    .slice(0, 32)
+    .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+}
+
 export class ExhibitionService {
   private poolSeeded = false;
   private seeding: Promise<void> | null = null;
+  private schedulesReady = false;
   private fenCache = new Map<string, string[]>();
 
   constructor(
@@ -81,7 +101,13 @@ export class ExhibitionService {
   private now(): number { return this.options.now ? this.options.now() : Date.now(); }
   private random(): number { return this.options.random ? this.options.random() : Math.random(); }
 
-  /** Load the committed pool once per process; the unique hash keeps it safe. */
+  /**
+   * Load the committed pool once per process; the unique hash keeps it safe.
+   *
+   * Deliberately never throws: a pool that cannot be written this second must
+   * leave the boards empty for one request, not turn the endpoint into a 500 for
+   * every visitor. `poolSeeded` stays false so the next request tries again.
+   */
   async ensurePool(): Promise<number> {
     if (this.poolSeeded) return 0;
     if (this.seeding) { await this.seeding; return 0; }
@@ -97,28 +123,73 @@ export class ExhibitionService {
         this.poolSeeded = true;
         return;
       }
-      await this.db.transaction(async (tx) => {
-        for (const game of games) {
-          await tx.query(
-            `INSERT INTO exhibition_games
-               (id, time_control, white_bot, black_bot, white_level, black_level, result,
-                termination, opening, moves, ply, duration_ms, sequence_hash)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13)
-             ON CONFLICT (sequence_hash) DO NOTHING`,
-            [
-              game.sequenceHash.slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5'),
-              game.timeControl, game.whiteBot, game.blackBot, game.whiteLevel, game.blackLevel,
-              game.result, game.termination, game.opening, JSON.stringify(game.moves),
-              game.ply, game.durationMs, game.sequenceHash,
-            ],
-          );
-        }
-      });
+      const rows = games.map((game) => ({
+        id: poolId(game.sequenceHash),
+        time_control: game.timeControl,
+        white_bot: game.whiteBot,
+        black_bot: game.blackBot,
+        white_level: game.whiteLevel,
+        black_level: game.blackLevel,
+        result: game.result,
+        termination: game.termination,
+        opening: game.opening,
+        moves: game.moves,
+        ply: game.ply,
+        duration_ms: game.durationMs,
+        sequence_hash: game.sequenceHash,
+      }));
+      let inserted = 0;
+      for (let offset = 0; offset < rows.length; offset += SEED_BATCH) {
+        const batch = rows.slice(offset, offset + SEED_BATCH);
+        const written = await this.db.query(
+          `INSERT INTO exhibition_games
+             (id, time_control, white_bot, black_bot, white_level, black_level, result,
+              termination, opening, moves, ply, duration_ms, sequence_hash)
+           SELECT r.id, r.time_control, r.white_bot, r.black_bot, r.white_level, r.black_level,
+                  r.result, r.termination, r.opening, r.moves, r.ply, r.duration_ms, r.sequence_hash
+             FROM jsonb_to_recordset($1::jsonb) AS r(
+               id uuid, time_control text, white_bot text, black_bot text,
+               white_level integer, black_level integer, result text, termination text,
+               opening text, moves jsonb, ply integer, duration_ms bigint, sequence_hash text
+             )
+           ON CONFLICT (sequence_hash) DO NOTHING`,
+          [JSON.stringify(batch)],
+        );
+        inserted += written.rowCount ?? 0;
+      }
       this.poolSeeded = true;
-      this.log.info({ games: games.length }, 'exhibition pool loaded');
+      this.log.info({ games: games.length, inserted }, 'exhibition pool loaded');
     })();
-    try { await this.seeding; } finally { this.seeding = null; }
+    try {
+      await this.seeding;
+    } catch (error) {
+      this.log.warn({ err: error }, 'exhibition pool could not be loaded yet; will retry');
+    } finally {
+      this.seeding = null;
+    }
     return 0;
+  }
+
+  /**
+   * Make the boards real before anyone asks for them.
+   *
+   * This is what a maintenance pass calls: it loads the pool and opens the three
+   * schedules (one cycle per time control) if they are missing, so a visitor's
+   * first poll finds a board already in progress instead of an empty lobby. It
+   * touches the database only — the server never plays or evaluates chess here.
+   */
+  async warm(): Promise<void> {
+    await this.ensurePool();
+    if (this.schedulesReady) return;
+    for (const control of EXHIBITION_CONTROLS) {
+      const ids = await this.poolIds(control);
+      if (!ids.length) continue;
+      const state = await this.loadCycle(control);
+      if (!state || !this.orderStillValid(state.order, ids)) {
+        await this.startCycle(control, ids, null);
+      }
+    }
+    this.schedulesReady = true;
   }
 
   async live(): Promise<{ serverNow: number; boards: LiveBoard[]; pool: Record<string, number> }> {

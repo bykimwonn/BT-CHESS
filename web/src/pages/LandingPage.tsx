@@ -9,6 +9,7 @@ import { ChessBoard } from '../features/chess/ChessBoard';
 import { Icon } from '../components/Icon';
 import { CompetitionRules } from '../components/Competition';
 import { ModeChoiceCards } from '../components/ModeChoiceCards';
+import { LiveNowStrip } from '../components/LiveNowStrip';
 import { PlayerDashboard } from '../components/PlayerDashboard';
 import { useAuth } from '../app/AuthProvider';
 
@@ -92,6 +93,16 @@ export function LandingPage() {
             lastMove={history.length ? { from: history[history.length - 1].slice(0, 2), to: history[history.length - 1].slice(2, 4) } : null} />
           <p className="text-center tiny muted" style={{ marginTop: '.75rem' }}>{message} <button className="btn btn-sm btn-ghost" onClick={() => { setFen(DEMO_FEN); setHistory([]); setMessage('Position reset.'); }}>Reset</button></p>
         </div>
+      </section>
+
+      {/* Something is always being played here, and a visitor can watch it
+          before signing up. The boards are the platform's own bot exhibitions. */}
+      <section className="container section" aria-label="Live right now">
+        <LiveNowStrip
+          heading="Live right now"
+          subtitle="Bots playing on the platform's own boards — no account needed to watch."
+          testId="landing-live"
+        />
       </section>
 
       <section className="container section" aria-label="Play mode selection">

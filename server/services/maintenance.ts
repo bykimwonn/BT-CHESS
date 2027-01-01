@@ -95,6 +95,16 @@ export async function runMaintenance(
   ctx: AppContext,
   options: { scope?: MaintenanceScope } = {},
 ): Promise<MaintenanceRun> {
+  // The exhibition pool is data, not schema. Seeding it here means the boards
+  // are ready on the first page view after a deploy instead of waiting for one,
+  // and it is why the lobby is never empty. Deliberately before the advisory-lock
+  // transaction below: seeding opens its own transaction, and nesting the two
+  // would need a second pooled connection on the serverless pool size.
+  try {
+    await ctx.exhibitions.warm();
+  } catch (error) {
+    ctx.log.warn({ err: error }, 'exhibition warm-up failed; boards retry on the next pass');
+  }
   const run = options.scope === 'light' ? executeLightMaintenance : executeMaintenance;
   // PGlite integration tests have no concurrent serverless invocations and its
   // transaction wrapper is not re-entrant; production PostgreSQL uses the lock.

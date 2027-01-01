@@ -27,8 +27,27 @@ jobs:
         run: npm run typecheck
       - name: Unit tests
         run: npm run test:unit
+      # `node --test` prints one `not ok` block per failure. The runner's full log
+      # is not always reachable, so a red run also publishes the failing tests as
+      # annotations, which the API (and therefore a fixing agent) can read.
       - name: Integration tests
-        run: npm run test:integration
+        run: |
+          set -o pipefail
+          npm run test:integration 2>&1 | tee /tmp/integration.log
+      - name: Integration failure detail
+        if: failure()
+        run: |
+          if [ ! -s /tmp/integration.log ]; then
+            echo "::error::Integration tests failed without a log; rerun the job."
+            exit 0
+          fi
+          # Each failure block carries the test name and its first assertion
+          # message; seven lines of it is enough to identify the test.
+          awk '/^not ok /{block=1; left=7} block && left>0 { print "::error::" $0; left-- } /^\.\.\./ { block=0 }' \
+            /tmp/integration.log | head -40
+          if ! grep -q '^not ok ' /tmp/integration.log; then
+            echo "::error::Integration tests failed without a TAP failure line; see the job log."
+          fi
       - name: Interface tests
         run: npm run test:ui
       - name: Production build

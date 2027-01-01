@@ -18,6 +18,7 @@ import { CreateGameCard } from '../components/CreateGameCard';
 import { OpenChallenges } from '../components/OpenChallenges';
 import { LiveNowStrip } from '../components/LiveNowStrip';
 import { IncomingChallenges } from '../features/match/IncomingChallenges';
+import { ActiveGamesStrip } from '../components/ActiveGamesStrip';
 import { PlayerSearch } from '../features/match/PlayerSearch';
 import { useQuickMatch } from '../features/match/useQuickMatch';
 
@@ -119,7 +120,10 @@ function QuickMatch() {
 
   /** A tap on a control: join, or switch queues, never both at once. */
   const tap = async (key: string) => {
-    if (!user) { setGuestChoice(key); return; }
+    // A guest tap must move the selected control too: otherwise the big button
+    // keeps saying "Play 3+2 now" (the default) beside a bot link that was
+    // built from the tapped chip — two different controls on one card.
+    if (!user) { setGuestChoice(key); setTimeKey(key); return; }
     if (stake > 0) {
       // Staked play keeps its review step; the tap only chooses the control.
       setTimeKey(key);
@@ -370,7 +374,11 @@ export function PlayPage() {
             shows exactly that, and keeps the lobby and the dashboard identical. */}
         <LiveNowStrip bare heading="Watch live" testId="play-live" />
 
-        {/* Invitations sit above the queue: an unanswered invite expires in five
+        {/* Unfinished boards first: a game left on another tab is the one thing a
+          player must be able to find, and it used to be invisible. */}
+      <ActiveGamesStrip />
+
+      {/* Invitations sit above the queue: an unanswered invite expires in five
             minutes, and a player who came back to the lobby should see it first. */}
         <div id="invitations" className="lobby-invitations">
           <IncomingChallenges />

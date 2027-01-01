@@ -1,5 +1,6 @@
 import type { AppContext } from './context.js';
 import { drainAdminAlerts, notifyAdminEmail } from './admin-alerts.js';
+import type { GameEvents } from '../games/service.js';
 
 export type MaintenanceScope = 'full' | 'light';
 
@@ -7,6 +8,8 @@ export interface MaintenanceRun {
   skipped: boolean;
   timedOutGames: number;
   abandonedGames: number;
+  /** Ghost games settled because they were paused or idle for hours. */
+  staleGamesSettled: number;
   challengesExpired: number;
   ticketsExpired: number;
   cashItemsExpired: number;
@@ -29,7 +32,7 @@ export interface MaintenanceRun {
  * operations retain their own idempotency and ledger invariants.
  */
 const skippedRun = (): MaintenanceRun => ({
-  skipped: true, timedOutGames: 0, abandonedGames: 0, challengesExpired: 0,
+  skipped: true, timedOutGames: 0, abandonedGames: 0, staleGamesSettled: 0, challengesExpired: 0,
   ticketsExpired: 0, cashItemsExpired: 0, tournamentsFinished: 0, tournamentsCancelled: 0,
   settlements: null, payments: null, kyc: null, adminAlerts: null, archive: null,
   exhibitionsLow: [],
@@ -46,7 +49,7 @@ async function executeLightMaintenance(ctx: AppContext): Promise<MaintenanceRun>
   if (tournaments.finished.length || tournaments.cancelled.length) ctx.realtime?.emitTournamentsChanged?.();
   const adminAlerts = await drainAdminAlerts();
   return {
-    skipped: false, timedOutGames: 0, abandonedGames: 0, challengesExpired: 0,
+    skipped: false, timedOutGames: 0, abandonedGames: 0, staleGamesSettled: 0, challengesExpired: 0,
     ticketsExpired: 0, cashItemsExpired: 0,
     tournamentsFinished: tournaments.finished.length,
     tournamentsCancelled: tournaments.cancelled.length,
@@ -103,6 +106,13 @@ async function sweepExhibitionInventory(ctx: AppContext): Promise<string[]> {
 async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
     const timedOut = await ctx.games.checkTimeouts();
     const abandoned = await ctx.games.checkAbandonment();
+    // Ghost games: a paused board or one nobody touched for hours never settles
+    // on its own, and under the multi-game cap it is exactly what keeps a player
+    // out of the lobby forever. Run it in the same pass, before the response.
+    const stale: GameEvents = await ctx.games.settleStaleActive(40).catch((error) => {
+      ctx.log.warn({ err: (error as Error).message }, 'stale game settlement failed');
+      return { stateGameIds: [], notifications: [], terminal: null };
+    });
     const [challengesExpired, ticketsExpired, cashItemsExpired] = await Promise.all([
       ctx.competition.expireChallenges(),
       ctx.competition.cleanupTickets(),
@@ -135,6 +145,7 @@ async function executeMaintenance(ctx: AppContext): Promise<MaintenanceRun> {
       skipped: false,
       timedOutGames: timedOut.stateGameIds.length,
       abandonedGames: abandoned.stateGameIds.length,
+      staleGamesSettled: stale.stateGameIds.length,
       challengesExpired,
       ticketsExpired,
       cashItemsExpired: cashItemsExpired.expired,

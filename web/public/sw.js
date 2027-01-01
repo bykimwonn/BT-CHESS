@@ -3,7 +3,13 @@ const SHELL=['/offline.html','/manifest.webmanifest','/app-icon.svg','/favicon.s
 const BRAND_ASSET=/^\/(app-icon\.svg|favicon\.(svg|ico|png)|brand-mark\.png|apple-touch-icon\.png|icon-\d+(-maskable)?\.png|og-image\.png)$/;
 const SCRIPT_ASSET=/^\/assets\/.*\.js$/;
 const isUsableScript=response=>response?.ok&&/(java|ecma)script/i.test(response.headers.get('content-type')||'')&&!/text\/html/i.test(response.headers.get('content-type')||'');
-self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)).then(()=>self.skipWaiting())));
+// Deliberately no skipWaiting(): a new worker stays in "waiting" and only takes
+// over on the next normal navigation (every tab closed). Nothing here may call
+// location.reload() on controllerchange or tab resume — swapping the controller
+// mid-game is how a player returning from another app used to lose their board.
+// Documents are never cached and hashed JS is network-first, so the waiting
+// worker cannot pin the app to stale code in the meantime.
+self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL))));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('unichess-shell-')&&key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',event=>{
   const request=event.request;

@@ -62,9 +62,8 @@ export function createHttpApp(ctx: AppContext, log: AppLogger, options: { serveW
   app.use('/api/auth/kyc/webhook', express.text({ type: '*/*', limit: '256kb' }));
   app.use(express.json({ limit: '256kb' }));
   // Google Identity Services posts its credential to the redirect endpoint as a
-  // normal HTML form (the one thing every embedded browser can do), so that one
-  // `/api/auth/google/redirect` is the one route that takes a form body; it
-  // attaches its own urlencoded parser so the host does not need to know.
+  // normal HTML form (the one thing every embedded browser can do). That route
+  // attaches its own urlencoded parser, so the host does not need to know.
   app.use('/api', createApiRouter(ctx));
   app.use('/api', (_req, res) => res.status(404).json({ error: { code: 'not_found', message: 'API endpoint not found' } }));
 
@@ -73,8 +72,18 @@ export function createHttpApp(ctx: AppContext, log: AppLogger, options: { serveW
     if (fs.existsSync(path.join(webRoot, 'index.html'))) {
       app.use(express.static(webRoot, { index: false, maxAge: env.isProduction ? '1h' : 0, setHeaders: (res, filePath) => {
         if (filePath.endsWith('.wasm')) res.setHeader('Content-Type', 'application/wasm');
+        // Vite emits content-hashed filenames under /assets/, and a new deploy
+        // gets new names — so those may be cached forever. index.html and sw.js
+        // are revalidated instead (see the catch-all below and Cache-Control on
+        // the static maxAge), which is what makes a deploy actually visible.
+        if (env.isProduction && filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
       } }));
-      app.get('*', (_req, res) => res.sendFile(path.join(webRoot, 'index.html')));
+      app.get('*', (_req, res) => {
+        res.setHeader('Cache-Control', 'no-cache');
+        res.sendFile(path.join(webRoot, 'index.html'));
+      });
     } else {
       app.get('/', (_req, res) => res.type('text/plain').send(
         'UniChess API is running. Build the React client with `npm run build:web` or run `npm run dev`.'));

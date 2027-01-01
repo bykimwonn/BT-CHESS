@@ -15,6 +15,12 @@ export const QUICK_MATCH_STALE_MS = 30_000;
 export const QUICK_MATCH_POLL_MS = 2_000;
 /** After this long in the queue, the bot offer appears. The player is never moved automatically. */
 export const QUICK_MATCH_BOT_AFTER_MS = 12_000;
+/**
+ * How many unfinished games one player may have open at once. A single forgotten
+ * game used to blocked both Quick Match and Direct Challenges with no way to find
+ * it; eight concurrent boards is generous while keeping a lobby sane.
+ */
+export const MAX_ACTIVE_GAMES = 8;
 /** Direct challenges are short-lived on purpose: they exist to start a game now. */
 export const DIRECT_CHALLENGE_TTL_MS = 5 * 60_000;
 /** Open challenges keep their older, longer life. */

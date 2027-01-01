@@ -634,6 +634,12 @@ export function createApiRouter(ctx: AppContext): Router {
   // ----------------------------------------------------------- public chess
   // `/games/history` must be registered before the `/games/:id` parameter route,
   // otherwise "history" is parsed as a game UUID and rejected as a 400.
+  // The lobby's "Your active games" strip, and the live-game menu. Public read,
+  // private data: a signed-out visitor simply gets nothing.
+  router.get('/games/active', protectedRoute, wrap(async (req, res) => {
+    res.setHeader('cache-control', 'no-store');
+    res.json({ items: await ctx.games.listActiveGames(user(req).id) });
+  }));
   router.get('/games/history', protectedRoute, wrap(async (req, res) => {
     res.json({ items: await ctx.games.listGames(user(req).id, {
       limit: intParam(req.query.limit, 25, 100), offset: intParam(req.query.offset, 0, 10_000),
@@ -660,6 +666,10 @@ export function createApiRouter(ctx: AppContext): Router {
     const userId = user(req).id;
     await ctx.games.recordPresence(gameId, userId);
     await ctx.games.checkAbandonment();
+    // One player's heartbeats settle this one game's clock; a ghost game that no
+    // heartbeat can reach (frozen instance, abandoned tab) is swept here too, so
+    // a board that can never resume stops counting against the player's cap.
+    await ctx.games.settleStaleActive(25).catch(() => undefined);
     res.json({ ok: true });
   }));
   router.get('/games/:id/chat', authMiddleware, wrap(async (req, res) => {

@@ -14,7 +14,6 @@ import { LearnPage } from '../pages/LearnPage';
 import { LeaderboardPage } from '../pages/LeaderboardPage';
 import { ProfilePage } from '../pages/ProfilePage';
 import { HistoryPage } from '../pages/HistoryPage';
-import { SettingsPage } from '../pages/SettingsPage';
 import { HelpPage } from '../pages/HelpPage';
 import { LegalPage } from '../pages/LegalPage';
 import { AboutPage } from '../pages/AboutPage';
@@ -23,8 +22,7 @@ import { NotFoundPage } from '../pages/NotFoundPage';
 import { AppLoading } from '../components/AppLoading';
 import { ChooseUsernamePage } from '../pages/ChooseUsernamePage';
 import { BotsPage } from '../pages/BotsPage';
-import { BotGamePage } from '../pages/BotGamePage';
-import { ExhibitionsPage } from '../pages/ExhibitionsPage';
+
 import { useAuth } from './AuthProvider';
 
 /**
@@ -54,6 +52,14 @@ const BoardsPage = lazy(() => import('../pages/BoardsPage').then((module) => ({ 
 const WalletPage = lazy(() => import('../pages/WalletPage').then((module) => ({ default: module.WalletPage })));
 const AdminPage = lazy(() => import('../pages/AdminPage').then((module) => ({ default: module.AdminPage })));
 const AgentPage = lazy(() => import('../pages/AgentPage').then((module) => ({ default: module.AgentPage })));
+// The bot board pulls in the engine hook and the book lookup; exhibitions and
+// settings are screens a first visit rarely needs. None of them may tax the
+// landing → lobby path on a slow connection.
+// (bot.ts in features/engine only creates a Worker when a bot/analysis board
+// mounts, so Stockfish WASM still downloads strictly on those routes.)
+const BotGamePage = lazy(() => import('../pages/BotGamePage').then((module) => ({ default: module.BotGamePage })));
+const ExhibitionsPage = lazy(() => import('../pages/ExhibitionsPage').then((module) => ({ default: module.ExhibitionsPage })));
+const SettingsPage = lazy(() => import('../pages/SettingsPage').then((module) => ({ default: module.SettingsPage })));
 
 /**
  * `/profile` with no name is the link every page used to build. Rather than a

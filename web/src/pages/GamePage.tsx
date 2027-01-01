@@ -8,8 +8,9 @@ import { usePreferences } from '../app/ThemeProvider';
 import { useToast } from '../app/ToastProvider';
 import {
   capturedPieces, formatCents,
-  type ChallengeView, type GameResult, type Termination, type TimeControl,
+  type ActiveGameView, type ChallengeView, type GameResult, type Termination, type TimeControl,
 } from '@shared/contracts';
+import { useQuery } from '@tanstack/react-query';
 import { ChessBoard } from '../features/chess/ChessBoard';
 import { PlayerBar } from '../features/chess/PlayerBar';
 import { MoveList } from '../features/chess/MoveList';
@@ -84,6 +85,47 @@ function outcomeHeadline(result: GameResult | null, termination: Termination | n
     case 'administrator': return won ? 'Win by decision' : 'Loss by decision';
     default: return won ? 'You won!' : 'You lost';
   }
+}
+
+/**
+ * Live-game menu: every other unfinished board, one tap away.
+ *
+ * `/game/:id` is deliberately outside the lobby layout, so the lobby strip has
+ * no home here. This popover is the same list, opened from the board; switching
+ * is an ordinary navigation, never a reload.
+ */
+export function ActiveGamesMenu({ currentGameId }: { currentGameId: string }) {
+  const [open, setOpen] = useState(false);
+  const { data } = useQuery({
+    queryKey: ['active-games'],
+    queryFn: () => api<{ items: ActiveGameView[] }>('/games/active'),
+    staleTime: 2_000,
+    refetchInterval: 4_000,
+    refetchOnWindowFocus: false,
+  });
+  const items = data?.items ?? [];
+  if (items.length < 2) return null;
+  return (
+    <div className="notification-menu">
+      <button className="btn btn-sm btn-ghost" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <Icon name="board" size={15} /> Games ({items.length})
+      </button>
+      {open && (
+        <div className="notification-popover" role="menu" aria-label="Your active games">
+          {items.map((game) => (
+            <Link key={game.gameId} className="nav-link" to={`/game/${game.gameId}`} role="menuitem" onClick={() => setOpen(false)}>
+              <Icon name="board" size={15} />
+              <span style={{ flex: 1 }}>
+                {game.opponent.username} · {game.label}
+                <span className="tiny muted">{game.gameId === currentGameId ? ' (this game)' : game.yourTurn ? ' · your turn' : ''}</span>
+              </span>
+              {game.gameId !== currentGameId && <Icon name="arrowRight" size={14} />}
+            </Link>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function PostGameAnalysis({ gameId }: { gameId: string }) {
@@ -515,6 +557,9 @@ export function GamePage() {
 
         <div className="play-side">
           <div className="play-top play-status-row">
+            {/* Switching between the games you have in progress (up to eight) is
+                a game-screen affordance, so it stays in the game's own column. */}
+            <ActiveGamesMenu currentGameId={s.id} />
             {s.competition && s.competition.stakeCents > 0 && (
               <span className="stake-badge" title={`${s.mode === 'real' ? 'Real money' : 'Test credits'} · fee ${(s.competition.feeBps / 100).toFixed(1)}%`}>
                 <Icon name="trophy" size={14} />

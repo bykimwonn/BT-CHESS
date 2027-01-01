@@ -85,6 +85,16 @@ export function useStockfish() {
   const [engineName, setEngineName] = useState<string>('');
   const [result, setResult] = useState<BrowserEngineResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * Set as soon as `uci` produced any output at all. The handshake has to be
+   * split this way because a loaded engine can take a while to answer `isready`
+   * (it allocates the hash table and, on a phone, loads the NNUE). Answering
+   * `isready` late was indistinguishable from a dead worker, so a working engine
+   * was reported as "Unavailable" and a bot turn froze.
+   */
+  const engineAliveRef = useRef(false);
+  /** A request is running, so a "did the worker ever answer" timer must not fire. */
+  const workingRef = useRef(false);
 
   const boot = useCallback((attemptNumber: number) => {
     if (workerRef.current) return;
@@ -101,6 +111,16 @@ export function useStockfish() {
         // attempt competes with it for memory on a phone.
         try { worker.terminate(); } catch { /* already gone */ }
         workerRef.current = null;
+        // `uci` answered (the engine script is alive and the WASM loaded) but the
+        // `isready` reply never came: that is a slow hash/NNUE init, not a broken
+        // worker. Say so and leave the worker alive for the next question.
+        if (engineAliveRef.current) {
+          const message = 'Stockfish is still starting up. Tap Retry in a few seconds if it stays slow.';
+          setError(message);
+          setStatus('error');
+          reject(new Error(message));
+          return;
+        }
         const message = 'Stockfish did not finish loading in time. This is usually a slow connection — tap Retry, or use server analysis.';
         setError(message);
         setStatus('error');
@@ -124,6 +144,8 @@ export function useStockfish() {
       };
       worker.onmessage = (event: MessageEvent<string>) => {
         const line = String(event.data);
+        // Any output at all means the worker script parsed and the engine ran.
+        engineAliveRef.current = true;
         if (line.startsWith('id name ')) setEngineName(line.slice(8));
         const req = requestRef.current;
         if (req) {
@@ -155,6 +177,7 @@ export function useStockfish() {
               engine: req.engine,
             };
             requestRef.current = null;
+            workingRef.current = false;
             setResult(payload);
             setStatus((s) => s === 'error' ? s : 'ready');
             req.resolve(payload);
@@ -200,6 +223,14 @@ export function useStockfish() {
 
   /** Re-create the worker from scratch after a failed handshake. */
   const retry = useCallback(() => {
+    // Tear the old instance down before the retry boots: two live WASM engines
+    // on one phone is how a working engine turned into an "Unavailable" one.
+    const previous = workerRef.current;
+    workerRef.current = null;
+    readyRef.current = null;
+    engineAliveRef.current = false;
+    try { previous?.postMessage('quit'); } catch { /* already gone */ }
+    previous?.terminate();
     setError(null);
     setStatus('loading');
     setRetryCount((count) => count + 1);
@@ -207,16 +238,26 @@ export function useStockfish() {
 
   const analyse = useCallback(async (input: AnalyseInput): Promise<BrowserEngineResult> => {
     const worker = workerRef.current;
-    if (!worker || !readyRef.current) throw new Error('Stockfish is not available');
-    await readyRef.current;
+    if (!worker) throw new Error('Stockfish is not available');
+    if (readyRef.current) {
+      await readyRef.current;
+    } else if (!engineAliveRef.current) {
+      // No handshake in progress and no worker output yet: boot now rather than
+      // throwing, which used to surface as a permanently "Waiting" bot board.
+      boot(0);
+      if (!readyRef.current) throw new Error('Stockfish is not available');
+      await readyRef.current;
+    }
     if (requestRef.current) worker.postMessage('stop');
     const id = Date.now();
     setStatus('analysing');
     setError(null);
     return new Promise<BrowserEngineResult>((resolve, reject) => {
+      workingRef.current = true;
       const timer = window.setTimeout(() => {
         worker.postMessage('stop');
         const req = requestRef.current;
+        workingRef.current = false;
         if (req && req.id === id) {
           requestRef.current = null;
           setStatus('ready');

@@ -36,11 +36,29 @@ const FAILURE_MEMORY_MS = 20_000;
 
 const samples: number[] = [];
 let failedAt: number | null = null;
+/**
+ * When a request last came back. `navigator.onLine` is a guess made by the
+ * browser about a network interface, and it is wrong often enough to matter: a
+ * laptop behind a captive portal, a phone that has signal but no route, and —
+ * the case this build was fixing — an embedded browser that reports `false` while
+ * happily talking to the server. A response that actually arrived is evidence;
+ * `onLine` is a rumour. The rumour only colours the indicator when it agrees with
+ * what we are seeing (nothing coming back).
+ */
+let lastSuccessAt: number | null = null;
+/** How recently a success keeps the indicator out of the offline state. */
+const SUCCESS_PROOF_MS = 60_000;
 let version = 0;
 const listeners = new Set<() => void>();
 
 function browserOffline(): boolean {
   return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+/** True only when the browser says so *and* nothing has come back recently. */
+function confidentOffline(): boolean {
+  if (!browserOffline()) return false;
+  return lastSuccessAt === null || Date.now() - lastSuccessAt > SUCCESS_PROOF_MS;
 }
 
 function median(values: number[]): number | null {
@@ -51,7 +69,7 @@ function median(values: number[]): number | null {
 }
 
 function state(): ConnectionState {
-  const offline = browserOffline();
+  const offline = confidentOffline();
   const latencyMs = median(samples);
   const recentlyFailed = failedAt !== null && Date.now() - failedAt < FAILURE_MEMORY_MS;
   let quality: ConnectionQuality;
@@ -96,6 +114,8 @@ function emit(): void {
 /** Report a successful round trip, in milliseconds. Ignored when nonsensical. */
 export function recordLatency(ms: number): void {
   if (!Number.isFinite(ms) || ms < 0 || ms > 120_000) return;
+  // A reply arrived, whatever the browser's `onLine` flag believes.
+  lastSuccessAt = Date.now();
   samples.push(Math.round(ms));
   if (samples.length > SAMPLE_LIMIT) samples.shift();
   failedAt = null;
@@ -134,6 +154,7 @@ export function subscribeConnection(listener: () => void): () => void {
 export function resetConnection(): void {
   samples.length = 0;
   failedAt = null;
+  lastSuccessAt = null;
   emit();
 }
 

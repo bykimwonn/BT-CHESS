@@ -1,0 +1,337 @@
+/*
+ * The lobby dashboard.
+ *
+ * Everything here is scoped to `.play-page`, so the same components keep their
+ * looser card look on the landing page. The mobile column is the default — one
+ * thing per row, in the order a phone actually needs them — and the two-column
+ * grid only exists from 900px up.
+ *
+ * Palette is fixed Deep Emerald & Gold: #081512 page, #10241F surfaces, #1E3A33
+ * borders, #D4AF37 accents. Nothing on this screen introduces a new colour.
+ */
+
+.play-page { padding-bottom: 2.5rem; }
+
+.play-layout.dash-layout {
+  display: grid;
+  gap: .7rem;
+  align-items: start;
+  margin-top: .85rem;
+}
+.play-layout.dash-layout > * { min-width: 0; }
+
+/* --------------------------------------------------------------- 1. hero */
+/* Greeting and the two numbers that matter. Not a hero banner: no gradient
+   wash, no marketing sentence, and it never takes more than one line of height
+   plus the pills. */
+.play-page .dash-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem;
+  flex-wrap: wrap;
+  padding: .1rem .1rem .25rem;
+}
+.play-page .dash-hello { display: grid; gap: .1rem; min-width: 0; }
+.play-page .dash-greeting {
+  margin: 0;
+  font-size: clamp(1.15rem, 4.6vw, 1.5rem);
+  font-weight: 820;
+  letter-spacing: var(--tracking-display);
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.play-page .dash-pills { display: flex; align-items: center; gap: .35rem; flex-wrap: wrap; }
+.play-page .dash-pills .pill {
+  padding: .28rem .58rem;
+  font-size: .78rem;
+  background: var(--surface);
+  border-color: var(--hairline);
+}
+.play-page .dash-pills .pill.gold {
+  border-color: color-mix(in srgb, var(--gold) 52%, var(--hairline));
+  background: color-mix(in srgb, var(--gold) 12%, var(--surface));
+}
+.play-page .dash-pills .pill strong { font-weight: 820; }
+.play-page .dash-pills .pill .tiny { text-transform: uppercase; letter-spacing: .07em; font-size: .6rem; }
+
+/* -------------------------------------------------- 2. unfinished boards */
+.play-page .dash-active:empty { display: none; }
+
+/* ------------------------------------------------------- 3. quick match */
+.play-page .dash-quick { padding: .85rem; display: grid; gap: .7rem; }
+.play-page .qm-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem .75rem; }
+.play-page .qm-title { display: grid; gap: .15rem; min-width: 0; }
+.play-page .qm-title .card-title { margin: 0; font-size: 1.02rem; }
+.play-page .qm-hint { margin: 0; }
+
+/* Free | Money. The active side is a solid pill; on Money it is champagne gold
+   with ink text, which is the one place on this screen that shouts, and it
+   should: it is the difference between a free game and a staked one. */
+.play-page .qm-mode {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-2);
+  flex: 0 0 auto;
+}
+.play-page .qm-mode button {
+  border: 0;
+  background: transparent;
+  color: var(--text-soft);
+  font: inherit;
+  font-size: .8rem;
+  font-weight: 760;
+  padding: .28rem .78rem;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease;
+}
+.play-page .qm-mode button[aria-pressed='true'] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-soft); }
+.play-page .qm-mode button:nth-child(2)[aria-pressed='true'] {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--gold) 92%, #fff), var(--gold));
+  color: #14100a;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .35) inset, 0 2px 8px color-mix(in srgb, var(--gold) 30%, transparent);
+}
+
+/* The stake row: four chips, then a typed amount. */
+.play-page .qm-stakes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .4rem; }
+.play-page .qm-stakes .stake-option {
+  padding: .45rem .2rem;
+  font-weight: 780;
+  font-variant-numeric: tabular-nums;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-2);
+  color: var(--text-soft);
+}
+.play-page .qm-stakes .stake-option[aria-pressed='true'] {
+  border-color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 18%, var(--surface-2));
+  color: var(--text);
+}
+.play-page .qm-custom { grid-column: 1 / -1; position: relative; display: block; }
+.play-page .qm-custom .input { width: 100%; padding-left: 1.5rem; }
+.play-page .qm-custom-prefix {
+  position: absolute; left: .6rem; top: 50%; transform: translateY(-50%);
+  color: var(--text-muted); font-weight: 700; pointer-events: none;
+}
+.play-page .qm-money-note { margin: 0; }
+.play-page .qm-error-text { margin: 0; color: var(--danger-text); }
+
+/* The 2×2 grid: the four things a tap can start. */
+.play-page .qm-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.play-page .qm-tile {
+  position: relative;
+  display: grid;
+  gap: .05rem;
+  text-align: left;
+  padding: .55rem .7rem;
+  min-height: 56px;
+  border-radius: 13px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color .14s ease, background .14s ease, transform .1s ease;
+}
+.play-page .qm-tile:hover { border-color: color-mix(in srgb, var(--gold) 60%, var(--hairline)); transform: translateY(-1px); }
+.play-page .qm-tile[data-active='true'] {
+  border-color: color-mix(in srgb, var(--gold) 70%, var(--hairline));
+  background: color-mix(in srgb, var(--gold) 12%, var(--surface-2));
+}
+.play-page .qm-tile:disabled { opacity: .55; cursor: default; transform: none; }
+.play-page .qm-tile-time { font-size: 1.02rem; font-weight: 820; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.play-page .qm-tile-cat { font-size: .64rem; font-weight: 750; letter-spacing: .1em; text-transform: uppercase; color: var(--text-muted); }
+.play-page .qm-tile-spinner { position: absolute; top: .5rem; right: .5rem; }
+
+/* Terms in three numbers, with the full disclosure one tap away. */
+.play-page .qm-terms { display: grid; gap: .45rem; padding: .55rem .6rem; border-radius: 12px; border: 1px solid var(--hairline); background: var(--surface-2); }
+.play-page .qm-terms-head { display: flex; align-items: center; gap: .5rem .8rem; flex-wrap: wrap; font-size: .8rem; color: var(--text-soft); }
+.play-page .qm-terms-head strong { color: var(--text); font-weight: 800; font-variant-numeric: tabular-nums; }
+.play-page .qm-terms-head .pill { margin-left: auto; }
+.play-page .qm-terms-more summary { cursor: pointer; font-size: .78rem; font-weight: 700; color: var(--text-soft); }
+.play-page .qm-terms-more summary:hover { color: var(--text); }
+.play-page .qm-terms-more .quote-box { margin-top: .5rem; }
+.play-page .qm-accept { font-size: .78rem; }
+.play-page .qm-accept input { accent-color: var(--gold); }
+.play-page .qm-hash { font-size: .72rem; color: var(--text-muted); }
+
+/* Search state: the elapsed clock is the promise that the queue is alive. */
+.play-page .qm-searching {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .5rem .65rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--hairline));
+  background: color-mix(in srgb, var(--gold) 9%, var(--surface-2));
+}
+.play-page .qm-searching-copy { display: grid; gap: .1rem; min-width: 0; }
+.play-page .qm-searching-copy strong { font-size: .86rem; font-weight: 780; }
+.play-page .qm-searching .btn { margin-left: auto; flex: 0 0 auto; }
+.play-page .qm-elapsed {
+  font-size: .95rem;
+  font-weight: 820;
+  font-variant-numeric: tabular-nums;
+  padding: .1rem .45rem;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  min-width: 54px;
+  text-align: center;
+}
+.play-page .qm-bot-offer { display: grid; }
+.play-page .qm-bot-offer .btn { justify-self: start; }
+.play-page .qm-confirm { width: 100%; }
+.play-page .qm-error {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  flex-wrap: wrap;
+  padding: .5rem .6rem;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--hairline));
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface-2));
+  font-size: .82rem;
+}
+.play-page .qm-error .btn { margin-left: auto; }
+
+/* ------------------------------------------------------ 4. three doors */
+.play-page .dash-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .45rem; }
+.play-page .dash-action {
+  display: grid;
+  justify-items: center;
+  gap: .3rem;
+  padding: .6rem .35rem;
+  border-radius: 13px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: .78rem;
+  font-weight: 760;
+  cursor: pointer;
+  text-align: center;
+  transition: border-color .14s ease, transform .1s ease;
+}
+.play-page .dash-action:hover { border-color: color-mix(in srgb, var(--gold) 55%, var(--hairline)); text-decoration: none; transform: translateY(-1px); }
+.play-page .dash-action svg { color: var(--gold); }
+
+/* ------------------------------------------------------- 5. watch live */
+.play-page .dash-live { display: grid; gap: .5rem; }
+/* `app.css` turns `.section-head` into a column on a phone; a one-line heading
+   has to say "row" itself or it inherits that and stacks. */
+.play-page .section-head-one-line {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: .45rem;
+  flex-wrap: nowrap;
+  margin-bottom: 0;
+  min-width: 0;
+}
+.play-page .section-head-one-line h2 { margin: 0; font-size: 1rem; white-space: nowrap; }
+.play-page .section-head-link {
+  margin-left: auto;
+  font-size: .78rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.play-page .watch-grid, .exhibitions .watch-grid { display: grid; gap: .5rem; }
+.play-page .watch-grid.many { grid-template-columns: minmax(0, 1fr); }
+
+/* The horizontal live card: a board you can read at 108px, then the match. */
+.exhibition-strip {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: .65rem;
+  align-items: center;
+  padding: .55rem;
+  border-radius: 16px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+  box-shadow: var(--shadow-soft);
+  transition: border-color .14s ease;
+}
+.exhibition-strip:hover { border-color: color-mix(in srgb, var(--gold) 55%, var(--hairline)); text-decoration: none; }
+.exhibition-strip .exhibition-board,
+.exhibition-strip .board-shell { width: 100%; max-width: 104px; }
+.exhibition-strip-body { display: grid; gap: .3rem; min-width: 0; }
+.exhibition-strip-head { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; min-width: 0; }
+.exhibition-strip-label { font-size: .68rem; font-weight: 750; letter-spacing: .04em; text-transform: uppercase; color: var(--text-muted); }
+.exhibition-strip .exhibition-names { gap: .35rem; }
+.exhibition-strip .exhibition-name { font-size: .78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exhibition-strip .clock { font-size: .76rem; padding: .06rem .35rem; min-width: 52px; }
+.exhibition-strip .exhibition-moves { min-height: 0; font-size: .72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ------------------------------------------------------- 6/7. feeds */
+.play-page .dash-invites:empty { display: none; }
+
+/* --------------------------------------------------- create + how cards */
+.play-page .dash-create .create-toggle { margin-bottom: .5rem; }
+.play-page .dash-create .is-collapsed { display: none; }
+.play-page .dash-how .card { height: 100%; }
+
+/* ------------------------------------------------------------- desktop */
+@media (min-width: 900px) {
+  .play-layout.dash-layout {
+    /* Quick match is the left column's first job; live and the create form stay
+       on the right, where a laptop has room for them without scrolling. */
+    grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr);
+    /* Each row is deliberately short on the left. Grid rows are as tall as their
+       tallest cell, so a create form sharing a row with an empty feed is fine,
+       while a create form *below* a feed that is 500px tall would start off
+       screen — which is what the first cut of this grid did. */
+    grid-template-areas:
+      "hero    hero"
+      "active  active"
+      "invites invites"
+      "quick   live"
+      "actions live"
+      "create  open"
+      "how     open";
+    gap: 1rem;
+  }
+  .play-page .dash-hero { grid-area: hero; }
+  .play-page .dash-active { grid-area: active; }
+  .play-page .dash-quick { grid-area: quick; }
+  .play-page .dash-actions { grid-area: actions; }
+  .play-page .dash-live { grid-area: live; align-content: start; }
+  .play-page .dash-invites { grid-area: invites; }
+  .play-page .dash-open { grid-area: open; }
+  .play-page .dash-create { grid-area: create; }
+  .play-page .dash-how { grid-area: how; }
+
+  .play-page .dash-quick { padding: 1rem; }
+  .play-page .qm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .exhibition-strip { grid-template-columns: 148px minmax(0, 1fr); }
+  .exhibition-strip .exhibition-board,
+  .exhibition-strip .board-shell { max-width: 148px; }
+  .play-page .dash-greeting { font-size: 1.55rem; }
+}
+
+/* A short phone still needs the quick-match tiles above the fold, so the hero
+   gives up its eyebrow and the actions row loses a little padding. */
+@media (max-width: 420px) {
+  .play-page .dash-hero .eyebrow { display: none; }
+  .play-page .qm-tile { min-height: 52px; padding: .5rem .6rem; }
+  .play-page .qm-tile-time { font-size: .96rem; }
+}
+
+/* The player's own board: flip and keyboard mode sit under the board, below the
+   "You" row, never between the two. */
+.bot-controls {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  flex-wrap: wrap;
+  margin-top: .5rem;
+}
+.bot-controls .btn { font-size: .8rem; }
+.bot-controls-hint { margin-left: auto; }

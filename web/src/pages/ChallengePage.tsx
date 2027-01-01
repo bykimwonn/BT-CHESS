@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { formatCents, type ChallengeView } from '@shared/contracts';
@@ -10,15 +10,33 @@ import { QuoteDisclosure, type CompetitionQuote } from '../components/Competitio
 import { PotBreakdown } from '../components/PotBreakdown';
 import { Icon } from '../components/Icon';
 
+/**
+ * A share link gets pasted into a sentence, and the sentence's full stop comes
+ * with it: `/c/AbC123.` used to answer "Invite not found" for a link that was
+ * perfectly good. No token or id ends in punctuation, so it is stripped before the
+ * lookup — and the address bar is rewritten so a refresh, a re-share or the
+ * sign-in return trip all point at the clean URL.
+ */
+function cleanCode(raw: string): string {
+  return raw.trim().replace(/[.,;:!?)\]}>'"”’]+$/, '').replace(/\/+$/, '');
+}
+
 export function ChallengePage() {
   const params = useParams();
   // `/c/<token>` is the short share form; both routes land on this page.
-  const idOrToken = params.idOrToken ?? params.code ?? '';
+  const rawCode = params.idOrToken ?? params.code ?? '';
+  const idOrToken = cleanCode(rawCode);
   const isToken = idOrToken.length > 30;
   const location = useLocation();
+
   const { user } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
+  // Keep what is shown, copied and bookmarked equal to what was looked up.
+  useEffect(() => {
+    if (!rawCode || rawCode === idOrToken) return;
+    navigate(location.pathname.replace(encodeURIComponent(rawCode), idOrToken), { replace: true });
+  }, [rawCode, idOrToken, location.pathname, navigate]);
   const [accepted, setAccepted] = useState(false);
   const [busy, setBusy] = useState(false);
 

@@ -341,6 +341,83 @@ async function run() {
       !/\$9\.50/.test(playCopy) && !/Play for Stakes/.test(playCopy) && !/Open the pot calculator/.test(playCopy)
       && !/Paid competitions are disabled/.test(playCopy),
       { head: playCopy.slice(0, 600) });
+    // The phone order the rebuild is about: the thing that starts a game comes
+    // before the thing you can only watch.
+    const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    try {
+      // The phone is a fresh context: copy the signed-in cookies across so the
+      // lobby renders for the same player.
+      await phone.addCookies(await pageA.context().cookies());
+      const phonePage = await phone.newPage();
+      await phonePage.goto(`${base}/play`, { waitUntil: 'domcontentloaded' });
+      await phonePage.getByTestId('quick-match').waitFor({ timeout: 20_000 });
+      const order = await phonePage.evaluate(() => {
+        const box = (selector) => {
+          const node = document.querySelector(selector);
+          if (!node) return null;
+          const rect = node.getBoundingClientRect();
+          return { top: Math.round(rect.top + window.scrollY), height: Math.round(rect.height) };
+        };
+        const grid = document.querySelector('.qm-grid');
+        return {
+          quick: box('.dash-quick'), actions: box('.dash-actions'), live: box('.dash-live'),
+          open: box('.dash-open'), viewport: window.innerHeight,
+          tiles: grid ? [...grid.querySelectorAll('.qm-tile')].map((tile) => tile.getAttribute('data-active') === 'true') : [],
+          tileCount: grid ? grid.querySelectorAll('.qm-tile').length : 0,
+          headLines: (() => {
+            const head = document.querySelector('.dash-live .section-head');
+            return head ? Math.round(head.getBoundingClientRect().height) : null;
+          })(),
+          coordinates: document.querySelectorAll('.dash-live .board-coords').length,
+        };
+      });
+      check('/play at 390px puts quick match above the live strip and both above the fold',
+        Boolean(order.quick && order.live && order.actions)
+        && order.quick.top < order.actions.top && order.actions.top < order.live.top
+        && order.live.top < order.viewport,
+        order);
+      check('quick match is a 2×2 grid of four time controls', order.tileCount === 4, order);
+      check('the watch-live heading is a single line on a phone', order.headLines !== null && order.headLines <= 30, order);
+      check('the mini exhibition board carries no coordinates to overlap its pieces', order.coordinates === 0, order);
+
+      // The board has to be a board, not a picture: the ply counter moves.
+      const plyNow = async () => phonePage.evaluate(() => {
+        const board = document.querySelector('.exhibition-board');
+        return `${board?.getAttribute('data-game')}/${board?.getAttribute('data-ply')}`;
+      });
+      let plyBefore = await plyNow();
+      let plyAfter = plyBefore;
+      for (let tick = 0; tick < 8 && plyAfter === plyBefore; tick += 1) {
+        await phonePage.waitForTimeout(2_500);
+        plyAfter = await plyNow();
+      }
+      check('the lobby exhibition board plays real moves from the server timeline', plyBefore !== plyAfter, { plyBefore, plyAfter });
+
+      // Free is the default. This server runs with money play switched off, so the
+      // Money side of the switch must explain that instead of opening a staked
+      // queue that the server would refuse anyway.
+      const panel = phonePage.getByTestId('quick-match');
+      const freeState = await phonePage.evaluate(() => ({
+        pressed: document.querySelector('.qm-mode button:first-child')?.getAttribute('aria-pressed'),
+        chips: document.querySelectorAll('.qm-stakes .stake-option').length,
+        tiles: document.querySelectorAll('.qm-grid .qm-tile').length,
+      }));
+      check('the lobby opens on Free, with no money on screen', freeState.pressed === 'true' && freeState.chips === 0 && freeState.tiles === 4, freeState);
+      await panel.getByRole('button', { name: /^Money/ }).click();
+      await phonePage.waitForTimeout(500);
+      const moneyState = await phonePage.evaluate(() => ({
+        moneyPressed: document.querySelector('.qm-mode button:nth-child(2)')?.getAttribute('aria-pressed'),
+        chips: document.querySelectorAll('.qm-stakes .stake-option').length,
+        copy: document.body.innerText,
+      }));
+      check('with money play closed, Money says so and reveals no stakes',
+        moneyState.moneyPressed !== 'true' && moneyState.chips === 0
+        && /Money play is closed on this server/i.test(moneyState.copy),
+        { moneyPressed: moneyState.moneyPressed, chips: moneyState.chips });
+    } finally {
+      await phone.close();
+    }
+
     const providerStatus = await pageA.evaluate(async () => (await fetch('/api/status')).json());
     check('real-money play stays refused by the server, not by the button', providerStatus.realMoneyEnabled === false);
     check('free chess is independent of configured payment providers',
@@ -804,10 +881,23 @@ async function run() {
       await page.goto(`${base}/play`, { waitUntil: 'domcontentloaded' });
       await page.getByTestId('quick-match').waitFor({ timeout: 15_000 });
     }
-    const control = (page, label) => page.getByTestId('quick-match').getByRole('button', { name: label, exact: true });
+    // A tile's accessible name is "5+0 blitz": the number and the category, so a
+    // screen reader hears what the tile is. Match on the number, not the whole name.
+    const control = (page, label) => page.getByTestId('quick-match')
+      .getByRole('button', { name: new RegExp(`^${label.replace('+', '\\+')}\\b`) });
     await control(pageA, '5+0').click();
     const searching = pageA.getByTestId('quick-match-searching');
     await searching.waitFor({ timeout: 20_000 });
+    // The tap answers before the server does ("Starting 5+0…"), then the queue
+    // state takes over. Both are asserted, because a tap that looks asleep for
+    // 400ms is the thing that gets tapped twice.
+    const optimisticText = await searching.innerText();
+    check('the tap acknowledges itself before the queue answers',
+      /Starting 5\+0…|Looking for an opponent \(5\+0\)/.test(optimisticText), optimisticText);
+    await pageA.waitForFunction(
+      () => /Looking for an opponent \(5\+0\)/.test(document.querySelector('[data-testid="quick-match-searching"]')?.textContent ?? ''),
+      null, { timeout: 20_000 },
+    );
     const searchingText = await searching.innerText();
     check('one tap on 5+0 starts the queue and shows the time control it is queued for',
       /Looking for an opponent \(5\+0\)/.test(searchingText), searchingText);

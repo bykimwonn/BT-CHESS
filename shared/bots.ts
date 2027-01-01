@@ -91,12 +91,17 @@ const bot = (
  * a bot never plays differently from its level for story reasons.
  */
 export const BOTS: readonly BotProfile[] = [
-  bot(1, 'Pip', '🐣', 'Just learning the pieces. Pip moves slowly and gives you chances to win material.', 'Beginner', { depth: 1, nodes: 300, multipv: 6, skillLevel: 0 }, 0.05, 0.55),
-  bot(2, 'Nala', '🐨', 'Knows how the pieces move and likes to grab anything left hanging.', 'Beginner', { depth: 2, nodes: 600, multipv: 6, skillLevel: 0 }, 0.08, 0.45),
-  bot(3, 'Tumelo', '🦊', 'Plays quickly and often misses your threats. Good for a first win.', 'Beginner', { depth: 2, nodes: 1_200, multipv: 5, skillLevel: 1 }, 0.12, 0.34),
-  bot(4, 'Sipho', '🐼', 'Trades pieces happily and walks into simple forks now and then.', 'Beginner', { depth: 3, nodes: 2_000, multipv: 5, skillLevel: 2 }, 0.16, 0.26),
-  bot(5, 'Amara', '🦁', 'Takes free material and defends the middle of the board.', 'Learner', { depth: 3, nodes: 3_000, multipv: 5, skillLevel: 3 }, 0.2, 0.2),
-  bot(6, 'Kito', '🐯', 'Punishes obvious mistakes. Watch your back rank.', 'Learner', { depth: 4, nodes: 6_000, multipv: 5, skillLevel: 4 }, 0.25, 0.15),
+  // The bottom rungs search one ply deeper than they used to. At depth 1 the
+  // engine's candidate list is nearly unordered, so a beginner bot threw away
+  // pieces in ways no beginner does — it looked random, not weak. One more ply
+  // gives the shortlist a shape, and the slip ceiling (below) keeps the mistakes
+  // the size of a learner's mistake rather than a free queen.
+  bot(1, 'Pip', '🐣', 'Just learning the pieces. Pip moves slowly and gives you chances to win material.', 'Beginner', { depth: 2, nodes: 400, multipv: 6, skillLevel: 0 }, 0.05, 0.55),
+  bot(2, 'Nala', '🐨', 'Knows how the pieces move and likes to grab anything left hanging.', 'Beginner', { depth: 3, nodes: 700, multipv: 6, skillLevel: 0 }, 0.08, 0.45),
+  bot(3, 'Tumelo', '🦊', 'Plays quickly and often misses your threats. Good for a first win.', 'Beginner', { depth: 3, nodes: 1_200, multipv: 5, skillLevel: 1 }, 0.12, 0.34),
+  bot(4, 'Sipho', '🐼', 'Trades pieces happily and walks into simple forks now and then.', 'Beginner', { depth: 4, nodes: 2_000, multipv: 5, skillLevel: 2 }, 0.16, 0.26),
+  bot(5, 'Amara', '🦁', 'Takes free material and defends the middle of the board.', 'Learner', { depth: 4, nodes: 3_000, multipv: 5, skillLevel: 3 }, 0.2, 0.2),
+  bot(6, 'Kito', '🐯', 'Punishes obvious mistakes. Watch your back rank.', 'Learner', { depth: 5, nodes: 6_000, multipv: 5, skillLevel: 4 }, 0.25, 0.15),
   bot(7, 'Zola', '🦓', 'Develops sensibly and looks for short tactics.', 'Club', { depth: 5, nodes: 9_000, multipv: 4, skillLevel: 5 }, 0.3, 0.11),
   bot(8, 'Rudo', '🐺', 'A steady club player who will not hand you a piece.', 'Club', { depth: 5, nodes: 13_000, multipv: 4, skillLevel: 6 }, 0.35, 0.085),
   bot(9, 'Chen', '🐲', 'Likes open positions and quick attacks on the king.', 'Club', { depth: 6, nodes: 17_000, multipv: 3, skillLevel: 8 }, 0.4, 0.065),
@@ -291,7 +296,13 @@ export function selectBotMove(
  */
 export function slipCeilingCp(profile: BotProfile): number {
   const t = clamp01((profile.level - 1) / (LAST_BOT_LEVEL - 1));
-  return Math.round(80 + 820 * Math.pow(1 - t, 1.6));
+  // 1.6 was too generous in the middle of the ladder: level 10 landed near 360cp,
+  // so a club bot could hand over a whole knight "by accident". With 3 it errs by
+  // about a pawn and a half — a real mistake, the kind a club player makes — and
+  // no rung from level 7 up can lose a clean piece on a slip (level 7 ≈ 290cp,
+  // level 10 ≈ 153cp, level 15 ≈ 71cp). The beginner rungs keep a large ceiling,
+  // because a learner losing material is the point of them.
+  return Math.round(40 + 780 * Math.pow(1 - t, 3));
 }
 
 function scoreOf(candidate: BotCandidate): number {

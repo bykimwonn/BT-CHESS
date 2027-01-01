@@ -133,7 +133,7 @@ describe('one-tap quick match', () => {
     renderLobby();
     await settle();
 
-    const fiveZero = quick().getByRole('button', { name: '5+0' });
+    const fiveZero = quick().getByRole('button', { name: /^5\+0/ });
     fireEvent.click(fiveZero);
     await settle();
 
@@ -155,7 +155,7 @@ describe('one-tap quick match', () => {
   it('a double tap leaves exactly one queue entry', async () => {
     renderLobby();
     await settle();
-    const fiveZero = quick().getByRole('button', { name: '5+0' });
+    const fiveZero = quick().getByRole('button', { name: /^5\+0/ });
     fireEvent.click(fiveZero);
     fireEvent.click(fiveZero);
     await settle();
@@ -166,7 +166,7 @@ describe('one-tap quick match', () => {
   it('offers a bot after twelve seconds and keeps searching', async () => {
     renderLobby();
     await settle();
-    fireEvent.click(quick().getByRole('button', { name: '5+0' }));
+    fireEvent.click(quick().getByRole('button', { name: /^5\+0/ }));
     await settle();
 
     await act(async () => { await vi.advanceTimersByTimeAsync(QUICK_MATCH_BOT_AFTER_MS - 1_000); });
@@ -189,7 +189,7 @@ describe('one-tap quick match', () => {
   it('a human matched just as the bot is tapped produces one game, and it is the human one', async () => {
     renderLobby();
     await settle();
-    fireEvent.click(quick().getByRole('button', { name: '5+0' }));
+    fireEvent.click(quick().getByRole('button', { name: /^5\+0/ }));
     await settle();
     await act(async () => { await vi.advanceTimersByTimeAsync(QUICK_MATCH_BOT_AFTER_MS + 1_000); });
 
@@ -209,7 +209,7 @@ describe('one-tap quick match', () => {
   it('starts the bot only after a real cancellation, and labels it as a bot game', async () => {
     renderLobby();
     await settle();
-    fireEvent.click(quick().getByRole('button', { name: '3+2' }));
+    fireEvent.click(quick().getByRole('button', { name: /^3\+2/ }));
     await settle();
     await act(async () => { await vi.advanceTimersByTimeAsync(QUICK_MATCH_BOT_AFTER_MS + 1_000); });
 
@@ -239,7 +239,7 @@ describe('one-tap quick match', () => {
     renderLobby();
     await settle();
 
-    fireEvent.click(quick().getByRole('button', { name: '10+0' }));
+    fireEvent.click(quick().getByRole('button', { name: /^10\+0/ }));
     await settle();
 
     expect(calls.some((call) => call.method === 'POST' && call.url.endsWith('/api/matchmaking'))).toBe(false);

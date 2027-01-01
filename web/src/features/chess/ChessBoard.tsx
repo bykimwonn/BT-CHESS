@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Chess, type Square } from 'chess.js';
 import {
@@ -148,6 +148,12 @@ export interface ChessBoardProps {
    */
   showControls?: boolean;
   /**
+   * Drop the a–h / 1–8 labels. A 104px exhibition board has 13px squares, so a
+   * 9px letter in the corner of one is a smudge over a piece; the spectator reads
+   * the move list, and the full-size board is one tap away.
+   */
+  hideCoordinates?: boolean;
+  /**
    * Piece animation for this board, in milliseconds. Undefined keeps the
    * player's preference; 0 draws the position with no transition, which is what a
    * catch-up jump wants.
@@ -178,12 +184,15 @@ export interface ChessBoardProps {
 export function ChessBoard({
   fen, orientation = 'white', onMove, onIllegal, disabled = false,
   lastMove, legalMoves, arrows = [], allowArrows = true, className = '', showCaption = true,
-  showControls = true, animationMs,
+  showControls = true, animationMs, hideCoordinates = false,
   premove = null, premoveColor, onPremove, onCancelPremove,
   lastMoveCaptured = false, badges, keyboardMode: keyboardModeProp, onKeyboardModeChange,
 }: ChessBoardProps) {
   const prefs = usePreferences();
   const location = useLocation();
+  // One id per mounted board. `useId` is stable for the life of the component and
+  // unique across boards rendered on the same page (see `boardOptions.id`).
+  const boardId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const [selected, setSelected] = useState<string | null>(null);
   const [boardOrientation, setBoardOrientation] = useState<'white' | 'black'>(orientation);
   const [pendingPromotion, setPendingPromotion] = useState<{ from: string; to: string; premove: boolean } | null>(null);
@@ -223,7 +232,41 @@ export function ChessBoard({
   const chess = useMemo(() => {
     try { return new Chess(safeFen); } catch { return new Chess(); }
   }, [safeFen]);
+  /**
+   * The position the board is *drawn* at.
+   *
+   * react-chessboard animates a position change with a timeout, and it cancels
+   * that timeout the moment another position arrives (`useEffect` cleanup). A
+   * cancelled animation never commits its final position, so the piece that was
+   * captured on the destination square stays drawn underneath the piece that took
+   * it — the "two pieces on d4" that was reproduced live on the exhibition board
+   * while the playhead skipped.
+   *
+   * So this component owns a one-position-deep queue: a new FEN waits for the
+   * animation already in flight to finish and is then shown. Positions that
+   * arrive while one is waiting collapse into the newest, which is exactly what a
+   * catch-up should look like — the board lands on the current position instead of
+   * flickering through every ply it missed.
+   */
+  const [shownFen, setShownFen] = useState(safeFen);
+  const animationEndsAt = useRef(0);
+  /** How long the board takes to animate the move it is currently showing. */
+  /** Coordinates in the gutter: on, unless the board is a 104px thumbnail. */
+  const showCoords = prefs.showCoordinates && !hideCoordinates;
+  const animationMsForBoard = prefs.reducedMotion ? 0
+    : animationMs !== undefined ? Math.max(0, animationMs) : (prefs.animations ? 140 : 0);
+  useEffect(() => {
+    if (safeFen === shownFen) return undefined;
+    // Wait out the animation already running, then apply the newest position.
+    const wait = Math.max(0, animationEndsAt.current - Date.now()) + 24;
+    const timer = window.setTimeout(() => {
+      animationEndsAt.current = Date.now() + animationMsForBoard;
+      setShownFen(safeFen);
+    }, wait);
+    return () => window.clearTimeout(timer);
+  }, [safeFen, shownFen, animationMsForBoard]);
   const turn = chess.turn();
+
   const turnColor: 'white' | 'black' = turn === 'w' ? 'white' : 'black';
   const localLegal = useMemo(() => chess.moves({ verbose: true }).map((m) => m.from + m.to + (m.promotion ?? '')), [chess]);
   const allowed = legalMoves?.length ? legalMoves : localLegal;
@@ -418,8 +461,12 @@ export function ChessBoard({
   };
 
   const boardOptions = useMemo(() => ({
-    id: `unichess-${orientation}-${prefs.boardTheme}`,
-    position: safeFen,
+    // react-chessboard finds its own squares with `document.getElementById`. Two
+    // boards on one page — the lobby's live card beside a hero board, three
+    // exhibition boards on the wide screen — must not share an id, or a piece can
+    // be dropped into the wrong board's square.
+    id: `unichess-${boardId}`,
+    position: shownFen,
     boardOrientation,
     pieces,
     boardStyle: { borderRadius: '4px', boxShadow: '0 18px 40px rgba(0,0,0,.28)', overflow: 'hidden' },
@@ -427,9 +474,17 @@ export function ChessBoard({
     lightSquareStyle: { backgroundColor: colors.light },
     dropSquareStyle: { boxShadow: 'inset 0 0 0 5px rgba(255,255,255,.72)' },
     squareStyles,
-    showNotation: prefs.showCoordinates,
+    // Coordinates are drawn by this component in a gutter outside the squares,
+    // not inside them: see `showCoords` below.
+    showNotation: false,
     darkSquareNotationStyle: notationStyle(colors.dark),
     lightSquareNotationStyle: notationStyle(colors.light),
+    // The file letters sit in the bottom-right corner of every square, which is
+    // exactly where a white pawn's or rook's base is on rank 1. Nine pixels, tucked
+    // two pixels in from the edge and pushed to the corner, keeps the label clear of
+    // the piece base (the pieces themselves are inset by 4% in `app.css`).
+    alphaNotationStyle: { fontSize: 9, fontWeight: 800, lineHeight: 1, right: 3, bottom: 2, letterSpacing: '.02em' },
+    numericNotationStyle: { fontSize: 9, fontWeight: 800, lineHeight: 1, left: 3, top: 2 },
     arrowOptions: {
       ...defaultArrowOptions,
       colors: { ...defaultArrowOptions.colors, default: '#f2b134', shift: '#7fd1c1', ctrl: '#e8834a', alt: '#9b8cf0', meta: '#7fd1c1' },
@@ -464,7 +519,7 @@ export function ChessBoard({
       if (colour && colour === premoveColor) return attemptPremove(sourceSquare, targetSquare);
       return false;
     },
-  }), [safeFen, boardOrientation, pieces, colors, squareStyles, prefs.showCoordinates, prefs.animations, prefs.reducedMotion, prefs.boardTheme,
+  }), [shownFen, boardId, boardOrientation, pieces, colors, squareStyles, prefs.showCoordinates, hideCoordinates, prefs.animations, prefs.reducedMotion, prefs.boardTheme,
     disabled, keyboardMode, onMove, arrows, allowArrows, selected, turn, pickupColors, premoveColor, premovesEnabled, premove, onPremove, onCancelPremove, animationMs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const orderedSquares = useMemo(() => {
@@ -512,10 +567,24 @@ export function ChessBoard({
 
   return (
     <div className={`board-shell ${className}`}>
-      <div className={`board-frame ${badges && Object.keys(badges).length ? 'has-badges' : ''}`}>
+      <div className={`board-frame ${badges && Object.keys(badges).length ? 'has-badges' : ''} ${showCoords ? 'with-coords' : ''}`}>
         <div className="board-container">
           <Chessboard options={boardOptions} />
         </div>
+        {showCoords && (
+          <>
+            {/* The labels live *outside* the squares, in a 13px gutter, so a piece
+                never sits on top of one. react-chessboard draws them inside the
+                square corner, where the base of a rook on rank 1 covers them. */}
+            <div className="board-coords ranks" aria-hidden="true">
+              {/* White at the bottom: rank 8 on the top row, rank 1 on the bottom. */}
+              {(boardOrientation === 'white' ? [...RANKS].reverse() : RANKS).map((rank) => <span key={rank}>{rank}</span>)}
+            </div>
+            <div className="board-coords files" aria-hidden="true">
+              {(boardOrientation === 'white' ? FILES : [...FILES].reverse()).map((file) => <span key={file}>{file}</span>)}
+            </div>
+          </>
+        )}
         {badges && Object.keys(badges).length > 0 && (
           <div className="board-badges" aria-hidden="true">
             {Object.entries(badges).map(([square, badge]) => {

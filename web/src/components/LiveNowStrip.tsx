@@ -35,10 +35,13 @@ export function LiveNowStrip({
   return (
     <section className={shell} aria-label="Watch live" data-testid={testId}>
       {bare ? (
-        <div className="section-head">
+        // One line at 390px: the heading, the red LIVE dot and the way to the
+        // full hall. Three items, never wrapped — the old heading row dropped
+        // "All boards" onto its own line and cost the live card 30px.
+        <div className="section-head section-head-one-line">
           <h2>{heading}</h2>
           <span className="live-pill"><span className="live-dot" aria-hidden="true" /> LIVE</span>
-          <Link className="tiny" to="/exhibitions">All boards</Link>
+          <Link className="section-head-link" to="/exhibitions">All boards <span aria-hidden="true">→</span></Link>
         </div>
       ) : (
         <div className="card-header">
@@ -55,7 +58,7 @@ export function LiveNowStrip({
 
       {boards.length ? (
         <div className={`watch-grid ${boards.length > 1 ? 'many' : ''}`}>
-          {boards.map((board) => <ExhibitionBoard key={board.timeControl} board={board} compact />)}
+          {boards.map((board) => <ExhibitionBoard key={board.timeControl} board={board} />)}
         </div>
       ) : (
         <div className={bare ? 'card watch-empty' : 'watch-empty'}>

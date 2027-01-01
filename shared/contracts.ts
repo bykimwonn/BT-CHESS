@@ -71,7 +71,7 @@ export interface CompetitionTerms {
 export const TERMS_VERSION = 1;
 export const MIN_STAKE_CENTS = 50;
 export const MAX_STAKE_CENTS = 50000;
-export const ALLOWED_STAKES_CENTS = [50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000] as const;
+export const ALLOWED_STAKES_CENTS = [50, 100, 200, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000] as const;
 
 export const TIME_PRESETS: Record<Exclude<TimeCategory, 'custom'>, TimeControl> = {
   bullet: { category: 'bullet', baseMs: 60_000, incrementMs: 1_000 },

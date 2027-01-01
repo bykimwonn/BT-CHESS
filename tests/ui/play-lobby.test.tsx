@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PlayPage } from '../../web/src/pages/PlayPage';
@@ -90,13 +90,59 @@ describe('play lobby', () => {
     expect(screen.getByTestId('quick-match')).toBeTruthy();
   });
 
-  it('limits quick match to a compact chip row', async () => {
+  it('opens on Free with a 2×2 grid of time controls and keeps the stakes behind Money', async () => {
     renderLobby();
     const panel = await screen.findByTestId('quick-match');
-    const chips = within(panel).getAllByRole('button').filter((button) => /^(Free|\$[\d.]+)$/.test(button.textContent ?? ''));
-    expect(chips.length).toBeLessThanOrEqual(5);
-    expect(within(panel).getByRole('button', { name: 'Free' })).toBeTruthy();
-    expect(within(panel).getByRole('button', { name: '$5' })).toBeTruthy();
+    // Free is the default: four time controls, two by two, and no money on screen.
+    expect(within(panel).getByRole('button', { name: 'Free' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(panel).getByRole('button', { name: /^Money/ })).toBeTruthy();
+    const controls = within(panel).getAllByRole('button').filter((button) => /^\d+\+\d+/.test(button.textContent ?? ''));
+    expect(controls.map((button) => button.textContent)).toEqual([
+      '1+0bullet', '3+2blitz', '5+0blitz', '10+0rapid',
+    ]);
+    expect(panel.querySelectorAll('.qm-grid .qm-tile').length).toBe(4);
+    expect(within(panel).queryByRole('button', { name: '$5' })).toBeNull();
+    expect(panel.textContent).toMatch(/Tap any time to play now/);
+  });
+
+  it('Money reveals the four chips and a validated custom amount', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/auth/session')) {
+        return json({ user: { id: 'u1', username: 'tariro', rating: 1580, role: 'player' }, csrfToken: 'csrf', mfaEnabled: false });
+      }
+      if (url.includes('/api/status')) {
+        return json({ mode: 'test', realMoneyEnabled: true, competitionsEnabled: true, freeChessEnabled: true, ledgerBaseCurrency: 'USD', freePlayGlobal: true });
+      }
+      if (url.includes('/api/competitions/quote')) {
+        return json({
+          label: 'Staked 5+0', feeBps: 500, allowed: false, blockers: ['Sign in before staking'],
+          disclosures: ['18+ only.', 'Two-player games of skill.'],
+          terms: { stakeCents: 500, potCents: 1000, feeCents: 50, payoutCents: 950, termsHash: 'hash-1' },
+          termsHash: 'hash-1',
+        });
+      }
+      if (url.includes('/api/wallet')) {
+        return json({ availableCents: 2500, reservedCents: 0, totalCents: 2500, currency: 'USD', pendingDepositsCents: 0, pendingWithdrawalsCents: 0, source: 'ledger' });
+      }
+      if (url.includes('/api/challenges')) return json({ items: [challenge], total: 1 });
+      return json({ items: [], unread: 0 });
+    }));
+    renderLobby();
+    const panel = await screen.findByTestId('quick-match');
+    fireEvent.click(within(panel).getByRole('button', { name: /^Money/ }));
+    await waitFor(() => expect(within(panel).getByRole('button', { name: '$5' })).toBeTruthy());
+    for (const chip of ['$1', '$2', '$5', '$10']) {
+      expect(within(panel).getByRole('button', { name: chip })).toBeTruthy();
+    }
+    const custom = within(panel).getByLabelText('Custom stake in dollars') as HTMLInputElement;
+    // 75c is not on the server's list, so typing it changes nothing and says why.
+    fireEvent.change(custom, { target: { value: '0.75' } });
+    expect(within(panel).getByTestId('quick-match-stake-error')).toBeTruthy();
+    // $2.50 is legal: it is in ALLOWED_STAKES_CENTS.
+    fireEvent.change(custom, { target: { value: '2.5' } });
+    expect(within(panel).queryByTestId('quick-match-stake-error')).toBeNull();
+    expect(panel.textContent).toMatch(/\$2\.50/);
   });
 
   it('does not claim paid competitions are disabled when the server enables them', async () => {

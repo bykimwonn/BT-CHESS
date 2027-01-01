@@ -62,7 +62,7 @@ export function ExhibitionsPage() {
       {boards.length > 1 && (
         <div className="exhibition-grid">
           {boards.filter((entry) => entry.timeControl !== board?.timeControl)
-            .map((entry) => <ExhibitionBoard key={entry.timeControl} board={entry} compact />)}
+            .map((entry) => <ExhibitionBoard key={entry.timeControl} board={entry} />)}
         </div>
       )}
 

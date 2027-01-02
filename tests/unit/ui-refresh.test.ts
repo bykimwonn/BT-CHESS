@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs';
  */
 
 const css = readFileSync(new URL('../../web/src/styles/app.css', import.meta.url), 'utf8');
+const lobbyCss = readFileSync(new URL('../../web/src/styles/lobby.css', import.meta.url), 'utf8');
 const layout = readFileSync(new URL('../../web/src/app/Layout.tsx', import.meta.url), 'utf8');
 const playPage = readFileSync(new URL('../../web/src/pages/PlayPage.tsx', import.meta.url), 'utf8');
 const indexHtml = readFileSync(new URL('../../web/index.html', import.meta.url), 'utf8');
@@ -81,20 +82,24 @@ test('a phone gets its fifty pixels back', () => {
 });
 
 test('the lobby is ordered for a thumb and the create form is a drawer on a phone', () => {
-  // The live strip is a shared component now, so it is found by its tag; every
-  // other section is still a named grid area in the page itself.
+  // Mobile order, read straight off the page: greeting → unfinished boards →
+  // quick match → three doors → watch live → invitations → open feed → create.
+  // Quick match sits above the live strip because a tap that starts a game beats
+  // a board you can only watch.
   const markers = [
-    'className="lobby-hero', 'className="quick-actions', '<LiveNowStrip',
-    'className="quick-play', 'className="challenges', 'className="create',
+    'className="dash-hero', 'className="dash-active', '<QuickMatch',
+    'className="dash-actions', '<LiveNowStrip', 'className="dash-invites',
+    'className="dash-open', 'className="dash-create',
   ];
   const order = markers.map((marker) => playPage.indexOf(marker));
   for (const index of order) assert.ok(index > 0, 'every lobby section is present');
   assert.match(playPage, /<LiveNowStrip bare heading="Watch live"/, 'the live strip keeps its lobby heading');
-  assert.match(css, /\.watch-live \{ grid-area: watch; \}/, 'and the strip still fills the watch area on a laptop');
-  assert.deepEqual([...order].sort((a, b) => a - b), order, 'greeting → actions → live → quick match → challenges → create');
+  assert.match(lobbyCss, /"quick   live"/, 'quick match is the left column beside the live strip on a laptop');
+  assert.deepEqual([...order].sort((a, b) => a - b), order,
+    'greeting → active games → quick match → actions → live → invitations → open → create');
   assert.match(playPage, /isMobile && \(\s*<button[\s\S]{0,600}\+ Create Game/, 'the create drawer is phone-only');
   assert.match(playPage, /createOpen \? '' : 'is-collapsed'/, 'and collapsed until asked for');
-  assert.match(css, /\.create \.is-collapsed \{ display: none; \}/);
+  assert.match(lobbyCss, /\.dash-create \.is-collapsed \{ display: none; \}/);
 });
 
 test('the dock is a five-tab bar and the game screen is not one of its tabs', () => {

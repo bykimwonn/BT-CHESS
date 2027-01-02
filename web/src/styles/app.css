@@ -525,9 +525,45 @@ html[data-theme='light'] .brand-mark { box-shadow: 0 6px 16px rgba(18, 33, 28, .
 .puzzle-result { margin-top: .6rem; padding: .6rem .7rem; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); }
 .puzzle-result strong { font-size: .95rem; }
 .board-container > div { width: 100% !important; height: 100% !important; }
-.piece-image { width: 100%; height: 100%; display: block; pointer-events: none; user-select: none; }
+.piece-image {
+  width: 100%; height: 100%; display: block; pointer-events: none; user-select: none;
+  /* A 4% inset keeps a piece's base off the square's corners, where the a–h file
+     labels live on the bottom rank: without it the letters are swallowed by the
+     foot of a white pawn or rook on rank 1. */
+  padding: 3.5%;
+  box-sizing: border-box;
+}
 /* The vendored Burnett set already carries its own outline; a soft shadow is
    enough to lift the piece off the square the way a physical set does. */
+/* Coordinates live in a gutter outside the squares.
+   Inside the square they share their corner with the base of a piece — a rook on
+   rank 1 covered the letter — and painting them on top of the piece is worse than
+   not drawing them. A 13px gutter cannot overlap anything. */
+.board-frame.with-coords {
+  display: grid;
+  grid-template-columns: 13px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) 13px;
+  column-gap: 2px;
+  row-gap: 2px;
+  padding: 4px 2px 2px 0;
+}
+.board-frame.with-coords .board-container { grid-column: 2; grid-row: 1; }
+.board-frame.with-coords .board-coords.ranks {
+  grid-column: 1; grid-row: 1;
+  display: grid; grid-template-rows: repeat(8, minmax(0, 1fr)); align-items: center; justify-items: center;
+}
+.board-frame.with-coords .board-coords.files {
+  grid-column: 2; grid-row: 2;
+  display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); align-items: center; justify-items: center;
+}
+.board-coords span {
+  font-size: 9px; font-weight: 800; line-height: 1; letter-spacing: .02em;
+  color: var(--text-muted); font-variant-numeric: tabular-nums;
+}
+/* The badge overlay is anchored to the board, not to the frame: with a gutter the
+   two are not the same rectangle any more. */
+.board-frame { position: relative; }
+.board-frame.with-coords .board-badges { inset: 0 0 15px 15px; }
 .piece-image.chesscom { filter: drop-shadow(0 1.5px 1.2px rgba(0,0,0,.42)); }
 /* High-contrast variant for low-vision users: stronger separation from the
    board without changing the silhouette. */

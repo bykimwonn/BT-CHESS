@@ -8,6 +8,8 @@ import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
 import { ChessBoard } from '../features/chess/ChessBoard';
 import { useBotGame, type BotOutcome } from '../features/bots/useBotGame';
+import { useTouchInput } from '../lib/useTouchInput';
+import { Icon } from '../components/Icon';
 
 /**
  * One ladder game.
@@ -229,6 +231,13 @@ function BotBoard({
   // Only a ladder game can earn a crown; the hook is told so explicitly.
   const game = useBotGame({ profile, gameId, playerColor, onFinished, crownGame: source === 'ladder' });
   const orientation = playerColor === 'w' ? 'white' : 'black';
+  // Board controls live *below* the player's own row, not between the board and
+  // it: on a phone that gap is where the thumb rests, and two buttons there also
+  // pushed the "You" row off the first screen. Typing squares is a desktop
+  // affordance, so a touch screen gets the flip and nothing else.
+  const [flipped, setFlipped] = useState(false);
+  const [keyboardMode, setKeyboardMode] = useState(false);
+  const touchScreen = useTouchInput();
 
   const legalMoves = useMemo(() => {
     // The board handles legality itself; passing `undefined` keeps its own
@@ -268,12 +277,15 @@ function BotBoard({
 
         <ChessBoard
           fen={game.fen}
-          orientation={orientation}
+          orientation={flipped ? (orientation === 'white' ? 'black' : 'white') : orientation}
           disabled={!game.canMove}
           lastMove={game.lastMove}
           legalMoves={legalMoves}
           onMove={(from, to, promotion) => game.playPlayerMove(from, to, promotion)}
           showCaption={false}
+          showControls={false}
+          keyboardMode={keyboardMode}
+          onKeyboardModeChange={setKeyboardMode}
         />
 
         <div className="player-strip">
@@ -283,6 +295,22 @@ function BotBoard({
             <div className="tiny muted">{game.canMove ? 'Your move' : game.thinking ? `Thinking… ${(game.thinkingMs / 1000).toFixed(0)}s` : game.outcome ? 'Game over' : 'Waiting'}</div>
           </div>
           <span className="tiny muted">{game.moves.length} moves · {Math.floor(game.elapsedMs / 60_000)}m</span>
+        </div>
+
+        <div className="bot-controls" data-testid="bot-controls">
+          <button type="button" className="btn btn-sm" aria-pressed={flipped}
+            onClick={() => setFlipped((value) => !value)}>
+            <Icon name="refresh" size={15} /> Flip board
+          </button>
+          {!touchScreen && (
+            <button type="button" className="btn btn-sm" aria-pressed={keyboardMode}
+              onClick={() => setKeyboardMode((value) => !value)}>
+              <Icon name="board" size={15} /> Keyboard mode
+            </button>
+          )}
+          <span className="tiny muted bot-controls-hint">
+            {keyboardMode ? 'Arrow keys navigate · Enter selects' : 'Drag or tap to move'}
+          </span>
         </div>
 
         {game.engineStatus === 'loading' && !game.botError && !game.thinking && (

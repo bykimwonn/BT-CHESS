@@ -33,7 +33,9 @@ const TIME_CONTROLS: Array<{ key: string; label: string; hint: string; timeContr
 ];
 
 /** The headline stake ladder. Custom accepts anything on the server's list. */
-const QUICK_STAKES = [100, 500, 1000];
+// The same three chips the lobby's quick-match card offers, so an amount a player
+// has just seen is an amount they can post as a challenge.
+const QUICK_STAKES = [100, 200, 500, 1000];
 const DEFAULT_FEE_BPS = 500;
 const SIDES = [
   { key: 'random', label: 'Random' },

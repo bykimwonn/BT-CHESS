@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { Chess, type Square } from 'chess.js';
 import { useQuery } from '@tanstack/react-query';
 import type { PlatformStatus } from '@shared/contracts';
@@ -10,7 +10,6 @@ import { Icon } from '../components/Icon';
 import { CompetitionRules } from '../components/Competition';
 import { ModeChoiceCards } from '../components/ModeChoiceCards';
 import { LiveNowStrip } from '../components/LiveNowStrip';
-import { PlayerDashboard } from '../components/PlayerDashboard';
 import { useAuth } from '../app/AuthProvider';
 
 const DEMO_FEN = 'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
@@ -49,7 +48,7 @@ export function LandingPage() {
   if (user) {
     return (
       <div className="container">
-        <PlayerDashboard />
+        <Navigate to="/play" replace />
       </div>
     );
   }

@@ -909,8 +909,11 @@ export function createApiRouter(ctx: AppContext): Router {
   // unfinished position, or a game that was never started for this player are
   // all refused before a crown can exist.
   router.post('/bots/games/:id/finish', protectedRoute, wrap(async (req, res) => {
-    const input = z.object({ moves: z.array(z.string().max(6)).max(600) }).parse(req.body);
-    const result = await ctx.bots.finish(user(req).id, req.params.id, input.moves);
+    const input = z.object({
+      moves: z.array(z.string().max(6)).max(600),
+      resignedBy: z.enum(['player', 'bot']).optional(),
+    }).parse(req.body);
+    const result = await ctx.bots.finish(user(req).id, req.params.id, input.moves, input.resignedBy);
     res.json(result);
   }));
 

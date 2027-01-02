@@ -74,26 +74,26 @@ describe('post sign-in landing', () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it('sends a regular player who followed an /admin link to the dashboard', async () => {
+  it('sends a regular player who followed an /admin link to the play screen', async () => {
     renderAuth('/auth?next=%2Fadmin');
     await waitFor(() => expect(screen.getByPlaceholderText('Enter your password')).toBeTruthy());
     signIn();
-    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/'));
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/play'));
     expect(screen.queryByText(/Administrator access required/i)).toBeNull();
   });
 
-  it('sends a player who followed an /agent link to the dashboard', async () => {
+  it('sends a player who followed an /agent link to the play screen', async () => {
     renderAuth('/auth?next=%2Fagent%2Fcash');
     await waitFor(() => expect(screen.getByPlaceholderText('Enter your password')).toBeTruthy());
     signIn();
-    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/'));
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/play'));
   });
 
-  it('defaults to the dashboard when there is no next target', async () => {
+  it('defaults to the play screen when there is no next target', async () => {
     renderAuth('/auth');
     await waitFor(() => expect(screen.getByPlaceholderText('Enter your password')).toBeTruthy());
     signIn();
-    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/'));
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/play'));
   });
 
   it('honours a safe relative next target such as a game invitation', async () => {
@@ -107,7 +107,7 @@ describe('post sign-in landing', () => {
     renderAuth('/auth?next=%2F%2Fevil.example%2Fsteal');
     await waitFor(() => expect(screen.getByPlaceholderText('Enter your password')).toBeTruthy());
     signIn();
-    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/'));
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/play'));
   });
 
   it('keeps an admin on the page they asked for', async () => {

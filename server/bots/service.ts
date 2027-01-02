@@ -155,7 +155,7 @@ export class BotService {
    * has the player and bot as its primary key, so a double submit returns the
    * same answer without a second crown.
    */
-  async finish(userId: string, gameId: string, rawMoves: unknown): Promise<FinishBotGame> {
+  async finish(userId: string, gameId: string, rawMoves: unknown, resignedBy?: 'player' | 'bot'): Promise<FinishBotGame> {
     const found = await this.db.query<Row>('SELECT * FROM bot_games WHERE id = $1 AND user_id = $2', [gameId, userId]);
     const game = found.rows[0];
     if (!game) throw notFound('That game was not found');
@@ -177,7 +177,7 @@ export class BotService {
 
     const moves = parseMoves(rawMoves);
     const playerColor: 'white' | 'black' = String(game.player_color) === 'black' ? 'black' : 'white';
-    const outcome = checkGame(moves, playerColor);
+    const outcome = checkGame(moves, playerColor, resignedBy);
 
     const awarded = await this.db.transaction(async (tx) => {
       const updated = await tx.query(
@@ -289,15 +289,29 @@ function parseMoves(raw: unknown): string[] {
  * the claimed result are all refusals: a crown is only ever awarded for a game
  * that really ended.
  */
-export function checkGame(moves: string[], playerColor: 'white' | 'black'): { result: 'win' | 'draw' | 'loss'; termination: string } {
-  if (!moves.length) throw badRequest('That game has no moves');
+export function checkGame(
+  moves: string[],
+  playerColor: 'white' | 'black',
+  resignedBy?: 'player' | 'bot',
+): { result: 'win' | 'draw' | 'loss'; termination: string } {
   let chess: Chess;
   try {
     chess = replayMoves(new Chess().fen(), moves);
   } catch {
     throw badRequest('Those moves do not make a legal game');
   }
-  if (!chess.isGameOver()) throw badRequest('That game is not finished yet');
+  if (!chess.isGameOver()) {
+    // A resignation never appears on the board, so the replay alone can look
+    // "unfinished". The client says which side resigned; the server still
+    // replays every move first and derives the result itself — the claimed
+    // outcome is never taken on trust. A natural ending (above) always wins
+    // over a resignation flag, and an unfinished game with neither is refused.
+    if (resignedBy) {
+      return { result: resignedBy === 'player' ? 'loss' : 'win', termination: 'resignation' };
+    }
+    if (!moves.length) throw badRequest('That game has no moves');
+    throw badRequest('That game is not finished yet');
+  }
 
   if (chess.isCheckmate()) {
     const winner: 'white' | 'black' = chess.turn() === 'w' ? 'black' : 'white';

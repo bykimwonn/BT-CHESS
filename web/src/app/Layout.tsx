@@ -116,19 +116,27 @@ function Notifications({ open, setOpen }: { open: boolean; setOpen: (open: boole
 }
 
 /**
- * Thumb-reachable primary navigation on phones. Home is the dashboard when
- * signed in and the landing page when not; both live at "/".
+ * Thumb-reachable primary navigation on phones. Signed out, "Home" is the
+ * landing page. Signed in there is no Home at all: "/" sends a signed-in
+ * player straight to /play, so the dock is the five things they actually do
+ * — Play, Compete, Puzzles, Bots, Me.
  */
 function MobileTabBar({ signedIn, username }: { signedIn: boolean; username?: string }) {
-  const tabs = [
-    { to: '/', label: 'Home', icon: 'home', end: true },
-    { to: '/play', label: 'Play', icon: 'board', end: false },
-    { to: '/competitions', label: 'Compete', icon: 'trophy', end: false },
-    { to: '/puzzles', label: 'Puzzles', icon: 'puzzle', end: false },
-    signedIn
-      ? { to: `/profile/${encodeURIComponent(username ?? '')}`, label: 'Me', icon: 'user', end: false }
-      : { to: '/auth', label: 'Sign in', icon: 'user', end: false },
-  ];
+  const tabs = signedIn
+    ? [
+        { to: '/play', label: 'Play', icon: 'board', end: false },
+        { to: '/competitions', label: 'Compete', icon: 'trophy', end: false },
+        { to: '/puzzles', label: 'Puzzles', icon: 'puzzle', end: false },
+        { to: '/bots', label: 'Bots', icon: 'robot', end: false },
+        { to: `/profile/${encodeURIComponent(username ?? '')}`, label: 'Me', icon: 'user', end: false },
+      ]
+    : [
+        { to: '/', label: 'Home', icon: 'home', end: true },
+        { to: '/play', label: 'Play', icon: 'board', end: false },
+        { to: '/competitions', label: 'Compete', icon: 'trophy', end: false },
+        { to: '/puzzles', label: 'Puzzles', icon: 'puzzle', end: false },
+        { to: '/auth', label: 'Sign in', icon: 'user', end: false },
+      ];
   return (
     <nav className="dock-nav" aria-label="Primary">
       {tabs.map((tab) => (
@@ -186,7 +194,7 @@ export function Layout() {
       {moneyPage && <StatusBanner />}
       <header className="site-header">
         <div className="container header-inner">
-          <BrandLogo to="/" />
+          <BrandLogo to={user ? '/play' : '/'} />
           <nav className="main-nav" aria-label="Main navigation">
             {user?.role === 'admin' ? <NavLink to="/admin" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>Admin dashboard</NavLink> : <>
               {NAV.map((item) => <NavLink key={item.to} to={item.to}
@@ -292,7 +300,7 @@ export function Layout() {
       {user?.role !== 'admin' && <footer className="site-footer">
         <div className="container footer-grid">
           <div className="footer-brand">
-            <BrandLogo to="/" size="sm" />
+            <BrandLogo to={user ? '/play' : '/'} size="sm" />
             <p className="small muted footer-tagline" style={{ marginTop: '.75rem' }}>Play, learn, and compete in real-time chess.</p>
           </div>
           <div className="footer-links"><strong>Play</strong><Link to="/play">Lobby</Link><Link to="/competitions">Competitions</Link><Link to="/puzzles">Puzzles</Link><Link to="/train">Practice the engine</Link><Link to="/boards">Board studio</Link><Link to="/leaderboard">Leaderboard</Link></div>

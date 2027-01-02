@@ -103,10 +103,10 @@ async function register(page, base, username, email, options = {}) {
   // history push, so Playwright must not sit on a "scheduled navigation" while
   // the API answers. The dashboard is the real assertion and it has its own wait.
   await page.locator('button[type="submit"]').click({ noWaitAfter: true });
-  // Signing in or registering lands on the dashboard; the lobby is a page you
-  // navigate to.
+  // Signing in or registering lands straight on the play screen — signed-in
+  // players never see the landing page or the old dashboard.
   try {
-    await page.getByTestId('dashboard-greeting').waitFor({ timeout: 45_000 });
+    await page.waitForURL(new RegExp('/play'), { timeout: 45_000 });
   } catch (error) {
     // Say what the page and the API said, so a failure is diagnosable from the log.
     const session = await page.evaluate(async () => (await fetch('/api/auth/session')).text()).catch((reason) => String(reason));
@@ -315,16 +315,17 @@ async function run() {
     const zoneA = await pageA.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
     const zoneB = await pageB.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
     check('browser sessions use different international timezones', zoneA !== zoneB, { zoneA, zoneB });
-    // The dashboard is the same three jobs, above the fold, for a signed-in player.
-    const dashboardCopy = await pageA.locator('body').innerText();
-    check('dashboard greets the player above one create card and one live lobby',
-      await pageA.getByTestId('dashboard-greeting').isVisible()
-      && (await pageA.getByTestId('create-game').count()) === 1
-      && (await pageA.getByTestId('open-challenges').count()) === 1);
-    check('dashboard carries no duplicate stake card or dead bet-link button',
-      !/\$9\.50/.test(dashboardCopy) && !/Staked matches/.test(dashboardCopy)
-      && !/Create bet link/.test(dashboardCopy) && !/Pick a stake/.test(dashboardCopy),
-      { head: dashboardCopy.slice(0, 600) });
+    // Sign-in lands on /play directly: no dashboard, no landing detour.
+    const landedCopy = await pageA.locator('body').innerText();
+    check('sign-in lands on /play with the three jobs above the fold',
+      /\/play/.test(pageA.url())
+      && (await pageA.getByTestId('dashboard-greeting').count()) === 0
+      && (await pageA.getByTestId('create-game').count()) >= 1
+      && (await pageA.getByTestId('open-challenges').count()) >= 1);
+    check('the play screen carries no duplicate stake card or dead bet-link button',
+      !/\$9\.50/.test(landedCopy) && !/Staked matches/.test(landedCopy)
+      && !/Create bet link/.test(landedCopy) && !/Pick a stake/.test(landedCopy),
+      { head: landedCopy.slice(0, 600) });
 
     // The lobby is three jobs now: create, accept, quick match. The old
     // marketing cards with frozen $5/$10/$9.50 arithmetic are gone.

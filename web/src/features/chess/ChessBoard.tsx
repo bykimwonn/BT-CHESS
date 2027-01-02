@@ -291,6 +291,11 @@ export function ChessBoard({
   }, [prefs.pieceTheme]);
 
   useEffect(() => { setSelected(null); setPendingPromotion(null); }, [safeFen]);
+  // When the board locks — game over, or the side to move is thinking — any
+  // selected square and its legal-move dots must go with it. A resign does not
+  // change the position, so the fen effect above never fires; without this the
+  // dots would outlive the game they belong to.
+  useEffect(() => { if (disabled) { setSelected(null); setPendingPromotion(null); } }, [disabled]);
   useEffect(() => setBoardOrientation(orientation), [orientation]);
   useEffect(() => { if (pendingPromotion) promotionRef.current?.focus(); }, [pendingPromotion]);
   useEffect(() => () => window.clearTimeout(rejectTimer.current), []);

@@ -26,6 +26,13 @@ export interface BotOutcome {
   /** From the player's point of view. */
   result: 'win' | 'draw' | 'loss';
   reason: string;
+  /**
+   * The player resigned. A resignation is not a terminal chess position, so
+   * the finish request must carry it explicitly or the server would (rightly)
+   * refuse an unfinished game — and the player would see the result banner and
+   * a "not finished yet" error at the same time.
+   */
+  resigned?: boolean;
 }
 
 export interface BotGameOptions {
@@ -257,7 +264,7 @@ export function useBotGame({ profile, gameId, playerColor, onFinished, crownGame
   const resign = useCallback(() => {
     if (outcome) return;
     finishedRef.current = true;
-    const result: BotOutcome = { result: 'loss', reason: 'You resigned this game.' };
+    const result: BotOutcome = { result: 'loss', reason: 'You resigned this game.', resigned: true };
     setOutcome(result);
     setThinking(false);
     onFinishedRef.current(chessRef.current.history({ verbose: true }).map((move) => `${move.from}${move.to}${move.promotion ?? ''}`), result);

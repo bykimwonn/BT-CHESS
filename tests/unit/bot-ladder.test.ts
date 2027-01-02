@@ -153,6 +153,20 @@ test('the server scores a real finish and refuses anything else', () => {
 
   // A game that has not ended is not a result.
   assert.throws(() => checkGame(['e2e4', 'e7e5'], 'white'), /not finished|unfinished/i);
+
+  // …unless a side resigned. Resignation is not a terminal position, so the
+  // replay still looks unfinished; the server derives the loss from the flag
+  // after replaying every move, never from a claimed outcome.
+  const resigned = checkGame(['e2e4', 'e7e5'], 'white', 'player');
+  assert.equal(resigned.result, 'loss');
+  assert.match(resigned.termination, /resignation/i);
+  // Resigning before the first move is a resignation all the same.
+  assert.equal(checkGame([], 'white', 'player').result, 'loss');
+  // From Black's side a White resignation is still the player's loss/win by
+  // colour: the bot resigning would be a player win.
+  assert.equal(checkGame(['e2e4'], 'white', 'bot').result, 'win');
+  // A natural ending outranks the flag: mate on the board is mate.
+  assert.equal(checkGame(['f2f3', 'e7e5', 'g2g4', 'd8h4'], 'white', 'bot').result, 'loss');
   // Two moves by the same side is not a game.
   assert.throws(() => checkGame(['e2e4', 'e2e4'], 'white'));
   assert.throws(() => checkGame([], 'white'));

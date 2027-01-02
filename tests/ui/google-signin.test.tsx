@@ -163,7 +163,7 @@ describe('choosing a player name', () => {
     renderWithProviders(
       <Routes>
         <Route path="/choose-username" element={<ChooseUsernamePage />} />
-        <Route path="/" element={<span data-testid="home" />} />
+        <Route path="/play" element={<span data-testid="play-screen" />} />
       </Routes>,
       '/choose-username',
     );
@@ -177,7 +177,7 @@ describe('choosing a player name', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Save my name' }));
     await waitFor(() => expect(chosen).toEqual(['GoldenPawn']));
-    await waitFor(() => expect(screen.getByTestId('home')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('play-screen')).toBeTruthy());
   });
 
   it('refuses a name the rules do not allow before asking the server', async () => {

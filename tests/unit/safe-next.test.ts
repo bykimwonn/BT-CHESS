@@ -5,7 +5,7 @@ import { isSafeNextPath, landingPath, safeNextPath } from '../../web/src/lib/saf
 /**
  * Post-login redirect rules. `next` arrives from a URL, so it is untrusted:
  * an absolute or protocol-relative target must never leave the app, and a role
- * the account does not have must land on the dashboard instead of a dead end.
+ * the account does not have must land on the play screen instead of a dead end.
  */
 
 test('only relative same-origin paths survive as a next target', () => {
@@ -23,20 +23,20 @@ test('only relative same-origin paths survive as a next target', () => {
   assert.equal(isSafeNextPath('/auth?mode=login'), false, 'signing in to reach sign-in is a loop');
 });
 
-test('the default landing destination is the dashboard', () => {
-  assert.equal(safeNextPath(null), '/');
-  assert.equal(landingPath(null, { role: 'player' }), '/');
-  assert.equal(landingPath(undefined, { role: 'admin' }), '/');
-  assert.equal(landingPath('https://evil.example', { role: 'player' }), '/');
-  assert.equal(landingPath('//evil.example', { role: 'player' }), '/');
+test('the default landing destination is the play screen', () => {
+  assert.equal(safeNextPath(null), '/play');
+  assert.equal(landingPath(null, { role: 'player' }), '/play');
+  assert.equal(landingPath(undefined, { role: 'admin' }), '/play');
+  assert.equal(landingPath('https://evil.example', { role: 'player' }), '/play');
+  assert.equal(landingPath('//evil.example', { role: 'player' }), '/play');
 });
 
-test('a regular player following a stale /admin link lands on the dashboard', () => {
-  assert.equal(landingPath('/admin', { role: 'player' }), '/');
-  assert.equal(landingPath('/admin?tab=users', { role: 'player' }), '/');
-  assert.equal(landingPath('/admin/', { role: 'player' }), '/');
-  assert.equal(landingPath('/agent', { role: 'player' }), '/');
-  assert.equal(landingPath('/agent/cash', { role: 'player' }), '/');
+test('a regular player following a stale /admin link lands on the play screen', () => {
+  assert.equal(landingPath('/admin', { role: 'player' }), '/play');
+  assert.equal(landingPath('/admin?tab=users', { role: 'player' }), '/play');
+  assert.equal(landingPath('/admin/', { role: 'player' }), '/play');
+  assert.equal(landingPath('/agent', { role: 'player' }), '/play');
+  assert.equal(landingPath('/agent/cash', { role: 'player' }), '/play');
 });
 
 test('roles that do match keep the requested page', () => {

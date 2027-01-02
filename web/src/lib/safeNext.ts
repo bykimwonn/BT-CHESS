@@ -9,7 +9,7 @@
  *    required" straight after a successful login reads as a broken sign-in.
  */
 
-const FALLBACK = '/';
+const FALLBACK = '/play';
 
 export function isSafeNextPath(value: string | null | undefined): value is string {
   if (typeof value !== 'string' || value.length === 0 || value.length > 512) return false;
@@ -43,6 +43,8 @@ export function landingPath(
 ): string {
   const target = safeNextPath(next, fallback);
   if (target === fallback) return fallback;
+  // A signed-in player who lands on "/＂ is sent to /play by the landing page itself,
+  // but that should never be the success page: the fallback is the play screen.
   // Compare on the path only; "/admin?tab=users" and "/admin/queue" are both admin.
   const path = target.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
   const role = user?.role ?? null;

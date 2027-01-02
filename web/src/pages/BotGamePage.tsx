@@ -101,14 +101,16 @@ export function BotGamePage() {
     }
   }, [bot, colour, user]);
 
-  const onFinished = useCallback(async (moves: string[], _outcome: BotOutcome) => {
+  const onFinished = useCallback(async (moves: string[], outcome: BotOutcome) => {
     // A guest game has no server row, and must not try to create one.
     if (!started?.gameId) return;
     setFinishError(null);
     try {
       const result = await api<FinishResponse>(`/bots/games/${started.gameId}/finish`, {
         method: 'POST',
-        body: { moves },
+        // A resignation is not a finished chess position: tell the server who
+        // resigned so it records the loss instead of refusing the finish.
+        body: outcome.resigned ? { moves, resignedBy: 'player' as const } : { moves },
       });
       // Seed the ladder cache from the authoritative finish payload first, so
       // the result card's "Next" door and the ladder screen agree instantly —
@@ -284,7 +286,7 @@ function BotBoard({
           orientation={flipped ? (orientation === 'white' ? 'black' : 'white') : orientation}
           disabled={!game.canMove}
           lastMove={game.lastMove}
-          legalMoves={legalMoves}
+          legalMoves={game.outcome ? [] : legalMoves}
           onMove={(from, to, promotion) => game.playPlayerMove(from, to, promotion)}
           showCaption={false}
           showControls={false}
@@ -312,9 +314,11 @@ function BotBoard({
               <Icon name="board" size={15} /> Keyboard mode
             </button>
           )}
-          <span className="tiny muted bot-controls-hint">
-            {keyboardMode ? 'Arrow keys navigate · Enter selects' : 'Drag or tap to move'}
-          </span>
+          {!game.outcome && (
+            <span className="tiny muted bot-controls-hint">
+              {keyboardMode ? 'Arrow keys navigate · Enter selects' : 'Drag or tap to move'}
+            </span>
+          )}
         </div>
 
         {game.engineStatus === 'loading' && !game.botError && !game.thinking && (
@@ -388,13 +392,14 @@ function BotBoard({
           </p>
           {game.bookNote === 'book' && <p className="tiny muted" style={{ marginTop: '.4rem' }}>{profile.name} studied this opening.</p>}
         </section>
-        <button
-          className="btn btn-sm btn-ghost"
-          onClick={game.resign}
-          disabled={Boolean(game.outcome)}
-        >
-          Resign
-        </button>
+        {!game.outcome && (
+          <button
+            className="btn btn-sm btn-ghost"
+            onClick={game.resign}
+          >
+            Resign
+          </button>
+        )}
         <p className="tiny muted">Bot games never change your rating or wallet.</p>
       </aside>
     </div>

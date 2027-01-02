@@ -2184,6 +2184,16 @@ export function apiErrorHandler(err: unknown, req: Request, res: Response, _next
     res.status(400).json({ error: { code: 'invalid_json', message: 'Malformed JSON body' } });
     return;
   }
-  errorLog.error({ err: err instanceof Error ? err.message : String(err), path: req.path }, 'unhandled API error');
+  // Log the underlying driver/code alongside the message: a masked
+  // "internal_error" on /api/bots/ladder is undiagnosable without it
+  // (e.g. pg codes like 57P03/08006, or ECONNRESET from a cold pooler).
+  // Codes are short machine strings; cap and type-check before logging so
+  // nothing user-controlled can smuggle log content in.
+  const rawCode = (err as { code?: unknown })?.code;
+  const code = typeof rawCode === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(rawCode) ? rawCode : undefined;
+  errorLog.error(
+    { err: err instanceof Error ? err.message : String(err), code, path: req.path, method: req.method },
+    'unhandled API error',
+  );
   res.status(500).json({ error: { code: 'internal_error', message: 'An unexpected error occurred' } });
 }

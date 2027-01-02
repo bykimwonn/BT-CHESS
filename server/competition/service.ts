@@ -394,12 +394,17 @@ export class CompetitionService {
     if (String(result.rows[0].creator_id) !== userId) throw forbidden('Only the creator can create an invitation');
     if (result.rows[0].status !== 'open') throw conflict('This challenge is no longer open');
     const token = randomToken(24);
+    // timestamptz round-trips through the drivers as a JS Date; String(date)
+    // ("Sat Jan 02 2027 …") is rejected by Postgres (22007), which 500'd every
+    // invite creation. Always hand the database an ISO timestamp.
+    const rawExpiry = result.rows[0].expires_at;
+    const expiresAt = rawExpiry instanceof Date ? rawExpiry.toISOString() : new Date(String(rawExpiry)).toISOString();
     await this.db.transaction(async (tx) => {
       await tx.query('UPDATE game_invitations SET status = $2 WHERE challenge_id = $1', [challengeId, 'revoked']);
       await tx.query('UPDATE challenges SET invite_token_hash = $2 WHERE id = $1', [challengeId, sha256(token)]);
       await tx.query(
         `INSERT INTO game_invitations (id, challenge_id, token_hash, expires_at)
-         VALUES ($1,$2,$3,$4)`, [uuid(), challengeId, sha256(token), String(result.rows[0].expires_at)],
+         VALUES ($1,$2,$3,$4)`, [uuid(), challengeId, sha256(token), expiresAt],
       );
       await audit(tx, 'challenge.invite_rotated', 'challenge', challengeId, {}, { type: 'user', id: userId });
     });

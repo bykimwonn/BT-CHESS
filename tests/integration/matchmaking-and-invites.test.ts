@@ -112,6 +112,35 @@ test('a private invite keeps the creator colour and is reachable through /c/<tok
   assert.ok(replay.status >= 400, `replayed invite rejected, got ${replay.status}`);
 });
 
+test('rotating an invite link via POST /invite succeeds and stores a real expiry', async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const host = harness.client();
+  await host.register('RotateHost', 'rotate-host@example.com');
+
+  const created = await host.post('/api/challenges', {
+    kind: 'private', timeControl: blitz, stakeCents: 0, ratingRange: 400,
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+
+  // Regression: this used to 500 with pg 22007 because the stored timestamptz
+  // was re-inserted as String(Date) ("Sat Jan 02 2027 …"). The rotation must
+  // return a fresh /c/ link whose preview resolves.
+  const rotated = await host.post(`/api/challenges/${created.body.challenge.id}/invite`, {});
+  assert.equal(rotated.status, 200, JSON.stringify(rotated.body));
+  const url: string = rotated.body.inviteUrl;
+  assert.match(url, /\/c\/[A-Za-z0-9_-]{20,}$/);
+  const token = url.split('/c/')[1];
+  const preview = await host.get(`/api/invites/${token}`);
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+
+  const stored = await harness.db.query(
+    'SELECT expires_at FROM game_invitations WHERE challenge_id = $1 ORDER BY created_at DESC LIMIT 1',
+    [created.body.challenge.id],
+  );
+  assert.ok(stored.rows[0]?.expires_at, 'the rotated invitation row carries an expiry');
+});
+
 test('support tickets work signed out and are validated', async (t) => {
   const harness = await createHarness();
   t.after(() => harness.close());

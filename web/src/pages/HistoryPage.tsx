@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { api, errorMessage } from '../lib/api';
+import { api, errorMessage, transientReadRetry } from '../lib/api';
 import { PageHeader, EmptyState, ErrorState } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
 import { GameHistoryCells, GameHistoryHead, type GameHistoryRow } from '../components/GameHistoryTable';
@@ -16,7 +16,7 @@ export function HistoryPage() {
     if (filters.timeCategory) params.set('timeCategory', filters.timeCategory);
     return params.toString();
   }, [filters.timeCategory]);
-  const games = useQuery({ queryKey: ['game-history', query], queryFn: () => api<{ items: GameHistoryRow[] }>(`/games?${query}`) });
+  const games = useQuery({ queryKey: ['game-history', query], queryFn: () => api<{ items: GameHistoryRow[] }>(`/games?${query}`), ...transientReadRetry });
   const rows = useMemo(() => (games.data?.items ?? []).filter((game) => {
     if (filters.opponent) {
       const opponent = String(game.played_white ? game.black_name : game.white_name).toLowerCase();
@@ -113,6 +113,7 @@ function BotGameHistory() {
   const games = useQuery({
     queryKey: ['bot-game-history'],
     queryFn: () => api<{ items: BotGameRow[] }>('/bots/games?limit=25'),
+    // Deliberately unretried: this optional section must never fail the page.
     retry: false,
   });
   // A history table is never the reason the page fails: anything unexpected from

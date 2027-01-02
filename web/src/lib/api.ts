@@ -1,5 +1,18 @@
 import { recordFailure, recordLatency } from './connection';
 
+/**
+ * Retry policy for read queries that must not flash an error on a transient
+ * serverless 500/network blip (the ladder and game history after login were
+ * the live offenders). Two retries with backoff, and never for a 4xx — a
+ * refused request stays refused, fast. Spread into the query options:
+ * `useQuery({ ..., ...transientReadRetry })`.
+ */
+export const transientReadRetry = {
+  retry: (failureCount: number, error: Error): boolean =>
+    failureCount < 2 && !(error instanceof ApiError && error.status >= 400 && error.status < 500),
+  retryDelay: (attemptIndex: number): number => Math.min(400 * 2 ** attemptIndex, 2_000),
+} as const;
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,

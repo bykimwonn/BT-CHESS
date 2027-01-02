@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../app/AuthProvider';
 import { PageHeader } from '../components/PageHeader';
 import { Icon } from '../components/Icon';
-import { api } from '../lib/api';
+import { api, transientReadRetry } from '../lib/api';
 import type { LadderView } from '@shared/bots';
 
 /**
@@ -23,6 +23,7 @@ export function BotsPage() {
     queryKey: ['bot-ladder', user?.id ?? 'guest'],
     queryFn: () => api<LadderView>('/bots'),
     staleTime: 30_000,
+    ...transientReadRetry,
   });
 
   const data = ladder.data;

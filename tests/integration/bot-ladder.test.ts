@@ -106,6 +106,33 @@ test('a real win crowns the bot once, opens one door, and moves no money or rati
   assert.deepEqual(after, before, 'a crown touches neither the wallet nor the rating');
 });
 
+test('beating each bot unlocks exactly the next one, rung by rung', async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  const player = harness.client();
+  await player.register('BotClimber', 'botclimber@example.com');
+
+  // The Stage-2+ progression promise: every crown opens precisely one door,
+  // and that door is immediately startable — no refresh, no stale ladder.
+  for (let level = 1; level <= 6; level += 1) {
+    const botId = `bot-${String(level).padStart(2, '0')}`;
+    const started = await player.post('/api/bots/games', { botId, colour: 'white' });
+    assert.equal(started.status, 201, `level ${level} starts: ${JSON.stringify(started.body)}`);
+    const finished = await player.post(`/api/bots/games/${started.body.gameId}/finish`, { moves: SCHOLARS_MATE });
+    assert.equal(finished.status, 200, JSON.stringify(finished.body));
+    assert.equal(finished.body.crownAwarded, true, `level ${level} crowned`);
+    assert.equal(finished.body.ladder.defeated, level);
+    assert.equal(finished.body.ladder.unlockedThrough, level + 1, `beating level ${level} unlocks level ${level + 1}`);
+    assert.equal(finished.body.ladder.bots[level].state, 'unlocked', `bot-${String(level + 1).padStart(2, '0')} is unlocked`);
+    assert.equal(finished.body.ladder.nextLevel, level + 1);
+  }
+
+  const ladder = await player.get('/api/bots/ladder');
+  assert.equal(ladder.status, 200);
+  assert.equal(ladder.body.defeated, 6);
+  assert.equal(ladder.body.unlockedThrough, 7);
+});
+
 test('a loss or a draw awards nothing, and a game that did not end is refused', async (t) => {
   const harness = await createHarness();
   t.after(() => harness.close());

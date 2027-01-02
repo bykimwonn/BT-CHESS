@@ -21,16 +21,60 @@ const normalise = (result: { rows?: unknown[]; rowCount?: number | null }): { ro
   rowCount: result.rowCount ?? result.rows?.length ?? 0,
 });
 
+/**
+ * Postgres error codes for "the connection itself failed" (cannot connect now,
+ * connection failure, admin shutdown) plus the pool's own saturation code.
+ * These are the cold-serverless failures: a pooled connection through a
+ * pooler that is still waking up. Statement-level errors (unique violation,
+ * syntax, data) are never retried — replaying them cannot help.
+ */
+const TRANSIENT_PG_CODES = new Set(['57P03', '08000', '08001', '08003', '08004', '08006', '08007', '53300']);
+
+function isTransientPgError(error: unknown): boolean {
+  const code = (error as { code?: unknown })?.code;
+  if (typeof code === 'string' && TRANSIENT_PG_CODES.has(code)) return true;
+  const message = error instanceof Error ? error.message : String(error);
+  return /timeout expired|timeout waiting for (a )?(client|connection)|connection (terminated|reset|closed|refused|failed)|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|socket hang up|client has encountered a connection error/i.test(message);
+}
+
+const RETRY_DELAY_MS = 300;
+const wait = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+
 class PgDatabase implements Database {
   readonly driver = 'postgres' as const;
   constructor(private readonly pool: pg.Pool) {}
 
+  /**
+   * One retry, after a short pause, on transient connection failures only.
+   * Live symptom this fixes: the first /api/bots/ladder and /api/health calls
+   * on a cold Vercel instance 500'd at ~10.9s (pool connect timeout), then
+   * succeeded instantly — the pooler was warm by the second attempt. A
+   * single retry turns that into one slightly slower 200. Non-transient
+   * errors (constraint violations, bad SQL) surface immediately, unchanged.
+   */
   async query<T extends Row = Row>(sql: string, params: unknown[] = []): Promise<{ rows: T[]; rowCount: number }> {
-    return normalise(await this.pool.query(sql, params)) as { rows: T[]; rowCount: number };
+    try {
+      return normalise(await this.pool.query(sql, params)) as { rows: T[]; rowCount: number };
+    } catch (error) {
+      if (!isTransientPgError(error)) throw error;
+      await wait(RETRY_DELAY_MS);
+      return normalise(await this.pool.query(sql, params)) as { rows: T[]; rowCount: number };
+    }
+  }
+
+  /** pool.connect() is connect-phase only (nothing has run yet), so retrying it is always safe. */
+  private async connect(): Promise<pg.PoolClient> {
+    try {
+      return await this.pool.connect();
+    } catch (error) {
+      if (!isTransientPgError(error)) throw error;
+      await wait(RETRY_DELAY_MS);
+      return this.pool.connect();
+    }
   }
 
   async transaction<T>(fn: (tx: Queryable) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect();
+    const client = await this.connect();
     const tx: Queryable = {
       query: async <R extends Row = Row>(sql: string, params: unknown[] = []) =>
         normalise(await client.query(sql, params)) as { rows: R[]; rowCount: number },
@@ -113,7 +157,11 @@ export function poolOptions(url: string): pg.PoolConfig {
     // Serverless instances are short-lived and multiply across concurrent requests;
     // keep each warm Vercel function's pool deliberately small.
     max: Number(process.env.DB_POOL_SIZE ?? (process.env.VERCEL ? 2 : 12)),
-    connectionTimeoutMillis: Number(process.env.DB_CONNECT_TIMEOUT_MS ?? 10_000),
+    // 5s, not 10s: the old default is exactly how a cold /api/health burned
+    // 10.88s before 500ing. PgDatabase.query retries a transient connect
+    // failure once, so a pooler that needs a moment to wake gets a second
+    // attempt instead of a 10-second wait followed by an error.
+    connectionTimeoutMillis: Number(process.env.DB_CONNECT_TIMEOUT_MS ?? 5_000),
     // Client-side only: node-postgres cancels a query that outlives this and
     // rejects the promise. Deliberately NOT `statement_timeout`, which pg sends
     // as a *startup parameter* — a pooler that rejects unknown parameters fails

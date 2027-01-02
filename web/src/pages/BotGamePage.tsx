@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Color } from 'chess.js';
-import { botById, type BotProfile, type LadderView } from '@shared/bots';
-import { api, ApiError, errorMessage } from '../lib/api';
+import { botById, botByLevel, type BotProfile, type LadderView } from '@shared/bots';
+import { api, ApiError, errorMessage, transientReadRetry } from '../lib/api';
 import { useAuth } from '../app/AuthProvider';
 import { useToast } from '../app/ToastProvider';
 import { ChessBoard } from '../features/chess/ChessBoard';
@@ -50,7 +50,7 @@ export function BotGamePage() {
   // and honouring it changed nothing but confused the label on the board.
   const controlLabel = searchParams.get('control');
 
-  const ladder = useQuery({ queryKey: ['bot-ladder', user?.id ?? 'guest'], queryFn: () => api<LadderView>('/bots') });
+  const ladder = useQuery({ queryKey: ['bot-ladder', user?.id ?? 'guest'], queryFn: () => api<LadderView>('/bots'), ...transientReadRetry });
   const view = ladder.data?.bots.find((entry) => entry.id === botId);
 
   const [colour, setColour] = useState<'white' | 'black'>('white');
@@ -110,6 +110,10 @@ export function BotGamePage() {
         method: 'POST',
         body: { moves },
       });
+      // Seed the ladder cache from the authoritative finish payload first, so
+      // the result card's "Next" door and the ladder screen agree instantly —
+      // no manual refresh, no stale "locked" bot. The refetch is a backstop.
+      queryClient.setQueryData(['bot-ladder', user?.id ?? 'guest'], result.ladder);
       setFinish(result);
       void queryClient.invalidateQueries({ queryKey: ['bot-ladder'] });
     } catch (error) {
@@ -117,7 +121,7 @@ export function BotGamePage() {
       // disagrees the player is told plainly, with no technical detail.
       setFinishError(error instanceof ApiError ? error.message : 'We could not save that game. Please try again.');
     }
-  }, [queryClient, started]);
+  }, [queryClient, started, user]);
 
   // Every hook above has run, so answering "no such bot" here cannot change the
   // number of hooks between renders.
@@ -206,7 +210,6 @@ export function BotGamePage() {
           finish={finish}
           finishError={finishError}
           onAgain={() => { setStarted(null); setFinish(null); }}
-          ladder={started.source === 'ladder' ? ladder.data ?? null : null}
           source={started.source ?? 'ladder'}
         />
       )}
@@ -215,7 +218,7 @@ export function BotGamePage() {
 }
 
 function BotBoard({
-  profile, gameId, playerColor, onFinished, finish, finishError, onAgain, ladder, source,
+  profile, gameId, playerColor, onFinished, finish, finishError, onAgain, source,
 }: {
   profile: BotProfile;
   gameId: string | null;
@@ -224,7 +227,6 @@ function BotBoard({
   finish: FinishResponse | null;
   finishError: string | null;
   onAgain: () => void;
-  ladder: LadderView | null;
   source: 'ladder' | 'quick_fallback' | 'practice';
 }) {
   const toast = useToast();
@@ -249,9 +251,11 @@ function BotBoard({
     if (game.botError) toast.error('The bot stopped responding', 'You can retry — your game is still here.');
   }, [game.botError, toast]);
 
-  const nextBot = finish && ladder
-    ? ladder.bots.find((entry) => entry.level === (finish.ladder.unlockedThrough))
-    : null;
+  // The door the finish payload just opened, straight from the server's own
+  // ladder — not the page's possibly-stale copy. Guarded to a *higher* level
+  // so crowning the final bot offers no (nonsensical) rematch-with-itself door.
+  const nextCandidate = finish?.crownAwarded ? botByLevel(finish.ladder.unlockedThrough) : null;
+  const nextBot = nextCandidate && nextCandidate.level > profile.level ? nextCandidate : null;
 
   return (
     <div className="bot-game-layout">
@@ -303,7 +307,7 @@ function BotBoard({
             <Icon name="refresh" size={15} /> Flip board
           </button>
           {!touchScreen && (
-            <button type="button" className="btn btn-sm" aria-pressed={keyboardMode}
+            <button type="button" className="btn btn-sm bot-keyboard-toggle" aria-pressed={keyboardMode}
               onClick={() => setKeyboardMode((value) => !value)}>
               <Icon name="board" size={15} /> Keyboard mode
             </button>
@@ -367,7 +371,7 @@ function BotBoard({
             )}
             <div className="row" style={{ gap: '.5rem', flexWrap: 'wrap' }}>
               {finish?.crownAwarded && nextBot && (
-                <Link className="btn btn-primary btn-sm" to={`/bots/${nextBot.id}`}>Next: {nextBot.name}</Link>
+                <Link className="btn btn-primary btn-sm" to={`/bots/${nextBot.id}`} data-testid="bot-next">Next: Challenge {nextBot.name} (Level {nextBot.level})</Link>
               )}
               <button className="btn btn-sm" onClick={onAgain}>Play again</button>
               <Link className="btn btn-sm btn-ghost" to="/bots">Bot ladder</Link>

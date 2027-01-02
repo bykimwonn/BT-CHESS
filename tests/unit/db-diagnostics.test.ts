@@ -165,7 +165,9 @@ test('a correct connection string produces no fatal problems', () => {
 
 test('pool timeouts are bounded so a dead database cannot hang a deploy', () => {
   const options = poolOptions('postgresql://postgres:pw@db.example.supabase.co:5432/postgres?sslmode=require');
-  assert.equal(options.connectionTimeoutMillis, 10_000, 'node-postgres defaults to waiting forever');
+  // 5s + one transient retry in PgDatabase.query: the old 10s default is
+  // exactly how a cold /api/health burned 10.88s before 500ing.
+  assert.equal(options.connectionTimeoutMillis, 5_000, 'node-postgres defaults to waiting forever');
   assert.equal(options.query_timeout, 30_000);
   // `statement_timeout` is a server startup parameter; a pooler may reject it and
   // fail the connection, which is a worse outage than the hang it prevents.

@@ -2078,3 +2078,12 @@ html[data-wallpaper='on'] .app-shell { position: relative; z-index: 1; }
 @media (max-width: 760px) and (max-height: 720px) {
   .hero-board { max-width: min(100%, 300px); }
 }
+
+/* "Keyboard mode" is a typing interface: on a touch screen (or a narrow
+   phone layout, including webviews that report a fine pointer) it only
+   crowds the Flip board button. The JS touch guard hides it too; this CSS
+   is the belt-and-braces half so it cannot flash or linger. Desktop with a
+   fine pointer and a wide layout keeps the toggle. */
+@media (pointer: coarse), (max-width: 767px) {
+  .bot-game-page .bot-keyboard-toggle { display: none !important; }
+}
